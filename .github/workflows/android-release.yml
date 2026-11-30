@@ -91,18 +91,27 @@ jobs:
 
       - name: Prepare and verify APK artifact
         id: artifacts
+        shell: bash
         run: |
+          rm -rf dist
           mkdir -p dist
+
           if [ "${{ steps.signing.outputs.release_ready }}" = "true" ]; then
-            cp app/build/outputs/apk/release/app-release.apk dist/family-finance-manager-release.apk
+            SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
+            APK_NAME="family-finance-manager-release.apk"
+            APK_FILE="dist/${APK_NAME}"
+            cp "$SOURCE_APK" "$APK_FILE"
             cp app/build/outputs/bundle/release/app-release.aab dist/family-finance-manager-release.aab
-            APK_FILE="dist/family-finance-manager-release.apk"
             echo "signing_mode=Release-signed APK + AAB" >> "$GITHUB_OUTPUT"
           else
-            cp app/build/outputs/apk/debug/app-debug.apk dist/family-finance-manager-debug.apk
-            APK_FILE="dist/family-finance-manager-debug.apk"
+            SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
+            APK_NAME="family-finance-manager-debug.apk"
+            APK_FILE="dist/${APK_NAME}"
+            cp "$SOURCE_APK" "$APK_FILE"
             echo "signing_mode=Debug-signed APK (initial testing release)" >> "$GITHUB_OUTPUT"
           fi
+
+          cmp -s "$SOURCE_APK" "$APK_FILE"
 
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
@@ -112,7 +121,18 @@ jobs:
             fi
           fi
 
+          APK_BYTES=$(wc -c < "$APK_FILE" | tr -d ' ')
+          APK_HUMAN=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MiB", b / 1048576 }')
+          APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+
           (cd dist && sha256sum * > release-checksums.sha256)
+
+          echo "apk_path=${APK_FILE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_size_bytes=${APK_BYTES}" >> "$GITHUB_OUTPUT"
+          echo "apk_size_human=${APK_HUMAN}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+
           ls -lh dist/
           cat dist/release-checksums.sha256
 
@@ -121,6 +141,8 @@ jobs:
         with:
           name: family-finance-android-apk
           path: dist/*
+          compression-level: 0
+          overwrite: true
 
       - name: Resolve or create release tag
         id: release_meta
@@ -160,12 +182,19 @@ jobs:
           draft: false
           prerelease: false
           make_latest: 'true'
+          overwrite_files: true
           body: |
             ## Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
 
             A privacy-focused, 100% offline personal and family finance management Android application built with Kotlin, Jetpack Compose, and Room (SQLite).
 
             **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
+
+            ### Direct APK Download & Verification
+            - **APK File:** `${{ steps.artifacts.outputs.apk_name }}`
+            - **Direct Download URL:** https://github.com/${{ github.repository }}/releases/download/${{ steps.release_meta.outputs.release_tag }}/${{ steps.artifacts.outputs.apk_name }}
+            - **File Size:** `${{ steps.artifacts.outputs.apk_size_human }}` (`${{ steps.artifacts.outputs.apk_size_bytes }}` bytes)
+            - **SHA-256 Checksum:** `${{ steps.artifacts.outputs.apk_sha256 }}`
 
             ### Key Features
             - **100% Offline SQLite Ledger**: Room database with integer minor currency units, atomic transfers, recoverable Trash, and audit history.
@@ -176,11 +205,58 @@ jobs:
             - **Security & Local Backups**: Salted PBKDF2 PIN lock, Biometric unlock, JSON/CSV export & import, and AES-256-GCM encrypted `.ffbak` backups.
 
             ### Android Installation
-            1. Download the `.apk` file from the **Assets** section below.
+            1. Download `${{ steps.artifacts.outputs.apk_name }}` directly from **Assets** below (no ZIP extraction required).
             2. On your Android device (**Android 7.0 / API 24 or higher**), allow installing apps from your browser or file manager if prompted.
             3. Open the downloaded `.apk` file and tap **Install**.
           fail_on_unmatched_files: false
           files: |
-            dist/*.apk
+            ${{ steps.artifacts.outputs.apk_path }}
             dist/*.aab
             dist/release-checksums.sha256
+
+      - name: Verify published release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release_meta.outputs.release_tag }}
+          EXPECTED_APK: ${{ steps.artifacts.outputs.apk_name }}
+          EXPECTED_SIZE: ${{ steps.artifacts.outputs.apk_size_bytes }}
+        run: |
+          set -euo pipefail
+          REPO_JSON=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}")
+          REL_JSON=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/releases/tags/${RELEASE_TAG}")
+
+          DOWNLOAD_URL=$(python3 - <<'PY' "$REL_JSON" "$EXPECTED_APK" "$EXPECTED_SIZE"
+          import json, sys
+          rel = json.loads(sys.argv[1])
+          expected_apk = sys.argv[2]
+          expected_size = int(sys.argv[3])
+
+          assert not rel.get("draft", True), "Release is still a draft!"
+          apk_assets = [a for a in rel.get("assets", []) if a["name"].endswith(".apk")]
+          assert len(apk_assets) == 1, f"Expected exactly 1 APK asset, found {len(apk_assets)}: {[a['name'] for a in apk_assets]}"
+          asset = apk_assets[0]
+          assert asset["name"] == expected_apk, f"Unexpected APK name: {asset['name']}"
+          assert int(asset["size"]) == expected_size, f"Size mismatch: {asset['size']} != {expected_size}"
+          print(asset["browser_download_url"])
+          PY
+          )
+
+          IS_PRIVATE=$(python3 -c 'import json,sys; print(str(json.loads(sys.argv[1]).get("private", True)).lower())' "$REPO_JSON")
+          echo "Verified release asset URL: ${DOWNLOAD_URL}"
+
+          if [ "$IS_PRIVATE" = "false" ]; then
+            HTTP_CODE=$(curl -sSL -r 0-0 -o /dev/null -w "%{http_code}" "$DOWNLOAD_URL")
+            echo "Public unauthenticated HTTP status: ${HTTP_CODE}"
+            [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "206" ]
+          else
+            echo "::warning::Repository is currently private, so unauthenticated public download requires changing repository visibility to Public."
+          fi
+
+          {
+            echo "### GitHub Release Verification"
+            echo "- **Release Tag:** \`${RELEASE_TAG}\`"
+            echo "- **APK Asset:** \`${EXPECTED_APK}\` (${EXPECTED_SIZE} bytes)"
+            echo "- **Download URL:** ${DOWNLOAD_URL}"
+            echo "- **Public Visibility:** $([ "$IS_PRIVATE" = "false" ] && echo "Public (HTTP ${HTTP_CODE} verified)" || echo "Private repository — set to Public for unauthenticated downloads")"
+          } >> "$GITHUB_STEP_SUMMARY"
