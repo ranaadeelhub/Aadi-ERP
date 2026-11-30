@@ -1,43 +1,90 @@
-# Family Finance Manager (Android)
+# Family Finance Manager
 
-An offline-first personal and family finance management Android application built with **Kotlin**, **Jetpack Compose (Material Design 3)**, and **Room (SQLite)**.
+A privacy-focused, 100% offline personal and family finance management Android application with complete English and Urdu (`اردو`) RTL support.
 
-> **Environment Note:** This AI Studio Android workspace uses the native Android Gradle + Kotlin + Jetpack Compose toolchain (Flutter SDK is not installed in the container). All requested Phase 1, Phase 2, Phase 3-ready, Security, Bilingual English/Urdu RTL, Backup/Restore, and Testing features are implemented natively in Kotlin/Compose.
+## Application Overview
 
-## Key Features Implemented
+Family Finance Manager helps households track daily income, expenses, account balances, family member spending, monthly budgets, savings goals, loans, utility bills, installments, and rotating committees (Bisi) entirely on-device—without requiring internet access, accounts, or cloud servers.
 
-### Core Financial Engine & Offline SQLite (Room)
-- **Integer Minor Currency Units**: All amounts are stored as `Long` minor units (paisas/cents) to eliminate floating-point rounding errors.
-- **Atomic Database Transactions**: Transfers, split expenses, loan repayments, bill payments, installments, and committee movements execute inside Room `withTransaction`.
-- **Audit Log & Recoverable Deletion**: Soft-deleting a transaction records an audit entry and moves it to Trash where it can be restored or purged.
-- **100% Offline**: Zero internet permissions, zero external APIs, zero mandatory logins.
+> **Implementation Note:** Because this project runs in a native Android toolchain environment, the app is built natively with **Kotlin**, **Jetpack Compose (Material Design 3)**, and **Room (SQLite)** rather than Flutter/Dart.
+
+---
+
+## Implemented Features
+
+### Core Financial Engine
+- **Integer Minor Currency Units**: All amounts are stored as `Long` minor units (paisas/cents) to eliminate floating-point rounding drift.
+- **Atomic Database Transactions**: Transfers, split expenses, loan repayments, bill payments, installments, and committee movements run inside Room `withTransaction`.
+- **Audit Log & Recoverable Trash**: Deleting a transaction moves it to Trash with full restore/purge capability and writes an audit trail entry.
 
 ### Phase 1 Features
-- **Onboarding**: Language selection (English / Urdu RTL), Currency (PKR default + USD/SAR/AED/GBP/EUR), optional Name, first Account + Opening Balance, and optional Family Members with Skip support.
-- **Dashboard**: Total balance, Today In/Out, Monthly Income/Expense/Net, Quick Actions (Money In, Money Out, Transfer), Budget alerts, Accounts carousel, and Recent Transactions.
-- **Accounts**: Cash, Bank, JazzCash, Easypaisa, Custom accounts; edit, archive/unarchive, Personal & Business scopes, and per-account ledger history.
-- **Family Members**: Profiles with relationship, Photo Picker avatar (`PickVisualMedia`), monthly budgets, individual member financial statements, and fixed-amount expense splitting.
-- **Transactions & History**: Search, multi-facet filters (type, account, member), sorting (date/amount), edit/soft-delete/restore, receipt photo attachments, and custom categories.
-- **Monthly Budgets & Savings Goals**: Overall, Category, and Family Member budgets with 75%, 90%, and 100% alerts; Savings Goals & Emergency Fund with account transfers.
-- **Backup & Restore**: Full JSON export/import, AES-256-GCM passphrase-encrypted `.ffbak` export/import, and RFC-4180 CSV export/import with validation, duplicate detection, and Merge vs Replace confirmation.
+- **First-Time Onboarding**: Select English or Urdu (RTL), choose default currency (`PKR` default, plus `USD`, `SAR`, `AED`, `GBP`, `EUR`), enter optional name, create first account with opening balance, and optionally add family members.
+- **Dashboard**: Total balance, Today In/Out, Monthly Income/Expense/Net, quick actions (Money In, Money Out, Transfer), budget alerts, accounts overview carousel, and recent transactions.
+- **Accounts**: Cash, Bank, JazzCash, Easypaisa, and custom accounts; edit, archive/unarchive, Personal & Business scopes, and per-account ledger history.
+- **Family Members**: Profiles with relationships, Android Photo Picker avatars, monthly member budgets, individual financial statements, and fixed-amount expense splitting.
+- **Transaction Ledger**: Search, multi-facet filtering (type, account, member), sorting (date/amount), edit/soft-delete/restore, receipt photo attachments, and custom categories.
+- **Monthly Budgets & Savings Goals**: Overall, category, and member budgets with 75%, 90%, and 100% warnings; Savings Goals and Emergency Fund contributions.
 
-### Phase 2 & Phase 3-Ready Features
-- **Loans & Debts**: Lent vs Borrowed tracking with partial repayments and remaining balances.
-- **Bills Management**: Utility/school/rent bills with local due notifications (`POST_NOTIFICATIONS`).
-- **Installments Tracker**: Down payment, monthly installment progress, and one-tap payment recording.
-- **Pakistani Committees (Bisi)**: Pool amount, monthly contribution, receiving turn, payment tracking, and payout recording.
-- **Recurring Transactions**: Daily/Weekly/Monthly/Yearly rules with `dedupeKey` duplicate prevention.
-- **Advanced Reports**: Custom Canvas 6-month Income vs Expense bar chart, Category Donut chart, Financial Calendar, and Net Worth (Assets including Gold/Property & Liabilities).
-- **Business Mode Toggle**: Modular `AccountScope.PERSONAL` / `AccountScope.BUSINESS` separation ready for small-business expansion.
+### Phase 2 Features
+- **Debts & Loans**: Money lent and money borrowed tracking with partial repayments and remaining balances.
+- **Bills Management**: Electricity, Gas, Water, Internet, Mobile, Rent, and School Fee bills with due dates and local notifications (`POST_NOTIFICATIONS`).
+- **Installments Tracker**: Purchase price, down payment, monthly installment progress, and one-tap next-installment payment.
+- **Pakistani Committees (Bisi)**: Pool amount, monthly contribution, member count, receiving turn, contribution tracking, and payout recording.
+- **Recurring Transactions**: Daily, Weekly, Monthly, and Yearly rules with duplicate-safe `dedupeKey` execution.
+- **Reports & Net Worth**: Custom Canvas 6-month Income vs. Expense bar chart, Category Donut chart, Financial Calendar, Universal Search, and Net Worth (Cash, Savings, Loans, Gold/Property assets & liabilities).
 
-## Security Features Implemented & Tested
-- **Salted PBKDF2-HMAC-SHA256 PIN Lock**: 4-digit PINs are never stored in plain text; verified using constant-time comparison (`MessageDigest.isEqual`).
-- **Biometric Unlock**: Integrated with Android `BiometricPrompt` on `FragmentActivity`.
-- **Auto-Lock**: Automatically locks when the app transitions to background (`ON_STOP`).
-- **Android Keystore & Encrypted Backups**: Uses `AndroidKeyStore` AES-256-GCM key management and passphrase-derived AES-256-GCM encryption for `.ffbak` backups.
+---
 
-## Build & Test Commands
-- Run unit and Robolectric database/UI tests:
-  `gradle :app:testDebugUnitTest`
-- Build Debug APK:
-  `gradle :app:assembleDebug`
+## Installation
+
+1. Open the **Releases** page on GitHub and download `app-release.apk` from the latest release (`v1.0.0`).
+2. Transfer or download the APK on an Android device running **Android 7.0 (API 24) or higher**.
+3. Tap `app-release.apk`, enable **Install unknown apps** for your file manager/browser if prompted, and tap **Install**.
+
+---
+
+## Technology
+
+- **Language**: Kotlin
+- **UI Framework**: Jetpack Compose + Material Design 3
+- **Database**: SQLite via AndroidX Room (`AppDatabase`, 17 entities, KSP)
+- **State Management**: `ViewModel` + `StateFlow` (`collectAsStateWithLifecycle`)
+- **Preferences**: Jetpack DataStore Preferences
+- **Security**: PBKDF2-HMAC-SHA256 salted PIN hashing, Android `BiometricPrompt`, `AndroidKeyStore` AES-256-GCM key management, AES-256-GCM passphrase-encrypted backups
+- **Testing**: JUnit4 + Robolectric + Compose UI Testing
+
+---
+
+## Privacy & Offline Design
+
+- **Zero Network Permissions**: `AndroidManifest.xml` requests only optional `POST_NOTIFICATIONS` (for due bill reminders) and declares zero `INTERNET` permission.
+- **100% Local Storage**: All financial records, receipts, and preferences remain on the user's device.
+- **No Plain-Text PINs**: App Lock PINs are salted and hashed with 100,000 PBKDF2-HMAC-SHA256 iterations and verified in constant time.
+
+---
+
+## Backup & Restore
+
+Navigate to **Settings → Local Backup & Restore** to:
+- **Export / Import Full JSON Backup** (`.json`)
+- **Export / Import Encrypted Backup** (`.ffbak`, AES-256-GCM encrypted with your passphrase)
+- **Export / Import CSV Transactions** (`.csv`)
+
+Imports validate file structure, detect duplicates automatically, and prompt you to choose **Merge (Keep Existing)** or **Replace All Data**.
+
+---
+
+## Version
+
+- **Current Version**: `v1.0.0` (`versionCode = 1`, `versionName = "1.0"`)
+- **Package ID**: `com.aistudio.familyfinance.kp7m4z`
+- **Supported Android**: Min SDK 24 (Android 7.0), Target SDK 36
+
+---
+
+## Future Development (Phase 3 Roadmap)
+
+The codebase includes modular `AccountScope` (`PERSONAL` / `BUSINESS`) and `AssetLiabilityEntity` foundations for future expansion:
+- Small business income, inventory, customer/supplier ledgers, and employee salary management
+- Multi-currency conversion & investment portfolio tracking
+- Optional end-to-end encrypted family device sync

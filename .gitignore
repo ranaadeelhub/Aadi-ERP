@@ -1,18 +1,40 @@
 *.iml
-.gradle
-.kotlin
-/local.properties
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+.DS_Store
+
+# Build & distribution artifacts
+build/
+/build/
+app/build/
+.build-outputs/
+captures/
+*.apk
+*.aab
+
+# IDE files
+.idea/
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Secrets, local properties, & signing credentials
 local.properties
+/local.properties
 .env
-debug.keystore
+*.jks
+*.keystore
+*.base64
+key.properties
+
+# Local database files (never commit user data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
