@@ -1,0 +1,114 @@
+package com.example.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.i18n.AppLanguage
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "family_finance_prefs")
+
+data class UserPreferences(
+    val onboardingCompleted: Boolean = false,
+    val language: AppLanguage = AppLanguage.EN,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val currencyCode: String = "PKR",
+    val userName: String = "",
+    val showBusinessAccounts: Boolean = false,
+    val pinHash: String? = null,
+    val pinSalt: String? = null,
+    val biometricEnabled: Boolean = false,
+    val autoLockImmediate: Boolean = true,
+) {
+    val isPinEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
+}
+
+class UserPreferencesRepository(private val context: Context) {
+    private object Keys {
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val LANGUAGE = stringPreferencesKey("language")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val CURRENCY = stringPreferencesKey("currency_code")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val SHOW_BUSINESS = booleanPreferencesKey("show_business")
+        val PIN_HASH = stringPreferencesKey("pin_hash")
+        val PIN_SALT = stringPreferencesKey("pin_salt")
+        val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val AUTO_LOCK_IMMEDIATE = booleanPreferencesKey("auto_lock_immediate")
+        val LAST_BG_AT = longPreferencesKey("last_bg_at")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+        UserPreferences(
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            language = AppLanguage.fromCode(prefs[Keys.LANGUAGE] ?: "en"),
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+            }.getOrDefault(ThemeMode.SYSTEM),
+            currencyCode = prefs[Keys.CURRENCY] ?: "PKR",
+            userName = prefs[Keys.USER_NAME] ?: "",
+            showBusinessAccounts = prefs[Keys.SHOW_BUSINESS] ?: false,
+            pinHash = prefs[Keys.PIN_HASH],
+            pinSalt = prefs[Keys.PIN_SALT],
+            biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            autoLockImmediate = prefs[Keys.AUTO_LOCK_IMMEDIATE] ?: true,
+        )
+    }
+
+    suspend fun completeOnboarding(language: AppLanguage, currency: String, userName: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_DONE] = true
+            prefs[Keys.LANGUAGE] = language.code
+            prefs[Keys.CURRENCY] = currency
+            prefs[Keys.USER_NAME] = userName.trim()
+        }
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.dataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setCurrency(code: String) {
+        context.dataStore.edit { it[Keys.CURRENCY] = code }
+    }
+
+    suspend fun setUserName(name: String) {
+        context.dataStore.edit { it[Keys.USER_NAME] = name.trim() }
+    }
+
+    suspend fun setShowBusinessAccounts(show: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_BUSINESS] = show }
+    }
+
+    suspend fun setPinCredentials(hash: String?, salt: String?) {
+        context.dataStore.edit { prefs ->
+            if (hash == null || salt == null) {
+                prefs.remove(Keys.PIN_HASH)
+                prefs.remove(Keys.PIN_SALT)
+                prefs[Keys.BIOMETRIC_ENABLED] = false
+            } else {
+                prefs[Keys.PIN_HASH] = hash
+                prefs[Keys.PIN_SALT] = salt
+            }
+        }
+    }
+
+    suspend fun setBiometricEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoLockImmediate(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_LOCK_IMMEDIATE] = enabled }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Family Finance",
+  "description": "Offline-first personal and family finance manager with English and Urdu RTL support, SQLite/Room ledger, budgets, savings, loans, committees, and encrypted local backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

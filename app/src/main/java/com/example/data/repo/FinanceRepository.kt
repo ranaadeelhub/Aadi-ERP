@@ -1,0 +1,869 @@
+package com.example.data.repo
+
+import androidx.room.withTransaction
+import com.example.data.db.AccountEntity
+import com.example.data.db.AccountScope
+import com.example.data.db.AccountType
+import com.example.data.db.AppDatabase
+import com.example.data.db.AssetLiabilityEntity
+import com.example.data.db.AssetLiabilityKind
+import com.example.data.db.AttachmentEntity
+import com.example.data.db.BillEntity
+import com.example.data.db.BudgetEntity
+import com.example.data.db.BudgetScope
+import com.example.data.db.CategoryEntity
+import com.example.data.db.CategoryType
+import com.example.data.db.CommitteeEntity
+import com.example.data.db.CommitteePaymentEntity
+import com.example.data.db.DefaultSeedData
+import com.example.data.db.FamilyMemberEntity
+import com.example.data.db.InstallmentEntity
+import com.example.data.db.LoanDirection
+import com.example.data.db.LoanEntity
+import com.example.data.db.LoanRepaymentEntity
+import com.example.data.db.RecurrenceFrequency
+import com.example.data.db.RecurringRuleEntity
+import com.example.data.db.SavingsGoalEntity
+import com.example.data.db.TransactionAuditEntity
+import com.example.data.db.TransactionEntity
+import com.example.data.db.TransactionSplitEntity
+import com.example.data.db.TransactionType
+import com.example.util.DateFormatUtil
+import kotlinx.coroutines.flow.Flow
+import java.util.Calendar
+import kotlin.math.max
+
+data class SplitInput(
+    val memberId: Long,
+    val amountMinor: Long,
+)
+
+class FinanceRepository(private val db: AppDatabase) {
+    private val accountDao = db.accountDao()
+    private val memberDao = db.familyMemberDao()
+    private val categoryDao = db.categoryDao()
+    private val txDao = db.transactionDao()
+    private val budgetGoalDao = db.budgetGoalDao()
+    private val phase2Dao = db.phase2Dao()
+
+    val accountsFlow: Flow<List<AccountEntity>> = accountDao.observeAll()
+    val membersFlow: Flow<List<FamilyMemberEntity>> = memberDao.observeAll()
+    val categoriesFlow: Flow<List<CategoryEntity>> = categoryDao.observeAll()
+    val activeTransactionsFlow: Flow<List<TransactionEntity>> = txDao.observeActive()
+    val deletedTransactionsFlow: Flow<List<TransactionEntity>> = txDao.observeDeleted()
+    val splitsFlow: Flow<List<TransactionSplitEntity>> = txDao.observeAllSplits()
+    val auditLogFlow: Flow<List<TransactionAuditEntity>> = txDao.observeAuditLog()
+    val attachmentsFlow: Flow<List<AttachmentEntity>> = txDao.observeAllAttachments()
+    val budgetsFlow: Flow<List<BudgetEntity>> = budgetGoalDao.observeBudgets()
+    val goalsFlow: Flow<List<SavingsGoalEntity>> = budgetGoalDao.observeGoals()
+    val loansFlow: Flow<List<LoanEntity>> = phase2Dao.observeLoans()
+    val repaymentsFlow: Flow<List<LoanRepaymentEntity>> = phase2Dao.observeRepayments()
+    val billsFlow: Flow<List<BillEntity>> = phase2Dao.observeBills()
+    val installmentsFlow: Flow<List<InstallmentEntity>> = phase2Dao.observeInstallments()
+    val committeesFlow: Flow<List<CommitteeEntity>> = phase2Dao.observeCommittees()
+    val committeePaymentsFlow: Flow<List<CommitteePaymentEntity>> = phase2Dao.observeCommitteePayments()
+    val recurringRulesFlow: Flow<List<RecurringRuleEntity>> = phase2Dao.observeRecurringRules()
+    val assetsLiabilitiesFlow: Flow<List<AssetLiabilityEntity>> = phase2Dao.observeAssetsLiabilities()
+
+    suspend fun ensureSeeded() {
+        val existingCats = categoryDao.getAllOnce()
+        if (existingCats.isEmpty()) {
+            categoryDao.insertAll(DefaultSeedData.allDefaultCategories)
+        }
+    }
+
+    suspend fun seedDefaultAccountsIfEmpty(currency: String) {
+        if (accountDao.getAllOnce().isEmpty()) {
+            accountDao.insert(AccountEntity(name = "Cash", type = AccountType.CASH, currency = currency))
+            accountDao.insert(AccountEntity(name = "Bank", type = AccountType.BANK, currency = currency))
+            accountDao.insert(AccountEntity(name = "JazzCash", type = AccountType.JAZZCASH, currency = currency))
+            accountDao.insert(AccountEntity(name = "Easypaisa", type = AccountType.EASYPAISA, currency = currency))
+        }
+    }
+
+    // Accounts
+    suspend fun createAccount(
+        name: String,
+        type: AccountType,
+        scope: AccountScope,
+        currency: String,
+        openingBalanceMinor: Long,
+    ): Long {
+        require(name.isNotBlank()) { "Account name cannot be blank" }
+        return accountDao.insert(
+            AccountEntity(
+                name = name.trim(),
+                type = type,
+                scope = scope,
+                currency = currency,
+                openingBalanceMinor = openingBalanceMinor
+            )
+        )
+    }
+
+    suspend fun updateAccount(account: AccountEntity) {
+        require(account.name.isNotBlank()) { "Account name cannot be blank" }
+        accountDao.update(account.copy(name = account.name.trim()))
+    }
+
+    suspend fun setAccountArchived(accountId: Long, archived: Boolean) {
+        accountDao.setArchived(accountId, archived)
+    }
+
+    // Family members
+    suspend fun saveFamilyMember(member: FamilyMemberEntity): Long {
+        require(member.name.isNotBlank()) { "Member name cannot be blank" }
+        return memberDao.insert(member.copy(name = member.name.trim(), relationship = member.relationship.trim()))
+    }
+
+    suspend fun deleteFamilyMember(member: FamilyMemberEntity) = memberDao.delete(member)
+
+    // Categories
+    suspend fun createCustomCategory(name: String, type: CategoryType): Long {
+        require(name.isNotBlank()) { "Category name cannot be blank" }
+        return categoryDao.insert(
+            CategoryEntity(
+                name = name.trim(),
+                nameUrdu = name.trim(),
+                type = type,
+                iconKey = "custom",
+                isCustom = true
+            )
+        )
+    }
+
+    // Transactions (Income, Expense, Transfer with optional fee, Splits, Receipt)
+    suspend fun recordTransaction(
+        type: TransactionType,
+        amountMinor: Long,
+        accountId: Long,
+        toAccountId: Long? = null,
+        categoryId: Long? = null,
+        memberId: Long? = null,
+        note: String,
+        timestamp: Long = System.currentTimeMillis(),
+        transferFeeMinor: Long = 0L,
+        splits: List<SplitInput> = emptyList(),
+        receiptUri: String? = null,
+        dedupeKey: String? = null,
+    ): Long {
+        require(amountMinor > 0L) { "Amount must be greater than zero" }
+        require(note.isNotBlank()) { "Mandatory note/reason is required" }
+        if (type == TransactionType.TRANSFER) {
+            require(toAccountId != null && toAccountId != accountId) {
+                "Transfer requires a distinct destination account"
+            }
+        }
+        if (splits.isNotEmpty()) {
+            val splitSum = splits.sumOf { it.amountMinor }
+            require(splitSum == amountMinor) { "Split amounts must equal total amount" }
+            require(splits.all { it.amountMinor > 0L }) { "Each split must be positive" }
+        }
+
+        return db.withTransaction {
+            if (!dedupeKey.isNullOrBlank()) {
+                val dup = txDao.findByDedupeKey(dedupeKey)
+                if (dup != null) return@withTransaction dup.id
+            }
+
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = type,
+                    amountMinor = amountMinor,
+                    accountId = accountId,
+                    toAccountId = toAccountId,
+                    categoryId = categoryId,
+                    memberId = if (splits.isNotEmpty()) null else memberId,
+                    note = note.trim(),
+                    timestamp = timestamp,
+                    transferFeeMinor = if (type == TransactionType.TRANSFER) transferFeeMinor else 0L,
+                    dedupeKey = dedupeKey,
+                )
+            )
+
+            if (splits.isNotEmpty()) {
+                txDao.insertSplits(
+                    splits.map {
+                        TransactionSplitEntity(
+                            transactionId = txId,
+                            memberId = it.memberId,
+                            amountMinor = it.amountMinor
+                        )
+                    }
+                )
+            }
+
+            if (!receiptUri.isNullOrBlank()) {
+                txDao.insertAttachment(
+                    AttachmentEntity(transactionId = txId, uri = receiptUri, caption = note.trim())
+                )
+            }
+
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "${type.name}: ${note.trim()}",
+                    previousAmountMinor = null,
+                    newAmountMinor = amountMinor
+                )
+            )
+
+            // Transfer fee recorded separately as an expense so transfers themselves stay neutral
+            if (type == TransactionType.TRANSFER && transferFeeMinor > 0L) {
+                val otherCatId = categoryDao.getAllOnce()
+                    .firstOrNull { it.type == CategoryType.EXPENSE && it.name.equals("Other", ignoreCase = true) }?.id
+                val feeId = txDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.EXPENSE,
+                        amountMinor = transferFeeMinor,
+                        accountId = accountId,
+                        categoryId = otherCatId,
+                        note = "Transfer fee: ${note.trim()}",
+                        timestamp = timestamp,
+                        linkedEntityId = txId,
+                    )
+                )
+                txDao.insertAudit(
+                    TransactionAuditEntity(
+                        transactionId = feeId,
+                        action = "CREATE",
+                        summary = "Transfer fee for tx #$txId",
+                        newAmountMinor = transferFeeMinor
+                    )
+                )
+            }
+
+            txId
+        }
+    }
+
+    suspend fun updateTransaction(
+        existing: TransactionEntity,
+        newType: TransactionType,
+        newAmountMinor: Long,
+        newAccountId: Long,
+        newToAccountId: Long?,
+        newCategoryId: Long?,
+        newMemberId: Long?,
+        newNote: String,
+        newTimestamp: Long,
+        newSplits: List<SplitInput> = emptyList(),
+        newReceiptUri: String? = null,
+    ) {
+        require(newAmountMinor > 0L) { "Amount must be greater than zero" }
+        require(newNote.isNotBlank()) { "Mandatory note/reason is required" }
+        if (newType == TransactionType.TRANSFER) {
+            require(newToAccountId != null && newToAccountId != newAccountId) {
+                "Transfer requires a distinct destination account"
+            }
+        }
+        if (newSplits.isNotEmpty()) {
+            require(newSplits.sumOf { it.amountMinor } == newAmountMinor) {
+                "Split amounts must equal total amount"
+            }
+        }
+
+        db.withTransaction {
+            val updated = existing.copy(
+                type = newType,
+                amountMinor = newAmountMinor,
+                accountId = newAccountId,
+                toAccountId = newToAccountId,
+                categoryId = newCategoryId,
+                memberId = if (newSplits.isNotEmpty()) null else newMemberId,
+                note = newNote.trim(),
+                timestamp = newTimestamp,
+            )
+            txDao.update(updated)
+            txDao.deleteSplitsForTransaction(existing.id)
+            if (newSplits.isNotEmpty()) {
+                txDao.insertSplits(
+                    newSplits.map {
+                        TransactionSplitEntity(
+                            transactionId = existing.id,
+                            memberId = it.memberId,
+                            amountMinor = it.amountMinor
+                        )
+                    }
+                )
+            }
+            if (!newReceiptUri.isNullOrBlank()) {
+                txDao.deleteAttachmentsForTransaction(existing.id)
+                txDao.insertAttachment(
+                    AttachmentEntity(transactionId = existing.id, uri = newReceiptUri, caption = newNote.trim())
+                )
+            }
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = existing.id,
+                    action = "UPDATE",
+                    summary = "Updated ${newType.name}: ${newNote.trim()}",
+                    previousAmountMinor = existing.amountMinor,
+                    newAmountMinor = newAmountMinor,
+                )
+            )
+        }
+    }
+
+    suspend fun softDeleteTransaction(tx: TransactionEntity) {
+        db.withTransaction {
+            txDao.softDelete(tx.id, System.currentTimeMillis())
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = tx.id,
+                    action = "SOFT_DELETE",
+                    summary = "Deleted ${tx.type.name}: ${tx.note}",
+                    previousAmountMinor = tx.amountMinor,
+                    newAmountMinor = 0L
+                )
+            )
+        }
+    }
+
+    suspend fun restoreTransaction(tx: TransactionEntity) {
+        db.withTransaction {
+            txDao.restore(tx.id)
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = tx.id,
+                    action = "RESTORE",
+                    summary = "Restored ${tx.type.name}: ${tx.note}",
+                    previousAmountMinor = 0L,
+                    newAmountMinor = tx.amountMinor
+                )
+            )
+        }
+    }
+
+    suspend fun purgeTransaction(tx: TransactionEntity) {
+        db.withTransaction {
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = tx.id,
+                    action = "PURGE",
+                    summary = "Permanently purged ${tx.type.name}: ${tx.note}",
+                    previousAmountMinor = tx.amountMinor,
+                    newAmountMinor = null
+                )
+            )
+            txDao.purge(tx.id)
+        }
+    }
+
+    // Budgets
+    suspend fun saveBudget(monthKey: String, scope: BudgetScope, targetId: Long?, limitMinor: Long) {
+        require(limitMinor > 0L) { "Budget limit must be positive" }
+        budgetGoalDao.upsertBudget(
+            BudgetEntity(
+                monthKey = monthKey,
+                scope = scope,
+                targetId = targetId,
+                limitMinor = limitMinor
+            )
+        )
+    }
+
+    suspend fun deleteBudget(id: Long) = budgetGoalDao.deleteBudget(id)
+
+    // Savings Goals
+    suspend fun createSavingsGoal(
+        name: String,
+        targetMinor: Long,
+        initialMinor: Long = 0L,
+        targetDateMillis: Long? = null,
+        isEmergencyFund: Boolean = false,
+    ): Long {
+        require(name.isNotBlank()) { "Goal name required" }
+        require(targetMinor > 0L) { "Target amount must be positive" }
+        return budgetGoalDao.insertGoal(
+            SavingsGoalEntity(
+                name = name.trim(),
+                targetMinor = targetMinor,
+                currentMinor = initialMinor,
+                targetDateMillis = targetDateMillis,
+                isEmergencyFund = isEmergencyFund
+            )
+        )
+    }
+
+    suspend fun contributeToSavingsGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
+        require(amountMinor > 0L) { "Contribution must be positive" }
+        db.withTransaction {
+            val goal = budgetGoalDao.getGoalById(goalId) ?: error("Goal not found")
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.SAVINGS_CONTRIBUTION,
+                    amountMinor = amountMinor,
+                    accountId = accountId,
+                    note = note.ifBlank { "Savings: ${goal.name}" },
+                    linkedEntityId = goalId
+                )
+            )
+            budgetGoalDao.updateGoal(goal.copy(currentMinor = goal.currentMinor + amountMinor))
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Savings contribution to ${goal.name}",
+                    newAmountMinor = amountMinor
+                )
+            )
+        }
+    }
+
+    suspend fun deleteGoal(id: Long) = budgetGoalDao.deleteGoal(id)
+
+    // Loans
+    suspend fun createLoan(
+        personName: String,
+        direction: LoanDirection,
+        principalMinor: Long,
+        accountId: Long,
+        dueDateMillis: Long?,
+        note: String,
+    ): Long {
+        require(personName.isNotBlank()) { "Person name required" }
+        require(principalMinor > 0L) { "Principal must be positive" }
+        return db.withTransaction {
+            val loanId = phase2Dao.insertLoan(
+                LoanEntity(
+                    personName = personName.trim(),
+                    direction = direction,
+                    principalMinor = principalMinor,
+                    paidMinor = 0L,
+                    accountId = accountId,
+                    dueDateMillis = dueDateMillis,
+                    note = note.trim()
+                )
+            )
+            val txType = if (direction == LoanDirection.LENT) TransactionType.LOAN_GIVEN else TransactionType.LOAN_RECEIVED
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = txType,
+                    amountMinor = principalMinor,
+                    accountId = accountId,
+                    note = note.ifBlank { "${direction.name}: ${personName.trim()}" },
+                    linkedEntityId = loanId
+                )
+            )
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Loan ${direction.name} (${personName.trim()})",
+                    newAmountMinor = principalMinor
+                )
+            )
+            loanId
+        }
+    }
+
+    suspend fun recordLoanRepayment(loanId: Long, amountMinor: Long, accountId: Long, note: String) {
+        require(amountMinor > 0L) { "Repayment must be positive" }
+        db.withTransaction {
+            val loan = phase2Dao.getLoanById(loanId) ?: error("Loan not found")
+            val remaining = max(0L, loan.principalMinor - loan.paidMinor)
+            val applied = amountMinor.coerceAtMost(remaining)
+            require(applied > 0L) { "Loan is already fully settled" }
+
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.LOAN_REPAYMENT,
+                    amountMinor = applied,
+                    accountId = accountId,
+                    note = note.ifBlank { "Loan repayment: ${loan.personName}" },
+                    linkedEntityId = loanId
+                )
+            )
+            phase2Dao.insertRepayment(
+                LoanRepaymentEntity(
+                    loanId = loanId,
+                    amountMinor = applied,
+                    accountId = accountId,
+                    transactionId = txId,
+                    note = note.trim()
+                )
+            )
+            phase2Dao.updateLoan(loan.copy(paidMinor = loan.paidMinor + applied))
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Loan repayment (${loan.personName})",
+                    newAmountMinor = applied
+                )
+            )
+        }
+    }
+
+    // Bills
+    suspend fun addBill(
+        title: String,
+        billType: String,
+        amountMinor: Long,
+        dueDateMillis: Long,
+        reminderEnabled: Boolean,
+    ): Long {
+        require(title.isNotBlank()) { "Bill title required" }
+        require(amountMinor > 0L) { "Amount must be positive" }
+        return phase2Dao.insertBill(
+            BillEntity(
+                title = title.trim(),
+                billType = billType,
+                amountMinor = amountMinor,
+                dueDateMillis = dueDateMillis,
+                reminderEnabled = reminderEnabled
+            )
+        )
+    }
+
+    suspend fun payBill(billId: Long, accountId: Long) {
+        db.withTransaction {
+            val bill = phase2Dao.getBillById(billId) ?: error("Bill not found")
+            if (bill.isPaid) return@withTransaction
+            val catId = categoryDao.getAllOnce().firstOrNull {
+                it.type == CategoryType.EXPENSE && it.name.contains(bill.billType, ignoreCase = true)
+            }?.id ?: categoryDao.getAllOnce().firstOrNull { it.type == CategoryType.EXPENSE }?.id
+
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.EXPENSE,
+                    amountMinor = bill.amountMinor,
+                    accountId = accountId,
+                    categoryId = catId,
+                    note = "Bill paid: ${bill.title}",
+                    linkedEntityId = billId
+                )
+            )
+            phase2Dao.updateBill(
+                bill.copy(isPaid = true, paidAtMillis = System.currentTimeMillis(), accountId = accountId)
+            )
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Paid bill ${bill.title}",
+                    newAmountMinor = bill.amountMinor
+                )
+            )
+        }
+    }
+
+    suspend fun deleteBill(id: Long) = phase2Dao.deleteBill(id)
+
+    // Installments
+    suspend fun addInstallment(
+        title: String,
+        totalPurchaseMinor: Long,
+        downPaymentMinor: Long,
+        monthlyInstallmentMinor: Long,
+        totalInstallments: Int,
+        nextPaymentDateMillis: Long,
+        accountId: Long,
+    ): Long {
+        require(title.isNotBlank()) { "Title required" }
+        require(monthlyInstallmentMinor > 0L && totalInstallments > 0) { "Invalid installment plan" }
+        return db.withTransaction {
+            val id = phase2Dao.insertInstallment(
+                InstallmentEntity(
+                    title = title.trim(),
+                    totalPurchaseMinor = totalPurchaseMinor,
+                    downPaymentMinor = downPaymentMinor,
+                    monthlyInstallmentMinor = monthlyInstallmentMinor,
+                    totalInstallments = totalInstallments,
+                    paidInstallments = 0,
+                    nextPaymentDateMillis = nextPaymentDateMillis,
+                    accountId = accountId
+                )
+            )
+            if (downPaymentMinor > 0L) {
+                val otherCat = categoryDao.getAllOnce().firstOrNull { it.type == CategoryType.EXPENSE }?.id
+                txDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.EXPENSE,
+                        amountMinor = downPaymentMinor,
+                        accountId = accountId,
+                        categoryId = otherCat,
+                        note = "Down payment: ${title.trim()}",
+                        linkedEntityId = id
+                    )
+                )
+            }
+            id
+        }
+    }
+
+    suspend fun payNextInstallment(installmentId: Long, accountId: Long) {
+        db.withTransaction {
+            val item = phase2Dao.getInstallmentById(installmentId) ?: error("Installment not found")
+            if (item.paidInstallments >= item.totalInstallments) return@withTransaction
+            val catId = categoryDao.getAllOnce().firstOrNull { it.type == CategoryType.EXPENSE }?.id
+            val nextNumber = item.paidInstallments + 1
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.EXPENSE,
+                    amountMinor = item.monthlyInstallmentMinor,
+                    accountId = accountId,
+                    categoryId = catId,
+                    note = "${item.title} - Installment $nextNumber/${item.totalInstallments}",
+                    linkedEntityId = installmentId
+                )
+            )
+            val nextCal = Calendar.getInstance().apply {
+                timeInMillis = item.nextPaymentDateMillis
+                add(Calendar.MONTH, 1)
+            }
+            phase2Dao.updateInstallment(
+                item.copy(
+                    paidInstallments = nextNumber,
+                    nextPaymentDateMillis = nextCal.timeInMillis
+                )
+            )
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Installment $nextNumber/${item.totalInstallments}: ${item.title}",
+                    newAmountMinor = item.monthlyInstallmentMinor
+                )
+            )
+        }
+    }
+
+    // Pakistani Rotating Committees
+    suspend fun addCommittee(
+        name: String,
+        monthlyContributionMinor: Long,
+        totalMembers: Int,
+        receivingTurn: Int,
+        membersSummary: String,
+    ): Long {
+        require(name.isNotBlank()) { "Committee name required" }
+        require(monthlyContributionMinor > 0L && totalMembers > 1) { "Invalid committee values" }
+        val total = monthlyContributionMinor * totalMembers
+        return phase2Dao.insertCommittee(
+            CommitteeEntity(
+                name = name.trim(),
+                totalAmountMinor = total,
+                monthlyContributionMinor = monthlyContributionMinor,
+                totalMembers = totalMembers,
+                receivingTurn = receivingTurn.coerceIn(1, totalMembers),
+                membersSummary = membersSummary.trim()
+            )
+        )
+    }
+
+    suspend fun payCommitteeContribution(committeeId: Long, accountId: Long) {
+        db.withTransaction {
+            val c = phase2Dao.getCommitteeById(committeeId) ?: error("Committee not found")
+            if (c.paidMonths >= c.totalMembers) return@withTransaction
+            val nextMonth = c.paidMonths + 1
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.COMMITTEE_CONTRIBUTION,
+                    amountMinor = c.monthlyContributionMinor,
+                    accountId = accountId,
+                    note = "${c.name} - Month $nextMonth/${c.totalMembers}",
+                    linkedEntityId = committeeId
+                )
+            )
+            phase2Dao.insertCommitteePayment(
+                CommitteePaymentEntity(
+                    committeeId = committeeId,
+                    monthNumber = nextMonth,
+                    amountMinor = c.monthlyContributionMinor,
+                    accountId = accountId,
+                    transactionId = txId
+                )
+            )
+            phase2Dao.updateCommittee(c.copy(paidMonths = nextMonth))
+        }
+    }
+
+    suspend fun receiveCommitteePayout(committeeId: Long, accountId: Long) {
+        db.withTransaction {
+            val c = phase2Dao.getCommitteeById(committeeId) ?: error("Committee not found")
+            if (c.hasReceivedPayout) return@withTransaction
+            txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.COMMITTEE_PAYOUT,
+                    amountMinor = c.totalAmountMinor,
+                    accountId = accountId,
+                    note = "Committee payout received: ${c.name}",
+                    linkedEntityId = committeeId
+                )
+            )
+            phase2Dao.updateCommittee(c.copy(hasReceivedPayout = true))
+        }
+    }
+
+    // Recurring Rules (auto-generation without duplicates via dedupeKey)
+    suspend fun addRecurringRule(
+        title: String,
+        type: TransactionType,
+        amountMinor: Long,
+        accountId: Long,
+        categoryId: Long,
+        memberId: Long?,
+        frequency: RecurrenceFrequency,
+        firstRunMillis: Long,
+    ): Long {
+        require(title.isNotBlank()) { "Title required" }
+        require(amountMinor > 0L) { "Amount must be positive" }
+        return phase2Dao.insertRecurringRule(
+            RecurringRuleEntity(
+                title = title.trim(),
+                type = type,
+                amountMinor = amountMinor,
+                accountId = accountId,
+                categoryId = categoryId,
+                memberId = memberId,
+                frequency = frequency,
+                nextRunMillis = firstRunMillis
+            )
+        )
+    }
+
+    suspend fun deleteRecurringRule(id: Long) = phase2Dao.deleteRecurringRule(id)
+
+    suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): Int {
+        var generated = 0
+        db.withTransaction {
+            val dueRules = phase2Dao.getDueRecurringRules(nowMillis)
+            for (rule in dueRules) {
+                var nextRun = rule.nextRunMillis
+                var guard = 0
+                while (nextRun <= nowMillis && guard < 24) {
+                    val dedupe = "rec_${rule.id}_$nextRun"
+                    if (txDao.findByDedupeKey(dedupe) == null) {
+                        val txId = txDao.insert(
+                            TransactionEntity(
+                                type = rule.type,
+                                amountMinor = rule.amountMinor,
+                                accountId = rule.accountId,
+                                categoryId = rule.categoryId,
+                                memberId = rule.memberId,
+                                note = "${rule.title} (Auto)",
+                                timestamp = nextRun,
+                                dedupeKey = dedupe
+                            )
+                        )
+                        txDao.insertAudit(
+                            TransactionAuditEntity(
+                                transactionId = txId,
+                                action = "CREATE",
+                                summary = "Recurring auto-entry: ${rule.title}",
+                                newAmountMinor = rule.amountMinor
+                            )
+                        )
+                        generated++
+                    }
+                    nextRun = advanceTimestamp(nextRun, rule.frequency)
+                    guard++
+                }
+                phase2Dao.updateRecurringRule(
+                    rule.copy(nextRunMillis = nextRun, lastRunMillis = nowMillis)
+                )
+            }
+        }
+        return generated
+    }
+
+    private fun advanceTimestamp(fromMillis: Long, freq: RecurrenceFrequency): Long {
+        val cal = Calendar.getInstance().apply { timeInMillis = fromMillis }
+        when (freq) {
+            RecurrenceFrequency.DAILY -> cal.add(Calendar.DAY_OF_MONTH, 1)
+            RecurrenceFrequency.WEEKLY -> cal.add(Calendar.WEEK_OF_YEAR, 1)
+            RecurrenceFrequency.MONTHLY -> cal.add(Calendar.MONTH, 1)
+            RecurrenceFrequency.YEARLY -> cal.add(Calendar.YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
+
+    // Assets & Liabilities
+    suspend fun addAssetLiability(
+        name: String,
+        kind: AssetLiabilityKind,
+        categoryLabel: String,
+        valueMinor: Long,
+        note: String,
+    ): Long {
+        require(name.isNotBlank()) { "Name required" }
+        require(valueMinor >= 0L) { "Value must be non-negative" }
+        return phase2Dao.insertAssetLiability(
+            AssetLiabilityEntity(
+                name = name.trim(),
+                kind = kind,
+                categoryLabel = categoryLabel.trim(),
+                valueMinor = valueMinor,
+                note = note.trim()
+            )
+        )
+    }
+
+    suspend fun deleteAssetLiability(id: Long) = phase2Dao.deleteAssetLiability(id)
+
+    companion object {
+        fun computeAccountBalances(
+            accounts: List<AccountEntity>,
+            transactions: List<TransactionEntity>,
+            loans: List<LoanEntity>,
+        ): Map<Long, Long> {
+            val balances = accounts.associate { it.id to it.openingBalanceMinor }.toMutableMap()
+            val loanById = loans.associateBy { it.id }
+
+            for (tx in transactions) {
+                if (tx.isDeleted) continue
+                when (tx.type) {
+                    TransactionType.INCOME,
+                    TransactionType.LOAN_RECEIVED,
+                    TransactionType.COMMITTEE_PAYOUT -> {
+                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) + tx.amountMinor
+                    }
+                    TransactionType.EXPENSE,
+                    TransactionType.LOAN_GIVEN,
+                    TransactionType.SAVINGS_CONTRIBUTION,
+                    TransactionType.COMMITTEE_CONTRIBUTION -> {
+                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) - tx.amountMinor
+                    }
+                    TransactionType.TRANSFER -> {
+                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) - tx.amountMinor
+                        tx.toAccountId?.let { dest ->
+                            balances[dest] = (balances[dest] ?: 0L) + tx.amountMinor
+                        }
+                    }
+                    TransactionType.LOAN_REPAYMENT -> {
+                        val loan = tx.linkedEntityId?.let { loanById[it] }
+                        val delta = if (loan?.direction == LoanDirection.LENT) tx.amountMinor else -tx.amountMinor
+                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) + delta
+                    }
+                }
+            }
+            return balances
+        }
+
+        fun computeMemberMonthlySpending(
+            monthKey: String,
+            transactions: List<TransactionEntity>,
+            splits: List<TransactionSplitEntity>,
+        ): Map<Long, Long> {
+            val (start, end) = DateFormatUtil.monthBoundsMillis(monthKey)
+            val splitsByTx = splits.groupBy { it.transactionId }
+            val result = mutableMapOf<Long, Long>()
+            for (tx in transactions) {
+                if (tx.isDeleted || tx.type != TransactionType.EXPENSE) continue
+                if (tx.timestamp < start || tx.timestamp >= end) continue
+                val txSplits = splitsByTx[tx.id]
+                if (!txSplits.isNullOrEmpty()) {
+                    for (s in txSplits) {
+                        result[s.memberId] = (result[s.memberId] ?: 0L) + s.amountMinor
+                    }
+                } else if (tx.memberId != null) {
+                    result[tx.memberId] = (result[tx.memberId] ?: 0L) + tx.amountMinor
+                }
+            }
+            return result
+        }
+    }
+}
