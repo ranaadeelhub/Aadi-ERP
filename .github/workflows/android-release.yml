@@ -1,4 +1,4 @@
-name: Android Release
+name: Android APK Release
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-and-release:
-    name: Build, Test, Sign & Publish Android Release
+    name: Test, Build & Publish Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -32,34 +32,84 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Ensure debug keystore exists for Gradle debugConfig
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Run unit and Robolectric tests
         run: gradle :app:testDebugUnitTest
 
+      - name: Detect release signing configuration
+        id: signing
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KEYSTORE" = "true" ] && [ "$HAS_STORE_PASS" = "true" ] && [ "$HAS_KEY_PASS" = "true" ]; then
+            echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Decode release keystore
+        if: steps.signing.outputs.release_ready == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "Error: ANDROID_KEYSTORE_BASE64 secret is not configured."
-            exit 1
-          fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-key.jks"
 
       - name: Build signed release APK and AAB
+        if: steps.signing.outputs.release_ready == 'true'
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease :app:bundleRelease
 
-      - name: Verify APK signature and generate checksum
+      - name: Build debug-signed APK (initial testing fallback)
+        if: steps.signing.outputs.release_ready != 'true'
+        run: gradle :app:assembleDebug
+
+      - name: Prepare and verify APK artifact
+        id: artifacts
         run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          AAB_PATH="app/build/outputs/bundle/release/app-release.aab"
-          ls -lh "$APK_PATH" "$AAB_PATH"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK_PATH"
-          sha256sum "$APK_PATH" "$AAB_PATH" > release-checksums.sha256
-          cat release-checksums.sha256
+          mkdir -p dist
+          if [ "${{ steps.signing.outputs.release_ready }}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/family-finance-manager-release.apk
+            cp app/build/outputs/bundle/release/app-release.aab dist/family-finance-manager-release.aab
+            APK_FILE="dist/family-finance-manager-release.apk"
+            echo "signing_mode=Release-signed APK + AAB" >> "$GITHUB_OUTPUT"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk dist/family-finance-manager-debug.apk
+            APK_FILE="dist/family-finance-manager-debug.apk"
+            echo "signing_mode=Debug-signed APK (initial testing release)" >> "$GITHUB_OUTPUT"
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_FILE"
+          fi
+
+          (cd dist && sha256sum * > release-checksums.sha256)
+          ls -lh dist/
+          cat dist/release-checksums.sha256
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-finance-android-apk
+          path: dist/*
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -69,21 +119,24 @@ jobs:
           body: |
             ## Family Finance Manager ${{ github.ref_name }}
 
-            A privacy-focused, 100% offline personal and family finance management Android application.
+            A privacy-focused, 100% offline personal and family finance management Android application built with Kotlin, Jetpack Compose, and Room (SQLite).
 
-            ### Highlights
-            - **Zero-Network Privacy**: Stored locally in SQLite (Room) with no internet permissions or cloud login.
-            - **Accounts & Transfers**: Cash, Bank, JazzCash, Easypaisa, and custom accounts with exact minor-unit accounting.
-            - **Family Budgeting & Splits**: Assign expenses to family members, split bills by fixed amounts, and get 75%/90%/100% budget alerts.
-            - **Pakistani & Household Tools**: Rotating Committees (Bisi), Installments, Loans & Repayments, Utility Bills, Savings Goals, Recurring Rules, and Net Worth.
-            - **Bilingual English & Urdu RTL**: Instant switching between English and Urdu (`اردو`) with full RTL mirroring.
+            **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
+
+            ### Implemented Features
+            - **100% Offline SQLite Ledger**: Room database with 17 tables, integer minor currency units, atomic transfers, and recoverable Trash + audit history.
+            - **Accounts & Family Splits**: Cash, Bank, JazzCash, Easypaisa, custom accounts, and fixed-amount expense splitting across family members.
+            - **Budgets & Savings**: Monthly overall/category/member budgets (75%/90%/100% alerts), savings goals, and emergency fund.
+            - **Phase 2 Tools**: Loans & repayments, household bills, installments, Pakistani committees (Bisi), recurring schedules, financial calendar, and net worth.
+            - **English & Urdu RTL**: Instant language toggle with full RTL layout and light/dark themes.
             - **Security & Local Backups**: Salted PBKDF2 PIN lock, Biometric unlock, JSON/CSV export & import, and AES-256-GCM encrypted `.ffbak` backups.
 
-            ### Installation
-            1. Download `app-release.apk` from the Assets section below.
-            2. On your Android device (Android 7.0 / API 24 or higher), allow installing apps from your browser/file manager if prompted.
-            3. Open `app-release.apk` and tap **Install**.
+            ### Android Installation
+            1. Download the `.apk` file from the **Assets** section below.
+            2. On your Android device (**Android 7.0 / API 24 or higher**), allow installing apps from your browser/file manager if prompted.
+            3. Open the downloaded `.apk` file and tap **Install**.
+          fail_on_unmatched_files: false
           files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
-            release-checksums.sha256
+            dist/*.apk
+            dist/*.aab
+            dist/release-checksums.sha256
