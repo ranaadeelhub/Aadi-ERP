@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish (e.g., v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
 
 permissions:
   contents: write
@@ -116,29 +122,62 @@ jobs:
           name: family-finance-android-apk
           path: dist/*
 
+      - name: Resolve or create release tag
+        id: release_meta
+        shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="$(printf '%s' "$INPUT_RELEASE_TAG" | xargs)"
+            if [ -z "$RELEASE_TAG" ]; then
+              RELEASE_TAG="v1.0.0"
+            fi
+          fi
+
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Tag ${RELEASE_TAG} not found on origin; creating from origin/main..."
+            git fetch origin main --depth=1
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${RELEASE_TAG}" FETCH_HEAD -m "Aadi-ERP Android ${RELEASE_TAG}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          else
+            echo "Using existing remote tag ${RELEASE_TAG}."
+          fi
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: Family Finance Manager ${{ github.ref_name }}
+          tag_name: ${{ steps.release_meta.outputs.release_tag }}
+          name: Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
+          draft: false
+          prerelease: false
+          make_latest: 'true'
           body: |
-            ## Family Finance Manager ${{ github.ref_name }}
+            ## Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
 
             A privacy-focused, 100% offline personal and family finance management Android application built with Kotlin, Jetpack Compose, and Room (SQLite).
 
             **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
 
-            ### Implemented Features
-            - **100% Offline SQLite Ledger**: Room database with 17 tables, integer minor currency units, atomic transfers, and recoverable Trash + audit history.
-            - **Accounts & Family Splits**: Cash, Bank, JazzCash, Easypaisa, custom accounts, and fixed-amount expense splitting across family members.
-            - **Budgets & Savings**: Monthly overall/category/member budgets (75%/90%/100% alerts), savings goals, and emergency fund.
-            - **Phase 2 Tools**: Loans & repayments, household bills, installments, Pakistani committees (Bisi), recurring schedules, financial calendar, and net worth.
-            - **English & Urdu RTL**: Instant language toggle with full RTL layout and light/dark themes.
+            ### Key Features
+            - **100% Offline SQLite Ledger**: Room database with integer minor currency units, atomic transfers, recoverable Trash, and audit history.
+            - **Accounts & Family Splits**: Cash, Bank, JazzCash, Easypaisa, custom accounts, and expense splitting across family members.
+            - **Budgets & Savings**: Monthly overall, category, and member budgets with alerts, savings goals, and emergency fund tracking.
+            - **Loans, Bills & Committees**: Track loans and repayments, household bills, installments, Pakistani committees (Bisi), recurring schedules, financial calendar, and net worth.
+            - **English & Urdu RTL**: Instant language switcher with full RTL layout plus light and dark themes.
             - **Security & Local Backups**: Salted PBKDF2 PIN lock, Biometric unlock, JSON/CSV export & import, and AES-256-GCM encrypted `.ffbak` backups.
 
             ### Android Installation
             1. Download the `.apk` file from the **Assets** section below.
-            2. On your Android device (**Android 7.0 / API 24 or higher**), allow installing apps from your browser/file manager if prompted.
+            2. On your Android device (**Android 7.0 / API 24 or higher**), allow installing apps from your browser or file manager if prompted.
             3. Open the downloaded `.apk` file and tap **Install**.
           fail_on_unmatched_files: false
           files: |
