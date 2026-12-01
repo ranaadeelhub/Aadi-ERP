@@ -45,11 +45,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.FinanceUiState
 import com.example.ui.theme.ThemeMode
+import com.example.updater.UpdateAvailability
+import com.example.util.DateFormatUtil
 import com.example.util.SupportedCurrency
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -68,6 +71,8 @@ fun SettingsScreen(
     onPrepareImportUri: (Uri, Boolean, Boolean) -> Unit,
     onConfirmImport: (Boolean, String) -> Unit,
     onDismissImport: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
+    onAutoUpdateCheckChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -202,7 +207,7 @@ fun SettingsScreen(
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        OutlinedButton(onClick = { exportJsonLauncher.launch("family_finance_backup.json") }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { exportJsonLauncher.launch("aadi_erp_backup.json") }, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.exportJson)
                         }
                         OutlinedButton(onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
@@ -214,11 +219,66 @@ fun SettingsScreen(
                         OutlinedButton(onClick = { importEncLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.importEncrypted)
                         }
-                        OutlinedButton(onClick = { exportCsvLauncher.launch("family_finance_transactions.csv") }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { exportCsvLauncher.launch("aadi_erp_transactions.csv") }, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.exportCsv)
                         }
                         OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text(strings.importCsv)
+                        }
+                    }
+                }
+            }
+
+            // About Aadi-ERP & In-App Updates
+            item {
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.aboutAppTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${strings.appTitle} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            strings.offlinePrivacySummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (state.prefs.lastUpdateCheckAtMillis > 0L) {
+                            Text(
+                                text = "${strings.updater.lastCheckedLabel}: ${DateFormatUtil.formatDateTime(state.prefs.lastUpdateCheckAtMillis, state.prefs.language.isUrdu)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.updater.autoUpdateChecksLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = state.prefs.autoUpdateCheckEnabled,
+                                onCheckedChange = onAutoUpdateCheckChange,
+                                modifier = Modifier.testTag("settings_auto_update_switch")
+                            )
+                        }
+                        val avail = state.updateState.availability
+                        Button(
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_check_updates_button")
+                        ) {
+                            val label = when (avail) {
+                                is UpdateAvailability.UpdateAvailable -> "${strings.updater.updateNow} (v${avail.release.versionName})"
+                                is UpdateAvailability.Checking -> strings.updater.checkingForUpdates
+                                else -> strings.updater.checkForUpdates
+                            }
+                            Text(label)
                         }
                     }
                 }
@@ -272,7 +332,7 @@ fun SettingsScreen(
                     enabled = exportPassphrase.isNotBlank(),
                     onClick = {
                         showEncryptedExportDialog = false
-                        exportEncLauncher.launch("family_finance_secure.ffbak")
+                        exportEncLauncher.launch("aadi_erp_secure.ffbak")
                     }
                 ) { Text(strings.save) }
             },

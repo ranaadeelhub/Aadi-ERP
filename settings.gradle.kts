@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Family Finance"
+rootProject.name = "Aadi-ERP"
 
 include(":app")

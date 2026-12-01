@@ -18,9 +18,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -65,9 +64,8 @@ enum class TxSortOrder {
 fun TransactionsScreen(
     state: FinanceUiState,
     onEditTransaction: (TransactionEntity) -> Unit,
-    onDeleteTransaction: (TransactionEntity) -> Unit,
+    onOpenReceipt: (TransactionEntity) -> Unit,
     onRestoreTransaction: (TransactionEntity) -> Unit,
-    onPurgeTransaction: (TransactionEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -81,14 +79,14 @@ fun TransactionsScreen(
     var filterMemberId by remember { mutableStateOf<Long?>(null) }
     var sortOrder by remember { mutableStateOf(TxSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showTrashAuditSheet by remember { mutableStateOf(false) }
+    var showAuditSheet by remember { mutableStateOf(false) }
 
     val accountMap = remember(state.accounts) { state.accounts.associateBy { it.id } }
     val catMap = remember(state.categories) { state.categories.associateBy { it.id } }
-    val memberMap = remember(state.members) { state.members.associateBy { it.id } }
+    val memberMap = state.allMembersById
 
     val filtered = remember(
-        state.transactions, query, filterType, filterAccountId, filterCategoryId, filterMemberId, sortOrder
+        state.transactions, query, filterType, filterAccountId, filterCategoryId, filterMemberId, sortOrder, memberMap
     ) {
         val q = query.trim().lowercase()
         val list = state.transactions.filter { tx ->
@@ -99,12 +97,14 @@ fun TransactionsScreen(
                     (state.splitsByTxId[tx.id]?.any { it.memberId == filterMemberId } == true)) &&
                 (q.isEmpty() ||
                     tx.note.lowercase().contains(q) ||
+                    tx.reference.lowercase().contains(q) ||
+                    tx.transferReference.lowercase().contains(q) ||
                     (catMap[tx.categoryId]?.name?.lowercase()?.contains(q) == true) ||
                     (memberMap[tx.memberId]?.name?.lowercase()?.contains(q) == true) ||
                     (accountMap[tx.accountId]?.name?.lowercase()?.contains(q) == true))
         }
         when (sortOrder) {
-            TxSortOrder.DATE_DESC -> list.sortedByDescending { it.timestamp }
+            TxSortOrder.DATE_DESC -> list.sortedWith(compareByDescending<TransactionEntity> { it.timestamp }.thenByDescending { it.id })
             TxSortOrder.AMOUNT_DESC -> list.sortedByDescending { it.amountMinor }
             TxSortOrder.AMOUNT_ASC -> list.sortedBy { it.amountMinor }
         }
@@ -143,8 +143,8 @@ fun TransactionsScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { showTrashAuditSheet = true }) {
-                            Icon(Icons.Filled.History, contentDescription = strings.trashAndAudit)
+                        IconButton(onClick = { showAuditSheet = true }) {
+                            Icon(Icons.Filled.History, contentDescription = strings.auditHistory)
                         }
                     }
                 }
@@ -161,7 +161,7 @@ fun TransactionsScreen(
                 )
             }
 
-            // Type & Account & Member Filter Chips
+            // Type & Account & Active Member Filter Chips
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -194,6 +194,13 @@ fun TransactionsScreen(
                             label = { Text(strings.transfer) }
                         )
                     }
+                    item {
+                        FilterChip(
+                            selected = filterType == TransactionType.BALANCE_ADJUSTMENT,
+                            onClick = { filterType = if (filterType == TransactionType.BALANCE_ADJUSTMENT) null else TransactionType.BALANCE_ADJUSTMENT },
+                            label = { Text(strings.addBalance) }
+                        )
+                    }
                     items(state.accounts.filter { !it.isArchived }, key = { "acc_${it.id}" }) { acc ->
                         FilterChip(
                             selected = filterAccountId == acc.id,
@@ -218,7 +225,7 @@ fun TransactionsScreen(
             } else {
                 items(filtered, key = { it.id }) { tx ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("ledger_tx_row_${tx.id}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TransactionRowItem(
@@ -235,10 +242,14 @@ fun TransactionsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = { onDeleteTransaction(tx) },
-                            modifier = Modifier.testTag("delete_tx_${tx.id}")
+                            onClick = { onOpenReceipt(tx) },
+                            modifier = Modifier.testTag("receipt_tx_${tx.id}")
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = strings.deleteTransaction)
+                            Icon(
+                                Icons.Filled.ReceiptLong,
+                                contentDescription = strings.pdfReceipt,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -246,10 +257,10 @@ fun TransactionsScreen(
         }
     }
 
-    if (showTrashAuditSheet) {
+    if (showAuditSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showTrashAuditSheet = false },
+            onDismissRequest = { showAuditSheet = false },
             sheetState = sheetState
         ) {
             Column(
@@ -258,43 +269,39 @@ fun TransactionsScreen(
                     .padding(horizontal = 20.dp)
                     .navigationBarsPadding()
             ) {
-                Text(strings.trashAndAudit, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(strings.deletedTransactions, style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
+                Text(strings.auditHistory, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(10.dp))
                 LazyColumn(
-                    modifier = Modifier.height(220.dp),
+                    modifier = Modifier.height(300.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(state.deletedTransactions, key = { it.id }) { tx ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (state.deletedTransactions.isNotEmpty()) {
+                        item {
+                            Text(strings.deletedTransactions, style = MaterialTheme.typography.titleSmall)
+                        }
+                        items(state.deletedTransactions, key = { it.id }) { tx ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(tx.note, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "${MoneyFormat.format(tx.amountMinor, currency)} • ${DateFormatUtil.formatDate(tx.timestamp, isUrdu)}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                IconButton(onClick = { onRestoreTransaction(tx) }) {
-                                    Icon(Icons.Filled.Restore, contentDescription = strings.restoreTransaction)
-                                }
-                                IconButton(onClick = { onPurgeTransaction(tx) }) {
-                                    Icon(Icons.Filled.DeleteForever, contentDescription = "Purge")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(tx.note, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            "${MoneyFormat.format(tx.amountMinor, currency)} • ${DateFormatUtil.formatDate(tx.timestamp, isUrdu)}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    IconButton(onClick = { onRestoreTransaction(tx) }) {
+                                        Icon(Icons.Filled.Restore, contentDescription = strings.restoreTransaction)
+                                    }
                                 }
                             }
                         }
                     }
-                    item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(strings.auditHistory, style = MaterialTheme.typography.titleSmall)
-                    }
-                    items(state.auditLog.take(30), key = { it.id }) { log ->
+                    items(state.auditLog.take(50), key = { it.id }) { log ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -307,9 +314,9 @@ fun TransactionsScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
-                    onClick = { showTrashAuditSheet = false },
+                    onClick = { showAuditSheet = false },
                     modifier = Modifier.align(Alignment.End)
-                ) { Text(strings.cancel) }
+                ) { Text(strings.done) }
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }

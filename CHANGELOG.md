@@ -1,6 +1,17 @@
 # Changelog
 
-All notable changes to **Family Finance Manager** are documented in this file.
+All notable changes to **Aadi-ERP** (formerly Family Finance Manager) are documented in this file.
+
+## [1.1.0] - Aadi-ERP Upgrade
+
+### Added & Improved
+- **Aadi-ERP Branding**: Updated visible app name, launcher icon label, localized English & Urdu strings, notification channel name, backup defaults, and Settings About card while preserving `applicationId`, signing configs, and SQLite database compatibility.
+- **Protected Ledger & PDF Receipts**: Removed transaction deletion from Ledger while preserving editing and balance updates; added native Android `PdfDocument` receipt generation with preview, Print/Save PDF, and Share (`FileProvider`).
+- **Bank Accounts & Balance Adjustments**: Added Account IDs (`#id`), Bank Name, locked Original Opening Balance on edit, and audited Balance Adjustments (`BALANCE_ADJUSTMENT`) with PDF receipts.
+- **Protected Family Member Archiving & Deleted History**: Added mandatory deletion reason (minimum 5 characters) + confirmation checkbox soft-delete flow (`isDeleted`, `deletedAt`, `deletionReason`) and a **Deleted History** tab preserving all historical entries and statements.
+- **Family Member Statements**: Full-screen bank-style financial statement with period presets (`All Time`, `This Month`, `Last Month`, `Custom`), opening/closing/summary metrics, daily-grouped running balances, and multi-page PDF export/print/share.
+- **Money Move Out Banking Transfer**: Guided 3-step transfer sheet (`FORM` -> `CONFIRM` -> `SUCCESS`) with source/destination cards, live available balance display, strict overdraft validation, unique `transferReference`, and PDF transfer receipt.
+- **Safe Room Migration (`1 -> 2`)**: Non-destructive `ALTER TABLE` migration preserving all existing accounts, members, transactions, splits, loans, budgets, goals, bills, committees, and balances.
 
 ## [1.0.0] - 2026-11-30
 

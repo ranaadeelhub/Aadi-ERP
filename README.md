@@ -1,12 +1,10 @@
-# Family Finance Manager
+# Aadi-ERP
 
-A privacy-focused, 100% offline personal and family finance management Android application with complete English and Urdu (`اردو`) RTL support.
+A privacy-focused, 100% offline personal and family ERP & finance management Android application with complete English and Urdu (`اردو`) RTL support.
 
 ## Application Overview
 
-Family Finance Manager helps households track daily income, expenses, account balances, family member spending, monthly budgets, savings goals, loans, utility bills, installments, and rotating committees (Bisi) entirely on-device—without requiring internet access, accounts, or cloud servers.
-
-> **Implementation Note:** Because this project runs in a native Android toolchain environment, the app is built natively with **Kotlin**, **Jetpack Compose (Material Design 3)**, and **Room (SQLite)** rather than Flutter/Dart.
+Aadi-ERP helps households and small family businesses track daily income, expenses, bank accounts, account balance adjustments, family member spending & statements, monthly budgets, savings goals, loans, utility bills, installments, and rotating committees (Bisi) entirely on-device—without requiring internet access, accounts, or cloud servers.
 
 ---
 
@@ -14,15 +12,15 @@ Family Finance Manager helps households track daily income, expenses, account ba
 
 ### Core Financial Engine
 - **Integer Minor Currency Units**: All amounts are stored as `Long` minor units (paisas/cents) to eliminate floating-point rounding drift.
-- **Atomic Database Transactions**: Transfers, split expenses, loan repayments, bill payments, installments, and committee movements run inside Room `withTransaction`.
-- **Audit Log & Recoverable Trash**: Deleting a transaction moves it to Trash with full restore/purge capability and writes an audit trail entry.
+- **Atomic Database Transactions**: Transfers (Money Move Out), split expenses, balance adjustments, loan repayments, bill payments, installments, and committee movements run inside Room `withTransaction`.
+- **Protected Ledger & Audit Trail**: Ledger entries support editing and institutional PDF Receipt generation/printing/sharing without accidental deletion, plus full audit history.
 
-### Phase 1 Features
+### Phase 1 & Aadi-ERP Features
 - **First-Time Onboarding**: Select English or Urdu (RTL), choose default currency (`PKR` default, plus `USD`, `SAR`, `AED`, `GBP`, `EUR`), enter optional name, create first account with opening balance, and optionally add family members.
-- **Dashboard**: Total balance, Today In/Out, Monthly Income/Expense/Net, quick actions (Money In, Money Out, Transfer), budget alerts, accounts overview carousel, and recent transactions.
-- **Accounts**: Cash, Bank, JazzCash, Easypaisa, and custom accounts; edit, archive/unarchive, Personal & Business scopes, and per-account ledger history.
-- **Family Members**: Profiles with relationships, Android Photo Picker avatars, monthly member budgets, individual financial statements, and fixed-amount expense splitting.
-- **Transaction Ledger**: Search, multi-facet filtering (type, account, member), sorting (date/amount), edit/soft-delete/restore, receipt photo attachments, and custom categories.
+- **Dashboard & Money Move Out**: Total balance, Today In/Out, Monthly Income/Expense/Net, quick actions (Money In, Money Out, guided Money Move Out bank transfer with strict overdraft validation and PDF transfer receipts), budget alerts, accounts overview carousel, and recent transactions.
+- **Accounts & Adjustments**: Cash, Bank (with Bank Name & Account ID), JazzCash, Easypaisa, and custom accounts; immutable opening balances, audited Add Balance / Adjustment entries, Personal & Business scopes, and per-account ledger history.
+- **Family Members & Statements**: Profiles with `#MEM-ID` badges, protected soft-deletion requiring reason & confirmation, Deleted History tab preserving past transactions, and full bank-style Family Member Financial Statements with period filtering and multi-page PDF export/print/share.
+- **Transaction Ledger & PDF Receipts**: Search, multi-facet filtering (type, account, member), sorting (date/amount), edit support, receipt photo attachments, custom categories, and instant PDF receipt generation (`PdfDocument`, `PrintManager`, `FileProvider`).
 - **Monthly Budgets & Savings Goals**: Overall, category, and member budgets with 75%, 90%, and 100% warnings; Savings Goals and Emergency Fund contributions.
 
 ### Phase 2 Features

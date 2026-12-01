@@ -23,11 +23,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -50,7 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -60,10 +66,12 @@ import com.example.data.db.FamilyMemberEntity
 import com.example.data.db.LoanDirection
 import com.example.data.db.LoanEntity
 import com.example.data.db.RecurrenceFrequency
+import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.i18n.LocalAppStrings
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
@@ -75,7 +83,7 @@ fun ModuleHostSheet(
     state: FinanceUiState,
     onDismiss: () -> Unit,
     onSaveMember: (FamilyMemberEntity?, String, String, String?, Long) -> Unit,
-    onDeleteMember: (FamilyMemberEntity) -> Unit,
+    onSoftDeleteMember: (FamilyMemberEntity, String) -> Unit,
     onAddLoan: (String, LoanDirection, Long, Long, Long?, String) -> Unit,
     onRepayLoan: (Long, Long, Long, String) -> Unit,
     onAddBill: (String, String, Long, Long, Boolean) -> Unit,
@@ -89,6 +97,8 @@ fun ModuleHostSheet(
     onAddRecurring: (String, TransactionType, Long, Long, Long, Long?, RecurrenceFrequency) -> Unit,
     onDeleteRecurring: (Long) -> Unit,
     onRunDueRecurring: () -> Unit,
+    onOpenReceipt: (TransactionEntity) -> Unit = {},
+    onMessage: (String) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val finColors = LocalFinanceColors.current
@@ -106,7 +116,13 @@ fun ModuleHostSheet(
                 .navigationBarsPadding()
         ) {
             when (moduleType) {
-                ModuleSheetType.FAMILY -> FamilyMembersSection(state, onSaveMember, onDeleteMember)
+                ModuleSheetType.FAMILY -> FamilyMembersSection(
+                    state = state,
+                    onSaveMember = onSaveMember,
+                    onSoftDeleteMember = onSoftDeleteMember,
+                    onOpenReceipt = onOpenReceipt,
+                    onMessage = onMessage
+                )
                 ModuleSheetType.LOANS -> LoansSection(state, defaultAccId, onAddLoan, onRepayLoan)
                 ModuleSheetType.BILLS -> BillsSection(state, defaultAccId, onAddBill, onPayBill, onDeleteBill)
                 ModuleSheetType.INSTALLMENTS -> InstallmentsSection(state, defaultAccId, onAddInstallment, onPayInstallment)
@@ -124,46 +140,153 @@ fun ModuleHostSheet(
 private fun FamilyMembersSection(
     state: FinanceUiState,
     onSaveMember: (FamilyMemberEntity?, String, String, String?, Long) -> Unit,
-    onDeleteMember: (FamilyMemberEntity) -> Unit,
+    onSoftDeleteMember: (FamilyMemberEntity, String) -> Unit,
+    onOpenReceipt: (TransactionEntity) -> Unit,
+    onMessage: (String) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
     var showAdd by remember { mutableStateOf(false) }
     var statementMember by remember { mutableStateOf<FamilyMemberEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<FamilyMemberEntity?>(null) }
+    var showDeletedTab by remember { mutableStateOf(false) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(strings.familyMembersTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        FilledTonalButton(onClick = { showAdd = true }) {
+        FilledTonalButton(
+            onClick = { showAdd = true },
+            modifier = Modifier.testTag("add_family_member_button")
+        ) {
             Icon(Icons.Filled.Add, null)
             Spacer(Modifier.width(4.dp))
             Text(strings.addFamilyMember)
         }
     }
-    Spacer(Modifier.height(12.dp))
-    LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.members, key = { it.id }) { m ->
-            val spent = state.memberMonthlySpending[m.id] ?: 0L
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (m.photoUri != null) {
-                        AsyncImage(
-                            model = m.photoUri,
-                            contentDescription = m.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(CircleShape)
-                        )
-                    } else {
-                        Surface(modifier = Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                            Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.padding(10.dp))
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = !showDeletedTab,
+            onClick = { showDeletedTab = false },
+            label = { Text("${strings.activeMembersTab} (${state.members.size})") },
+            modifier = Modifier.testTag("members_tab_active")
+        )
+        FilterChip(
+            selected = showDeletedTab,
+            onClick = { showDeletedTab = true },
+            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = { Text("${strings.deletedMembersHistoryTab} (${state.deletedMembers.size})") },
+            modifier = Modifier.testTag("members_tab_deleted")
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+
+    if (!showDeletedTab) {
+        LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.members, key = { it.id }) { m ->
+                val spent = state.memberMonthlySpending[m.id] ?: 0L
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (m.photoUri != null) {
+                            AsyncImage(
+                                model = m.photoUri,
+                                contentDescription = m.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(CircleShape)
+                            )
+                        } else {
+                            Surface(modifier = Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                                Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "#MEM-${m.id}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text("${m.name} (${m.relationship})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text("${strings.spent}: ${MoneyFormat.format(spent, currency)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(
+                            onClick = { statementMember = m },
+                            modifier = Modifier.testTag("member_statement_${m.id}")
+                        ) {
+                            Text(strings.memberStatement)
+                        }
+                        IconButton(
+                            onClick = { deleteTarget = m },
+                            modifier = Modifier.testTag("member_delete_btn_${m.id}")
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "Archive ${m.name}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${m.name} (${m.relationship})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text("${strings.spent}: ${MoneyFormat.format(spent, currency)}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    } else {
+        if (state.deletedMembers.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Text(
+                    strings.noDeletedMembers,
+                    modifier = Modifier.padding(18.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.deletedMembers, key = { it.id }) { m ->
+                    val txCount = state.transactions.count { tx ->
+                        tx.memberId == m.id || (state.splitsByTxId[tx.id]?.any { it.memberId == m.id } == true)
                     }
-                    TextButton(onClick = { statementMember = m }) { Text(strings.memberStatement) }
-                    IconButton(onClick = { onDeleteMember(m) }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "#MEM-${m.id} • ${m.name} (${m.relationship})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "${strings.deletedOnLabel}: ${m.deletedAt?.let { DateFormatUtil.formatDateTime(it, isUrdu) } ?: "-"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { statementMember = m },
+                                    modifier = Modifier.testTag("deleted_member_statement_${m.id}")
+                                ) {
+                                    Text(strings.memberStatement)
+                                }
+                            }
+                            Text(
+                                "${strings.deletionReasonLabel}: ${m.deletionReason?.ifBlank { "-" } ?: "-"}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "${strings.transactionsTitle}: $txCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -202,25 +325,78 @@ private fun FamilyMembersSection(
         )
     }
 
-    statementMember?.let { m ->
-        val memberTxs = state.transactions.filter { tx ->
-            tx.memberId == m.id || (state.splitsByTxId[tx.id]?.any { it.memberId == m.id } == true)
-        }
+    deleteTarget?.let { member ->
+        var reason by remember(member.id) { mutableStateOf("") }
+        var confirmed by remember(member.id) { mutableStateOf(false) }
+        val trimmedLen = reason.trim().length
+        val canConfirm = trimmedLen >= 5 && confirmed
+
         AlertDialog(
-            onDismissRequest = { statementMember = null },
-            title = { Text("${m.name} — ${strings.memberStatement}") },
+            onDismissRequest = { deleteTarget = null },
+            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("${strings.confirmDeleteMemberTitle}: ${member.name}") },
             text = {
-                LazyColumn(modifier = Modifier.height(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(memberTxs, key = { it.id }) { tx ->
-                        val share = state.splitsByTxId[tx.id]?.firstOrNull { it.memberId == m.id }?.amountMinor ?: tx.amountMinor
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(tx.note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            Text(MoneyFormat.format(share, currency), style = MaterialTheme.typography.labelMedium)
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            strings.confirmDeleteMemberWarning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text(strings.deletionReasonLabel) },
+                        supportingText = { Text("$trimmedLen / 5 • ${strings.deletionReasonMinHint}") },
+                        isError = reason.isNotEmpty() && trimmedLen < 5,
+                        modifier = Modifier.fillMaxWidth().testTag("member_delete_reason_input")
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = confirmed,
+                            onCheckedChange = { confirmed = it },
+                            modifier = Modifier.testTag("member_delete_confirm_checkbox")
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.confirmDeleteCheckboxLabel, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { statementMember = null }) { Text(strings.cancel) } }
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSoftDeleteMember(member, reason.trim())
+                        deleteTarget = null
+                    },
+                    enabled = canConfirm,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("member_confirm_delete_button")
+                ) {
+                    Text(strings.confirmDeleteMemberTitle, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    statementMember?.let { m ->
+        MemberStatementDialog(
+            member = m,
+            state = state,
+            onOpenReceipt = onOpenReceipt,
+            onMessage = onMessage,
+            onDismiss = { statementMember = null }
         )
     }
 }

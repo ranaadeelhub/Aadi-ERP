@@ -136,7 +136,7 @@ fun TransactionRowItem(
 ) {
     val finColors = LocalFinanceColors.current
     val style = when (tx.type) {
-        TransactionType.INCOME, TransactionType.LOAN_RECEIVED, TransactionType.COMMITTEE_PAYOUT ->
+        TransactionType.INCOME, TransactionType.BALANCE_ADJUSTMENT, TransactionType.LOAN_RECEIVED, TransactionType.COMMITTEE_PAYOUT ->
             TxVisualStyle(finColors.income, finColors.incomeContainer, isPos = true, showSign = true)
         TransactionType.TRANSFER ->
             TxVisualStyle(finColors.transfer, finColors.transferContainer, isPos = true, showSign = false)
@@ -150,6 +150,7 @@ fun TransactionRowItem(
 
     val icon = when (tx.type) {
         TransactionType.TRANSFER -> Icons.AutoMirrored.Filled.CompareArrows
+        TransactionType.BALANCE_ADJUSTMENT -> Icons.Filled.AccountBalanceWallet
         TransactionType.SAVINGS_CONTRIBUTION -> Icons.Filled.Savings
         TransactionType.LOAN_GIVEN, TransactionType.LOAN_RECEIVED, TransactionType.LOAN_REPAYMENT -> Icons.Filled.AccountBalance
         else -> categoryIconFor(category?.iconKey)
@@ -157,6 +158,7 @@ fun TransactionRowItem(
 
     val catLabel = when (tx.type) {
         TransactionType.TRANSFER -> "${account?.name ?: ""} → ${toAccount?.name ?: ""}"
+        TransactionType.BALANCE_ADJUSTMENT -> if (isUrdu) "بیلنس ایڈجسٹمنٹ" else "Balance Adjustment"
         TransactionType.LOAN_GIVEN -> if (isUrdu) "دیا گیا قرض" else "Loan Given"
         TransactionType.LOAN_RECEIVED -> if (isUrdu) "لیا گیا قرض" else "Loan Received"
         TransactionType.LOAN_REPAYMENT -> if (isUrdu) "قرض واپسی" else "Loan Repayment"

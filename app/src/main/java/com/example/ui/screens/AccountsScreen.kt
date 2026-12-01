@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,29 +22,39 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,16 +73,21 @@ import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.TransactionRowItem
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AccountsScreen(
     state: FinanceUiState,
-    onSaveAccount: (AccountEntity?, String, AccountType, AccountScope, Long) -> Unit,
+    onSaveAccount: (AccountEntity?, String, AccountType, AccountScope, Long, String) -> Unit,
+    onAddBalanceAdjustment: (Long, Long, Long, String, String, (TransactionEntity?) -> Unit) -> Unit,
     onToggleArchive: (AccountEntity) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
+    onOpenReceipt: (TransactionEntity) -> Unit,
+    onOpenMoveMoney: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -81,7 +97,8 @@ fun AccountsScreen(
 
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
-    var selectedAccountForHistory by remember { mutableStateOf<AccountEntity?>(null) }
+    var selectedAccountId by remember { mutableStateOf<Long?>(null) }
+    var balanceAdjustAccount by remember { mutableStateOf<AccountEntity?>(null) }
 
     val activeAccounts = state.accounts.filter { !it.isArchived }
     val archivedAccounts = state.accounts.filter { it.isArchived }
@@ -99,13 +116,25 @@ fun AccountsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(strings.accountsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    FilledTonalButton(
-                        onClick = { editingAccount = null; showAccountDialog = true },
-                        modifier = Modifier.testTag("add_account_button")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.addAccount)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (activeAccounts.size >= 2) {
+                            OutlinedButton(
+                                onClick = onOpenMoveMoney,
+                                modifier = Modifier.testTag("accounts_move_money_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.CompareArrows, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.transfer, maxLines = 1)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { editingAccount = null; showAccountDialog = true },
+                            modifier = Modifier.testTag("add_account_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.addAccount, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -126,7 +155,7 @@ fun AccountsScreen(
                         balanceMinor = bal,
                         currency = currency,
                         isUrdu = isUrdu,
-                        onOpenHistory = { selectedAccountForHistory = acc },
+                        onOpenHistory = { selectedAccountId = acc.id },
                         onEdit = { editingAccount = acc; showAccountDialog = true },
                         onToggleArchive = { onToggleArchive(acc) },
                         expenseColor = finColors.expense
@@ -146,7 +175,7 @@ fun AccountsScreen(
                         balanceMinor = bal,
                         currency = currency,
                         isUrdu = isUrdu,
-                        onOpenHistory = { selectedAccountForHistory = acc },
+                        onOpenHistory = { selectedAccountId = acc.id },
                         onEdit = { editingAccount = acc; showAccountDialog = true },
                         onToggleArchive = { onToggleArchive(acc) },
                         expenseColor = finColors.expense
@@ -157,7 +186,9 @@ fun AccountsScreen(
     }
 
     if (showAccountDialog) {
+        val isEditing = editingAccount != null
         var name by remember { mutableStateOf(editingAccount?.name ?: "") }
+        var bankName by remember { mutableStateOf(editingAccount?.bankName ?: "") }
         var type by remember { mutableStateOf(editingAccount?.type ?: AccountType.CASH) }
         var scope by remember { mutableStateOf(editingAccount?.scope ?: AccountScope.PERSONAL) }
         var openingText by remember {
@@ -166,15 +197,29 @@ fun AccountsScreen(
 
         AlertDialog(
             onDismissRequest = { showAccountDialog = false },
-            title = { Text(if (editingAccount == null) strings.addAccount else strings.editAccount) },
+            title = { Text(if (!isEditing) strings.addAccount else strings.editAccount) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    editingAccount?.let { existing ->
+                        Text(
+                            "${strings.accountIdLabel}: #${existing.id}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text(strings.accountNameLabel) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("account_name_input")
+                    )
+                    OutlinedTextField(
+                        value = bankName,
+                        onValueChange = { bankName = it },
+                        label = { Text(strings.bankNameLabel) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("account_bank_name_input")
                     )
                     Text(strings.accountTypeLabel, style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -199,20 +244,33 @@ fun AccountsScreen(
                     }
                     OutlinedTextField(
                         value = openingText,
-                        onValueChange = { openingText = it },
+                        onValueChange = { if (!isEditing) openingText = it },
+                        readOnly = isEditing,
+                        enabled = !isEditing,
                         label = { Text(strings.openingBalance) },
+                        leadingIcon = if (isEditing) {
+                            { Icon(Icons.Filled.Lock, contentDescription = null) }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("account_opening_input")
                     )
+                    if (isEditing) {
+                        Text(
+                            text = strings.openingBalanceLockedHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         if (name.isNotBlank()) {
-                            val opening = MoneyFormat.parseToMinor(openingText) ?: 0L
-                            onSaveAccount(editingAccount, name.trim(), type, scope, opening)
+                            val opening = editingAccount?.openingBalanceMinor
+                                ?: (MoneyFormat.parseToMinor(openingText) ?: 0L)
+                            onSaveAccount(editingAccount, name.trim(), type, scope, opening, bankName.trim())
                             showAccountDialog = false
                         }
                     },
@@ -225,55 +283,232 @@ fun AccountsScreen(
         )
     }
 
-    selectedAccountForHistory?.let { acc ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val accTxs = state.transactions.filter { it.accountId == acc.id || it.toAccountId == acc.id }
-        val accountMap = state.accounts.associateBy { it.id }
-        val catMap = state.categories.associateBy { it.id }
-        val memberMap = state.members.associateBy { it.id }
-        val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+    selectedAccountId?.let { accId ->
+        val acc = state.accounts.firstOrNull { it.id == accId }
+        if (acc != null) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val accTxs = state.transactions.filter { it.accountId == acc.id || it.toAccountId == acc.id }
+            val accountMap = state.accounts.associateBy { it.id }
+            val catMap = state.categories.associateBy { it.id }
+            val memberMap = state.allMembersById
+            val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
 
-        ModalBottomSheet(
-            onDismissRequest = { selectedAccountForHistory = null },
-            sheetState = sheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
+            ModalBottomSheet(
+                onDismissRequest = { selectedAccountId = null },
+                sheetState = sheetState
             ) {
-                Text(acc.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .navigationBarsPadding()
                 ) {
-                    Text("${strings.openingBalance}: ${MoneyFormat.format(acc.openingBalanceMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                    AmountText(amountMinor = bal, currencyCode = currency, style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(acc.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                buildString {
+                                    append("${strings.accountIdLabel}: #${acc.id} • ")
+                                    append(if (isUrdu) acc.type.labelUr else acc.type.labelEn)
+                                    if (acc.bankName.isNotBlank()) append(" • ${acc.bankName}")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { balanceAdjustAccount = acc },
+                            modifier = Modifier.testTag("account_add_balance_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.addBalance, maxLines = 1)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(strings.openingBalance, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    MoneyFormat.format(acc.openingBalanceMinor, currency),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(strings.currentBalance, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                AmountText(
+                                    amountMinor = bal,
+                                    currencyCode = currency,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (bal < 0) finColors.expense else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (accTxs.isEmpty()) {
+                            item {
+                                Text(
+                                    strings.noTransactionsYet,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 16.dp)
+                                )
+                            }
+                        } else {
+                            items(accTxs, key = { it.id }) { tx ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TransactionRowItem(
+                                        tx = tx,
+                                        currencyCode = currency,
+                                        isUrdu = isUrdu,
+                                        account = accountMap[tx.accountId],
+                                        toAccount = tx.toAccountId?.let { accountMap[it] },
+                                        category = tx.categoryId?.let { catMap[it] },
+                                        member = tx.memberId?.let { memberMap[it] },
+                                        hasAttachment = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true,
+                                        hasSplits = state.splitsByTxId[tx.id]?.isNotEmpty() == true,
+                                        onClick = { onEditTransaction(tx) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { onOpenReceipt(tx) }) {
+                                        Icon(
+                                            Icons.Filled.ReceiptLong,
+                                            contentDescription = strings.pdfReceipt,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                LazyColumn(
-                    modifier = Modifier.height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(accTxs, key = { it.id }) { tx ->
-                        TransactionRowItem(
-                            tx = tx,
-                            currencyCode = currency,
-                            isUrdu = isUrdu,
-                            account = accountMap[tx.accountId],
-                            toAccount = tx.toAccountId?.let { accountMap[it] },
-                            category = tx.categoryId?.let { catMap[it] },
-                            member = tx.memberId?.let { memberMap[it] },
-                            hasAttachment = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true,
-                            hasSplits = state.splitsByTxId[tx.id]?.isNotEmpty() == true,
-                            onClick = { onEditTransaction(tx) }
-                        )
+            }
+        }
+    }
+
+    balanceAdjustAccount?.let { acc ->
+        var amountText by remember { mutableStateOf("") }
+        var reasonText by remember { mutableStateOf("") }
+        var referenceText by remember { mutableStateOf("") }
+        var timestamp by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        var showDatePicker by remember { mutableStateOf(false) }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+
+        val presets = listOf(
+            "Additional cash deposited",
+            "Money received from another source",
+            "Previous balance correction",
+            "Additional funds added"
+        )
+
+        AlertDialog(
+            onDismissRequest = { balanceAdjustAccount = null },
+            title = { Text("${strings.balanceAdjustmentTitle} • ${acc.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it; errorMsg = null },
+                        label = { Text("${strings.amountLabel} ($currency)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("balance_adjust_amount_input")
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        presets.forEach { preset ->
+                            FilterChip(
+                                selected = reasonText == preset,
+                                onClick = { reasonText = preset; errorMsg = null },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it; errorMsg = null },
+                        label = { Text(strings.adjustmentReasonLabel) },
+                        modifier = Modifier.fillMaxWidth().testTag("balance_adjust_reason_input")
+                    )
+                    OutlinedTextField(
+                        value = referenceText,
+                        onValueChange = { referenceText = it },
+                        label = { Text(strings.adjustmentRefOptional) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("balance_adjust_ref_input")
+                    )
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.CalendarToday, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("${strings.dateLabel}: ${DateFormatUtil.formatDate(timestamp, isUrdu)}")
+                    }
+                    errorMsg?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = MoneyFormat.parseToMinor(amountText)
+                        when {
+                            amt == null || amt <= 0L -> errorMsg = strings.invalidAmountError
+                            reasonText.isBlank() -> errorMsg = strings.noteRequiredError
+                            else -> {
+                                onAddBalanceAdjustment(acc.id, amt, timestamp, reasonText.trim(), referenceText.trim()) { createdTx ->
+                                    if (createdTx != null) onOpenReceipt(createdTx)
+                                }
+                                balanceAdjustAccount = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("balance_adjust_save_button")
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { balanceAdjustAccount = null }) { Text(strings.cancel) }
             }
+        )
+
+        if (showDatePicker) {
+            val dpState = rememberDatePickerState(initialSelectedDateMillis = timestamp)
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dpState.selectedDateMillis?.let { timestamp = it }
+                        showDatePicker = false
+                    }) { Text(strings.save) }
+                },
+                dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel) } }
+            ) { DatePicker(state = dpState) }
         }
     }
 }
@@ -293,7 +528,8 @@ private fun AccountCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenHistory),
+            .clickable(onClick = onOpenHistory)
+            .testTag("account_card_${account.id}"),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -305,6 +541,16 @@ private fun AccountCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "#${account.id}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     if (account.scope == AccountScope.BUSINESS) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -319,8 +565,16 @@ private fun AccountCard(
                     }
                 }
                 Text(
-                    text = if (isUrdu) account.type.labelUr else account.type.labelEn,
+                    text = buildString {
+                        append(if (isUrdu) account.type.labelUr else account.type.labelEn)
+                        if (account.bankName.isNotBlank()) append(" • ${account.bankName}")
+                    },
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${strings.openingBalance}: ${MoneyFormat.format(account.openingBalanceMinor, currency)}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -331,7 +585,10 @@ private fun AccountCard(
                     color = if (balanceMinor < 0) expenseColor else MaterialTheme.colorScheme.primary
                 )
             }
-            IconButton(onClick = onEdit) {
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.testTag("edit_account_${account.id}")
+            ) {
                 Icon(Icons.Filled.Edit, contentDescription = strings.editAccount)
             }
             IconButton(onClick = onToggleArchive) {

@@ -125,6 +125,19 @@ jobs:
           APK_HUMAN=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MiB", b / 1048576 }')
           APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
 
+          APK_VERSION_CODE=""
+          APK_VERSION_NAME=""
+          if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
+            AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1)
+            if [ -n "$AAPT2" ]; then
+              BADGING=$("$AAPT2" dump badging "$APK_FILE" | head -n 1 || true)
+              APK_VERSION_CODE=$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+              APK_VERSION_NAME=$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+            fi
+          fi
+          APK_VERSION_CODE="${APK_VERSION_CODE:-2}"
+          APK_VERSION_NAME="${APK_VERSION_NAME:-1.1.0}"
+
           (cd dist && sha256sum * > release-checksums.sha256)
 
           echo "apk_path=${APK_FILE}" >> "$GITHUB_OUTPUT"
@@ -132,6 +145,8 @@ jobs:
           echo "apk_size_bytes=${APK_BYTES}" >> "$GITHUB_OUTPUT"
           echo "apk_size_human=${APK_HUMAN}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_version_code=${APK_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_version_name=${APK_VERSION_NAME}" >> "$GITHUB_OUTPUT"
 
           ls -lh dist/
           cat dist/release-checksums.sha256
@@ -190,7 +205,13 @@ jobs:
 
             **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
 
+            ### What's New
+            - In-App Auto Updater with automatic launch and background GitHub Release checks.
+            - Real-time APK download progress, download speed, SHA-256 checksum, and signing verification before installation.
+            - All accounts, family members, transactions, balances, and Room database records remain safely preserved across updates.
+
             ### Direct APK Download & Verification
+            - **App Version:** `v${{ steps.artifacts.outputs.apk_version_name }}` (Version Code: `${{ steps.artifacts.outputs.apk_version_code }}`)
             - **APK File:** `${{ steps.artifacts.outputs.apk_name }}`
             - **Direct Download URL:** https://github.com/${{ github.repository }}/releases/download/${{ steps.release_meta.outputs.release_tag }}/${{ steps.artifacts.outputs.apk_name }}
             - **File Size:** `${{ steps.artifacts.outputs.apk_size_human }}` (`${{ steps.artifacts.outputs.apk_size_bytes }}` bytes)

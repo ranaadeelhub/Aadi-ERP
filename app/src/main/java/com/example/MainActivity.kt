@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
@@ -58,27 +59,61 @@ import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
 import com.example.ui.FinanceViewModel
 import com.example.ui.screens.AccountsScreen
+import com.example.ui.screens.AppUpdateSheet
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.LockScreen
 import com.example.ui.screens.ModuleHostSheet
 import com.example.ui.screens.ModuleSheetType
+import com.example.ui.screens.MoneyMoveOutSheet
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionEntrySheet
+import com.example.ui.screens.TransactionReceiptSheet
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.FamilyFinanceTheme
+import com.example.updater.UpdateNotificationHelper
 
 enum class AppTab {
     HOME, ACCOUNTS, TRANSACTIONS, REPORTS, SETTINGS
 }
 
 class MainActivity : FragmentActivity() {
+    private val pendingUpdateIntentTrigger = mutableStateOf<Pair<Boolean, Boolean>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
-            FamilyFinanceApp()
+            val viewModel: FinanceViewModel = viewModel()
+            val trigger = pendingUpdateIntentTrigger.value
+            LaunchedEffect(trigger) {
+                trigger?.let { (openSheet, startNow) ->
+                    if (openSheet) {
+                        viewModel.openUpdateSheet(startDownloadImmediately = startNow)
+                    }
+                    pendingUpdateIntentTrigger.value = null
+                }
+            }
+            FamilyFinanceApp(viewModel = viewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val openSheet = intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_OPEN_UPDATE_SHEET, false)
+        val startNow = intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_START_UPDATE_NOW, false)
+        if (openSheet) {
+            pendingUpdateIntentTrigger.value = openSheet to startNow
+            intent.removeExtra(UpdateNotificationHelper.EXTRA_OPEN_UPDATE_SHEET)
+            intent.removeExtra(UpdateNotificationHelper.EXTRA_START_UPDATE_NOW)
         }
     }
 }
@@ -152,6 +187,8 @@ private fun MainShell(
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var activeModuleSheet by remember { mutableStateOf<ModuleSheetType?>(null) }
+    var showReceiptForTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var showMoneyMoveOutSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.snackbarMessage) {
@@ -231,9 +268,13 @@ private fun MainShell(
                         AppTab.HOME -> HomeDashboardScreen(
                             state = state,
                             onQuickAction = { type ->
-                                editingTx = null
-                                initialTxType = type
-                                showEntrySheet = true
+                                if (type == TransactionType.TRANSFER) {
+                                    showMoneyMoveOutSheet = true
+                                } else {
+                                    editingTx = null
+                                    initialTxType = type
+                                    showEntrySheet = true
+                                }
                             },
                             onOpenAllTransactions = { currentTab = AppTab.TRANSACTIONS },
                             onOpenAccounts = { currentTab = AppTab.ACCOUNTS },
@@ -241,17 +282,23 @@ private fun MainShell(
                                 editingTx = tx
                                 showEntrySheet = true
                             },
-                            onOpenModule = { mod -> activeModuleSheet = mod }
+                            onOpenModule = { mod -> activeModuleSheet = mod },
+                            onOpenUpdateSheet = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
+                            onUpdateNow = { viewModel.openUpdateSheet(startDownloadImmediately = true) },
+                            onRemindLaterUpdate = viewModel::remindMeLater,
                         )
 
                         AppTab.ACCOUNTS -> AccountsScreen(
                             state = state,
                             onSaveAccount = viewModel::saveAccount,
+                            onAddBalanceAdjustment = viewModel::addBalanceAdjustment,
                             onToggleArchive = viewModel::toggleArchiveAccount,
                             onEditTransaction = { tx ->
                                 editingTx = tx
                                 showEntrySheet = true
-                            }
+                            },
+                            onOpenReceipt = { tx -> showReceiptForTx = tx },
+                            onOpenMoveMoney = { showMoneyMoveOutSheet = true }
                         )
 
                         AppTab.TRANSACTIONS -> TransactionsScreen(
@@ -260,9 +307,8 @@ private fun MainShell(
                                 editingTx = tx
                                 showEntrySheet = true
                             },
-                            onDeleteTransaction = viewModel::deleteTransaction,
-                            onRestoreTransaction = viewModel::restoreTransaction,
-                            onPurgeTransaction = viewModel::purgeTransaction
+                            onOpenReceipt = { tx -> showReceiptForTx = tx },
+                            onRestoreTransaction = viewModel::restoreTransaction
                         )
 
                         AppTab.REPORTS -> ReportsScreen(
@@ -289,7 +335,9 @@ private fun MainShell(
                             onExportUri = viewModel::exportToUri,
                             onPrepareImportUri = viewModel::prepareImportFromUri,
                             onConfirmImport = viewModel::executePendingImport,
-                            onDismissImport = viewModel::dismissPendingImport
+                            onDismissImport = viewModel::dismissPendingImport,
+                            onCheckForUpdates = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
+                            onAutoUpdateCheckChange = viewModel::setAutoUpdateCheckEnabled,
                         )
                     }
                 }
@@ -313,7 +361,25 @@ private fun MainShell(
             onSave = { type, amt, accId, toAccId, catId, memId, note, ts, fee, splits, receipt ->
                 viewModel.saveTransaction(tx, type, amt, accId, toAccId, catId, memId, note, ts, fee, splits, receipt)
             },
-            onDismiss = { showEntrySheet = false; editingTx = null }
+            onDismiss = { showEntrySheet = false; editingTx = null },
+            accountBalances = state.accountBalances,
+            onOpenReceipt = { receiptTx ->
+                showEntrySheet = false
+                editingTx = null
+                showReceiptForTx = receiptTx
+            }
+        )
+    }
+
+    if (showMoneyMoveOutSheet) {
+        MoneyMoveOutSheet(
+            state = state,
+            onExecuteTransfer = viewModel::executeMoneyMoveOut,
+            onOpenReceipt = { tx ->
+                showMoneyMoveOutSheet = false
+                showReceiptForTx = tx
+            },
+            onDismiss = { showMoneyMoveOutSheet = false }
         )
     }
 
@@ -323,7 +389,7 @@ private fun MainShell(
             state = state,
             onDismiss = { activeModuleSheet = null },
             onSaveMember = viewModel::saveFamilyMember,
-            onDeleteMember = viewModel::deleteFamilyMember,
+            onSoftDeleteMember = viewModel::softDeleteFamilyMember,
             onAddLoan = viewModel::addLoan,
             onRepayLoan = viewModel::recordLoanRepayment,
             onAddBill = viewModel::addBill,
@@ -336,7 +402,36 @@ private fun MainShell(
             onReceiveCommitteePayout = viewModel::receiveCommitteePayout,
             onAddRecurring = viewModel::addRecurringRule,
             onDeleteRecurring = viewModel::deleteRecurringRule,
-            onRunDueRecurring = viewModel::runDueRecurringNow
+            onRunDueRecurring = viewModel::runDueRecurringNow,
+            onOpenReceipt = { tx ->
+                activeModuleSheet = null
+                showReceiptForTx = tx
+            },
+            onMessage = viewModel::showMessage
+        )
+    }
+
+    showReceiptForTx?.let { receiptTx ->
+        TransactionReceiptSheet(
+            tx = receiptTx,
+            state = state,
+            onDismiss = { showReceiptForTx = null },
+            onMessage = viewModel::showMessage
+        )
+    }
+
+    if (state.updateState.isSheetOpen) {
+        AppUpdateSheet(
+            updateState = state.updateState,
+            onCheckAgain = { viewModel.checkForUpdates(manual = true, openSheetOnManual = true) },
+            onUpdateNow = viewModel::startUpdateDownload,
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onRemindLater = viewModel::remindMeLater,
+            onLaunchInstall = viewModel::launchApkInstaller,
+            onBuildUnknownSourcesIntent = viewModel::buildUnknownSourcesSettingsIntent,
+            onPermissionReturned = { viewModel.refreshInstallPermissionState() },
+            onInstallLaunchFailed = viewModel::reportInstallLaunchFailed,
+            onDismiss = viewModel::closeUpdateSheet
         )
     }
 }

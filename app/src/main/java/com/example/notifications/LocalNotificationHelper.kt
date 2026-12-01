@@ -18,7 +18,7 @@ object LocalNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Family Finance Reminders",
+                "Aadi-ERP Reminders",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Offline reminders for due bills, budgets, and scheduled entries"

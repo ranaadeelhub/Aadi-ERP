@@ -26,6 +26,7 @@ enum class TransactionType {
     INCOME,
     EXPENSE,
     TRANSFER,
+    BALANCE_ADJUSTMENT,
     LOAN_GIVEN,
     LOAN_RECEIVED,
     LOAN_REPAYMENT,
@@ -63,6 +64,7 @@ data class AccountEntity(
     val openingBalanceMinor: Long = 0L,
     val isArchived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    val bankName: String = "",
 )
 
 @Entity(tableName = "family_members")
@@ -73,6 +75,9 @@ data class FamilyMemberEntity(
     val photoUri: String? = null,
     val monthlyBudgetMinor: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false,
+    val deletedAt: Long? = null,
+    val deletionReason: String? = null,
 )
 
 @Entity(tableName = "categories")
@@ -137,6 +142,9 @@ data class TransactionEntity(
     val transferFeeMinor: Long = 0L,
     val linkedEntityId: Long? = null,
     val dedupeKey: String? = null,
+    val reference: String = "",
+    val paymentMethod: String = "",
+    val transferReference: String = "",
 )
 
 @Entity(

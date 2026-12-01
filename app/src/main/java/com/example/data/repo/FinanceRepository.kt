@@ -30,12 +30,25 @@ import com.example.data.db.TransactionSplitEntity
 import com.example.data.db.TransactionType
 import com.example.util.DateFormatUtil
 import kotlinx.coroutines.flow.Flow
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 
 data class SplitInput(
     val memberId: Long,
     val amountMinor: Long,
+)
+
+data class MoneyMoveOutResult(
+    val transferTxId: Long,
+    val transferReference: String,
+    val sourceBeforeMinor: Long,
+    val sourceAfterMinor: Long,
+    val destBeforeMinor: Long,
+    val destAfterMinor: Long,
+    val timestamp: Long,
 )
 
 class FinanceRepository(private val db: AppDatabase) {
@@ -47,7 +60,9 @@ class FinanceRepository(private val db: AppDatabase) {
     private val phase2Dao = db.phase2Dao()
 
     val accountsFlow: Flow<List<AccountEntity>> = accountDao.observeAll()
-    val membersFlow: Flow<List<FamilyMemberEntity>> = memberDao.observeAll()
+    val membersFlow: Flow<List<FamilyMemberEntity>> = memberDao.observeActive()
+    val deletedMembersFlow: Flow<List<FamilyMemberEntity>> = memberDao.observeDeleted()
+    val allMembersFlow: Flow<List<FamilyMemberEntity>> = memberDao.observeAll()
     val categoriesFlow: Flow<List<CategoryEntity>> = categoryDao.observeAll()
     val activeTransactionsFlow: Flow<List<TransactionEntity>> = txDao.observeActive()
     val deletedTransactionsFlow: Flow<List<TransactionEntity>> = txDao.observeDeleted()
@@ -88,6 +103,7 @@ class FinanceRepository(private val db: AppDatabase) {
         scope: AccountScope,
         currency: String,
         openingBalanceMinor: Long,
+        bankName: String = "",
     ): Long {
         require(name.isNotBlank()) { "Account name cannot be blank" }
         return accountDao.insert(
@@ -96,14 +112,63 @@ class FinanceRepository(private val db: AppDatabase) {
                 type = type,
                 scope = scope,
                 currency = currency,
-                openingBalanceMinor = openingBalanceMinor
+                openingBalanceMinor = openingBalanceMinor,
+                bankName = bankName.trim()
             )
         )
     }
 
     suspend fun updateAccount(account: AccountEntity) {
         require(account.name.isNotBlank()) { "Account name cannot be blank" }
-        accountDao.update(account.copy(name = account.name.trim()))
+        val existing = accountDao.getById(account.id)
+        // Original opening balance cannot be altered once account is created
+        val preservedOpening = existing?.openingBalanceMinor ?: account.openingBalanceMinor
+        accountDao.update(
+            account.copy(
+                name = account.name.trim(),
+                bankName = account.bankName.trim(),
+                openingBalanceMinor = preservedOpening
+            )
+        )
+    }
+
+    suspend fun addBalanceAdjustment(
+        accountId: Long,
+        amountMinor: Long,
+        timestamp: Long = System.currentTimeMillis(),
+        reason: String,
+        reference: String = "",
+    ): Long {
+        require(amountMinor > 0L) { "Adjustment amount must be greater than zero" }
+        require(reason.isNotBlank()) { "Adjustment reason is required" }
+        return db.withTransaction {
+            val acc = accountDao.getById(accountId) ?: error("Account not found")
+            val refValue = reference.trim().ifBlank {
+                val datePart = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(timestamp))
+                "ADJ-$datePart-${(System.currentTimeMillis() % 100000L).toString().padStart(5, '0')}"
+            }
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.BALANCE_ADJUSTMENT,
+                    amountMinor = amountMinor,
+                    accountId = accountId,
+                    note = reason.trim(),
+                    timestamp = timestamp,
+                    reference = refValue,
+                    paymentMethod = "Balance Adjustment",
+                )
+            )
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "BALANCE_ADJUSTMENT",
+                    summary = "${acc.name}: ${reason.trim()}",
+                    previousAmountMinor = null,
+                    newAmountMinor = amountMinor
+                )
+            )
+            txId
+        }
     }
 
     suspend fun setAccountArchived(accountId: Long, archived: Boolean) {
@@ -116,7 +181,15 @@ class FinanceRepository(private val db: AppDatabase) {
         return memberDao.insert(member.copy(name = member.name.trim(), relationship = member.relationship.trim()))
     }
 
-    suspend fun deleteFamilyMember(member: FamilyMemberEntity) = memberDao.delete(member)
+    suspend fun softDeleteFamilyMember(memberId: Long, reason: String) {
+        val trimmed = reason.trim()
+        require(trimmed.length >= 5) { "Deletion reason must be at least 5 characters" }
+        memberDao.softDelete(memberId, System.currentTimeMillis(), trimmed)
+    }
+
+    suspend fun deleteFamilyMember(member: FamilyMemberEntity) {
+        softDeleteFamilyMember(member.id, "Archived by user")
+    }
 
     // Categories
     suspend fun createCustomCategory(name: String, type: CategoryType): Long {
@@ -146,6 +219,9 @@ class FinanceRepository(private val db: AppDatabase) {
         splits: List<SplitInput> = emptyList(),
         receiptUri: String? = null,
         dedupeKey: String? = null,
+        reference: String = "",
+        paymentMethod: String = "",
+        transferReference: String = "",
     ): Long {
         require(amountMinor > 0L) { "Amount must be greater than zero" }
         require(note.isNotBlank()) { "Mandatory note/reason is required" }
@@ -166,6 +242,14 @@ class FinanceRepository(private val db: AppDatabase) {
                 if (dup != null) return@withTransaction dup.id
             }
 
+            val resolvedTransferRef = if (type == TransactionType.TRANSFER) {
+                transferReference.trim().ifBlank { generateTransferReference(timestamp) }
+            } else transferReference.trim()
+
+            val resolvedMethod = paymentMethod.trim().ifBlank {
+                defaultPaymentMethodFor(accountDao.getById(accountId)?.type, type)
+            }
+
             val txId = txDao.insert(
                 TransactionEntity(
                     type = type,
@@ -178,6 +262,9 @@ class FinanceRepository(private val db: AppDatabase) {
                     timestamp = timestamp,
                     transferFeeMinor = if (type == TransactionType.TRANSFER) transferFeeMinor else 0L,
                     dedupeKey = dedupeKey,
+                    reference = reference.trim(),
+                    paymentMethod = resolvedMethod,
+                    transferReference = resolvedTransferRef,
                 )
             )
 
@@ -222,19 +309,135 @@ class FinanceRepository(private val db: AppDatabase) {
                         note = "Transfer fee: ${note.trim()}",
                         timestamp = timestamp,
                         linkedEntityId = txId,
+                        reference = resolvedTransferRef,
+                        paymentMethod = resolvedMethod,
+                        transferReference = resolvedTransferRef,
                     )
                 )
                 txDao.insertAudit(
                     TransactionAuditEntity(
                         transactionId = feeId,
                         action = "CREATE",
-                        summary = "Transfer fee for tx #$txId",
+                        summary = "Transfer fee for tx #$txId ($resolvedTransferRef)",
                         newAmountMinor = transferFeeMinor
                     )
                 )
             }
 
             txId
+        }
+    }
+
+    suspend fun executeMoneyMoveOut(
+        fromAccountId: Long,
+        toAccountId: Long,
+        amountMinor: Long,
+        transferFeeMinor: Long = 0L,
+        note: String,
+        timestamp: Long = System.currentTimeMillis(),
+    ): MoneyMoveOutResult {
+        require(amountMinor > 0L) { "Transfer amount must be greater than zero" }
+        require(transferFeeMinor >= 0L) { "Transfer fee cannot be negative" }
+        require(fromAccountId != toAccountId) { "Source and destination accounts must differ" }
+        require(note.isNotBlank()) { "Transfer description or reason is required" }
+
+        return db.withTransaction {
+            val allAccounts = accountDao.getAllOnce()
+            val allTxs = txDao.getAllOnce()
+            val allLoans = phase2Dao.getAllLoansOnce()
+            val balances = computeAccountBalances(allAccounts, allTxs, allLoans)
+
+            val sourceBefore = balances[fromAccountId] ?: error("Source account not found")
+            val destBefore = balances[toAccountId] ?: error("Destination account not found")
+            val totalDeduction = amountMinor + transferFeeMinor
+            require(sourceBefore >= totalDeduction) {
+                "Insufficient available balance in source account"
+            }
+
+            val transferRef = generateTransferReference(timestamp)
+            val srcAcc = allAccounts.firstOrNull { it.id == fromAccountId }
+            val resolvedMethod = defaultPaymentMethodFor(srcAcc?.type, TransactionType.TRANSFER)
+
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.TRANSFER,
+                    amountMinor = amountMinor,
+                    accountId = fromAccountId,
+                    toAccountId = toAccountId,
+                    note = note.trim(),
+                    timestamp = timestamp,
+                    transferFeeMinor = transferFeeMinor,
+                    reference = transferRef,
+                    paymentMethod = resolvedMethod,
+                    transferReference = transferRef,
+                )
+            )
+
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "TRANSFER ($transferRef): ${note.trim()}",
+                    previousAmountMinor = null,
+                    newAmountMinor = amountMinor
+                )
+            )
+
+            if (transferFeeMinor > 0L) {
+                val otherCatId = categoryDao.getAllOnce()
+                    .firstOrNull { it.type == CategoryType.EXPENSE && it.name.equals("Other", ignoreCase = true) }?.id
+                val feeId = txDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.EXPENSE,
+                        amountMinor = transferFeeMinor,
+                        accountId = fromAccountId,
+                        categoryId = otherCatId,
+                        note = "Transfer fee: ${note.trim()}",
+                        timestamp = timestamp,
+                        linkedEntityId = txId,
+                        reference = transferRef,
+                        paymentMethod = resolvedMethod,
+                        transferReference = transferRef,
+                    )
+                )
+                txDao.insertAudit(
+                    TransactionAuditEntity(
+                        transactionId = feeId,
+                        action = "CREATE",
+                        summary = "Transfer fee for $transferRef",
+                        newAmountMinor = transferFeeMinor
+                    )
+                )
+            }
+
+            MoneyMoveOutResult(
+                transferTxId = txId,
+                transferReference = transferRef,
+                sourceBeforeMinor = sourceBefore,
+                sourceAfterMinor = sourceBefore - totalDeduction,
+                destBeforeMinor = destBefore,
+                destAfterMinor = destBefore + amountMinor,
+                timestamp = timestamp,
+            )
+        }
+    }
+
+    private fun generateTransferReference(timestamp: Long): String {
+        val datePart = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(timestamp))
+        val randPart = ((System.nanoTime() / 1000L) % 100000L).let { if (it < 0) -it else it }
+            .toString()
+            .padStart(5, '0')
+        return "TRF-$datePart-$randPart"
+    }
+
+    private fun defaultPaymentMethodFor(accountType: AccountType?, txType: TransactionType): String {
+        if (txType == TransactionType.BALANCE_ADJUSTMENT) return "Balance Adjustment"
+        return when (accountType) {
+            AccountType.CASH -> "Cash"
+            AccountType.BANK -> "Bank Transfer"
+            AccountType.JAZZCASH -> "JazzCash"
+            AccountType.EASYPAISA -> "Easypaisa"
+            AccountType.OTHER, null -> if (txType == TransactionType.TRANSFER) "Internal Transfer" else "Account"
         }
     }
 
@@ -815,30 +1018,7 @@ class FinanceRepository(private val db: AppDatabase) {
 
             for (tx in transactions) {
                 if (tx.isDeleted) continue
-                when (tx.type) {
-                    TransactionType.INCOME,
-                    TransactionType.LOAN_RECEIVED,
-                    TransactionType.COMMITTEE_PAYOUT -> {
-                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) + tx.amountMinor
-                    }
-                    TransactionType.EXPENSE,
-                    TransactionType.LOAN_GIVEN,
-                    TransactionType.SAVINGS_CONTRIBUTION,
-                    TransactionType.COMMITTEE_CONTRIBUTION -> {
-                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) - tx.amountMinor
-                    }
-                    TransactionType.TRANSFER -> {
-                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) - tx.amountMinor
-                        tx.toAccountId?.let { dest ->
-                            balances[dest] = (balances[dest] ?: 0L) + tx.amountMinor
-                        }
-                    }
-                    TransactionType.LOAN_REPAYMENT -> {
-                        val loan = tx.linkedEntityId?.let { loanById[it] }
-                        val delta = if (loan?.direction == LoanDirection.LENT) tx.amountMinor else -tx.amountMinor
-                        balances[tx.accountId] = (balances[tx.accountId] ?: 0L) + delta
-                    }
-                }
+                FinanceAnalytics.applyTransactionToBalances(tx, balances, loanById)
             }
             return balances
         }

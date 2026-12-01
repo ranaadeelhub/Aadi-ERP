@@ -1,9 +1,11 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.backup.BackupImportSummary
 import com.example.data.backup.BackupManager
 import com.example.data.db.AccountEntity
@@ -35,19 +37,33 @@ import com.example.data.db.TransactionType
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repo.FinanceRepository
+import com.example.data.repo.MoneyMoveOutResult
 import com.example.data.repo.SplitInput
 import com.example.data.security.SecurityManager
 import com.example.i18n.AppLanguage
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.theme.ThemeMode
+import com.example.updater.ApkDownloadAndVerifyManager
+import com.example.updater.AppUpdateUiState
+import com.example.updater.GitHubReleaseClient
+import com.example.updater.ReleaseFetchResult
+import com.example.updater.UpdateAvailability
+import com.example.updater.UpdateDownloadState
+import com.example.updater.UpdateErrorReason
+import com.example.updater.UpdateNotificationActionReceiver
+import com.example.updater.UpdateNotificationHelper
+import com.example.updater.UpdateWorkScheduler
+import com.example.updater.VersionComparator
 import com.example.util.DateFormatUtil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +99,8 @@ data class FinanceUiState(
     val monthlyExpenseMinor: Long = 0L,
     val monthlyRemainingMinor: Long = 0L,
     val members: List<FamilyMemberEntity> = emptyList(),
+    val deletedMembers: List<FamilyMemberEntity> = emptyList(),
+    val allMembersById: Map<Long, FamilyMemberEntity> = emptyMap(),
     val categories: List<CategoryEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
     val deletedTransactions: List<TransactionEntity> = emptyList(),
@@ -107,12 +125,14 @@ data class FinanceUiState(
     val currentMonthKey: String = DateFormatUtil.monthKey(),
     val snackbarMessage: String? = null,
     val pendingImport: PendingImportPayload? = null,
+    val updateState: AppUpdateUiState = AppUpdateUiState(),
 )
 
 private data class CoreBundle(
     val prefs: UserPreferences,
     val accounts: List<AccountEntity>,
     val members: List<FamilyMemberEntity>,
+    val allMembers: List<FamilyMemberEntity>,
     val categories: List<CategoryEntity>,
     val transactions: List<TransactionEntity>,
     val deletedTransactions: List<TransactionEntity>,
@@ -139,16 +159,22 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     private val repo = FinanceRepository(db)
     private val prefsRepo = UserPreferencesRepository(application)
     private val backupManager = BackupManager(db)
+    private val releaseClient = GitHubReleaseClient()
+    private val downloadManager = ApkDownloadAndVerifyManager(application)
 
     private val isReadyFlow = MutableStateFlow(false)
     private val isUnlockedFlow = MutableStateFlow(false)
     private val snackbarFlow = MutableStateFlow<String?>(null)
     private val pendingImportFlow = MutableStateFlow<PendingImportPayload?>(null)
+    private val updateFlow = MutableStateFlow(AppUpdateUiState())
+    private var downloadJob: Job? = null
+    private var pendingAutoDownloadAfterCheck = false
 
     private val coreBundleFlow = combine(
         prefsRepo.preferencesFlow,
         repo.accountsFlow,
         repo.membersFlow,
+        repo.allMembersFlow,
         repo.categoriesFlow,
         repo.activeTransactionsFlow,
         repo.deletedTransactionsFlow,
@@ -161,12 +187,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             prefs = arr[0] as UserPreferences,
             accounts = arr[1] as List<AccountEntity>,
             members = arr[2] as List<FamilyMemberEntity>,
-            categories = arr[3] as List<CategoryEntity>,
-            transactions = arr[4] as List<TransactionEntity>,
-            deletedTransactions = arr[5] as List<TransactionEntity>,
-            splits = arr[6] as List<TransactionSplitEntity>,
-            attachments = arr[7] as List<AttachmentEntity>,
-            auditLog = arr[8] as List<TransactionAuditEntity>,
+            allMembers = arr[3] as List<FamilyMemberEntity>,
+            categories = arr[4] as List<CategoryEntity>,
+            transactions = arr[5] as List<TransactionEntity>,
+            deletedTransactions = arr[6] as List<TransactionEntity>,
+            splits = arr[7] as List<TransactionSplitEntity>,
+            attachments = arr[8] as List<AttachmentEntity>,
+            auditLog = arr[9] as List<TransactionAuditEntity>,
         )
     }
 
@@ -204,6 +231,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         planningBundleFlow,
         snackbarFlow,
         pendingImportFlow,
+        updateFlow,
     ) { arr ->
         val ready = arr[0] as Boolean
         val unlocked = arr[1] as Boolean
@@ -211,6 +239,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val plan = arr[3] as PlanningBundle
         val snackbar = arr[4] as String?
         val pendingImport = arr[5] as PendingImportPayload?
+        val updateState = arr[6] as AppUpdateUiState
 
         val visibleAccounts = if (core.prefs.showBusinessAccounts) {
             core.accounts
@@ -238,7 +267,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
 
         val memberSpending = FinanceRepository.computeMemberMonthlySpending(monthKey, core.transactions, core.splits)
         val categoryMap = core.categories.associateBy { it.id }
-        val memberMap = core.members.associateBy { it.id }
+        val memberMap = core.allMembers.associateBy { it.id }
+        val deletedMembers = core.allMembers.filter { it.isDeleted }.sortedByDescending { it.deletedAt ?: 0L }
 
         val budgetStatuses = plan.budgets.filter { it.monthKey == monthKey }.map { b ->
             val spent = when (b.scope) {
@@ -302,6 +332,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             monthlyExpenseMinor = monthlyExpense,
             monthlyRemainingMinor = monthlyIncome - monthlyExpense,
             members = core.members,
+            deletedMembers = deletedMembers,
+            allMembersById = memberMap,
             categories = core.categories,
             transactions = core.transactions,
             deletedTransactions = core.deletedTransactions,
@@ -326,6 +358,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             currentMonthKey = monthKey,
             snackbarMessage = snackbar,
             pendingImport = pendingImport,
+            updateState = updateState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -346,6 +379,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 showMessage("$generated scheduled transaction(s) auto-posted")
             }
             isReadyFlow.value = true
+            UpdateWorkScheduler.syncPeriodicChecks(getApplication(), prefs.autoUpdateCheckEnabled)
+            if (prefs.autoUpdateCheckEnabled) {
+                checkForUpdates(manual = false, openSheetOnManual = false)
+            }
         }
     }
 
@@ -468,20 +505,73 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         type: AccountType,
         scope: AccountScope,
         openingBalanceMinor: Long,
+        bankName: String = "",
     ) {
         viewModelScope.launch {
             val currency = uiState.value.prefs.currencyCode
             if (existing == null) {
-                repo.createAccount(name, type, scope, currency, openingBalanceMinor)
+                repo.createAccount(name, type, scope, currency, openingBalanceMinor, bankName)
             } else {
+                // Original openingBalanceMinor cannot be altered after creation
                 repo.updateAccount(
                     existing.copy(
                         name = name,
                         type = type,
                         scope = scope,
-                        openingBalanceMinor = openingBalanceMinor
+                        bankName = bankName,
                     )
                 )
+            }
+        }
+    }
+
+    fun addBalanceAdjustment(
+        accountId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        reason: String,
+        reference: String,
+        onCreated: (TransactionEntity?) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val txId = repo.addBalanceAdjustment(accountId, amountMinor, timestamp, reason, reference)
+                db.transactionDao().getById(txId)
+            }.onSuccess { tx ->
+                showMessage("Balance adjusted successfully")
+                onCreated(tx)
+            }.onFailure { e ->
+                showMessage(e.message ?: "Could not adjust balance")
+            }
+        }
+    }
+
+    fun executeMoneyMoveOut(
+        fromAccountId: Long,
+        toAccountId: Long,
+        amountMinor: Long,
+        transferFeeMinor: Long,
+        note: String,
+        timestamp: Long,
+        onSuccess: (MoneyMoveOutResult, TransactionEntity?) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val res = repo.executeMoneyMoveOut(
+                    fromAccountId = fromAccountId,
+                    toAccountId = toAccountId,
+                    amountMinor = amountMinor,
+                    transferFeeMinor = transferFeeMinor,
+                    note = note,
+                    timestamp = timestamp,
+                )
+                val tx = db.transactionDao().getById(res.transferTxId)
+                res to tx
+            }.onSuccess { (res, tx) ->
+                onSuccess(res, tx)
+            }.onFailure { e ->
+                onError(e.message ?: "Transfer failed")
             }
         }
     }
@@ -502,12 +592,15 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     relationship = relationship.ifBlank { "Family" },
                     photoUri = photoUri,
                     monthlyBudgetMinor = budgetMinor,
-                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                    isDeleted = existing?.isDeleted ?: false,
+                    deletedAt = existing?.deletedAt,
+                    deletionReason = existing?.deletionReason
                 )
             )
             if (budgetMinor > 0L) {
                 // Keep member monthly budget synced for current month
-                val savedMembers = db.familyMemberDao().getAllOnce()
+                val savedMembers = db.familyMemberDao().getAllOnce().filter { !it.isDeleted }
                 val target = savedMembers.lastOrNull { it.name.equals(name.trim(), ignoreCase = true) }
                 if (target != null) {
                     repo.saveBudget(DateFormatUtil.monthKey(), BudgetScope.MEMBER, target.id, budgetMinor)
@@ -516,8 +609,20 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun softDeleteFamilyMember(member: FamilyMemberEntity, reason: String) {
+        viewModelScope.launch {
+            runCatching {
+                repo.softDeleteFamilyMember(member.id, reason)
+            }.onSuccess {
+                showMessage("Family member archived")
+            }.onFailure { e ->
+                showMessage(e.message ?: "Could not delete member")
+            }
+        }
+    }
+
     fun deleteFamilyMember(member: FamilyMemberEntity) {
-        viewModelScope.launch { repo.deleteFamilyMember(member) }
+        softDeleteFamilyMember(member, "Archived by user")
     }
 
     // Categories
@@ -774,6 +879,201 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure {
                 showMessage("Import failed: ${it.message}")
             }
+        }
+    }
+
+    // In-App Auto Updater
+    fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoUpdateCheckEnabled(enabled)
+            UpdateWorkScheduler.syncPeriodicChecks(getApplication(), enabled)
+        }
+    }
+
+    fun checkForUpdates(
+        manual: Boolean = true,
+        openSheetOnManual: Boolean = manual,
+    ) {
+        viewModelScope.launch {
+            updateFlow.update {
+                it.copy(
+                    availability = UpdateAvailability.Checking,
+                    isSheetOpen = it.isSheetOpen || openSheetOnManual
+                )
+            }
+            when (val result = releaseClient.fetchLatestPublishedRelease(getApplication())) {
+                is ReleaseFetchResult.Success -> {
+                    val now = System.currentTimeMillis()
+                    prefsRepo.recordUpdateCheck(now)
+                    val release = result.release
+                    val installedVer = BuildConfig.VERSION_NAME
+                    val installedCode = BuildConfig.VERSION_CODE.toLong()
+                    val hasUpdate = VersionComparator.isUpdateAvailable(
+                        installedVersionName = installedVer,
+                        installedVersionCode = installedCode,
+                        release = release
+                    )
+                    if (hasUpdate) {
+                        val prefs = prefsRepo.preferencesFlow.first()
+                        updateFlow.update { current ->
+                            val keepDismissed = current.dashboardDismissedTag == release.tagName
+                            current.copy(
+                                availability = UpdateAvailability.UpdateAvailable(
+                                    currentVersionName = installedVer,
+                                    currentVersionCode = installedCode,
+                                    release = release,
+                                    checkedAtMillis = now
+                                ),
+                                dashboardDismissedTag = if (keepDismissed) current.dashboardDismissedTag else null
+                            )
+                        }
+                        val isSnoozed = prefs.snoozedUpdateTag == release.tagName && now < prefs.snoozeUntilMillis
+                        if (!manual && !isSnoozed && prefs.lastNotifiedUpdateTag != release.tagName) {
+                            val posted = UpdateNotificationHelper.showUpdateAvailableNotification(
+                                context = getApplication(),
+                                currentVersion = installedVer,
+                                release = release,
+                                isUrdu = prefs.language.isUrdu
+                            )
+                            if (posted) {
+                                prefsRepo.recordUpdateNotified(release.tagName)
+                            }
+                        }
+                        if (pendingAutoDownloadAfterCheck) {
+                            pendingAutoDownloadAfterCheck = false
+                            startUpdateDownload()
+                        }
+                    } else {
+                        pendingAutoDownloadAfterCheck = false
+                        prefsRepo.clearUpdateSnooze()
+                        UpdateNotificationHelper.cancelUpdateNotification(getApplication())
+                        updateFlow.update {
+                            it.copy(
+                                availability = UpdateAvailability.UpToDate(
+                                    currentVersionName = installedVer,
+                                    currentVersionCode = installedCode,
+                                    checkedAtMillis = now
+                                ),
+                                downloadState = UpdateDownloadState.Idle
+                            )
+                        }
+                    }
+                }
+
+                is ReleaseFetchResult.Error -> {
+                    pendingAutoDownloadAfterCheck = false
+                    val now = System.currentTimeMillis()
+                    if (manual || updateFlow.value.isSheetOpen) {
+                        updateFlow.update {
+                            it.copy(
+                                availability = UpdateAvailability.CheckFailed(
+                                    reason = result.reason,
+                                    message = result.message,
+                                    checkedAtMillis = now
+                                )
+                            )
+                        }
+                    } else {
+                        updateFlow.update { it.copy(availability = UpdateAvailability.Idle) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdateSheet(startDownloadImmediately: Boolean = false) {
+        val current = updateFlow.value
+        updateFlow.update { it.copy(isSheetOpen = true) }
+        if (startDownloadImmediately) {
+            if (current.availableRelease != null) {
+                startUpdateDownload()
+            } else {
+                pendingAutoDownloadAfterCheck = true
+                checkForUpdates(manual = true, openSheetOnManual = true)
+            }
+        } else if (current.availability is UpdateAvailability.Idle ||
+            current.availability is UpdateAvailability.CheckFailed
+        ) {
+            checkForUpdates(manual = true, openSheetOnManual = true)
+        }
+    }
+
+    fun closeUpdateSheet() {
+        updateFlow.update { it.copy(isSheetOpen = false) }
+    }
+
+    fun remindMeLater() {
+        val tag = updateFlow.value.availableRelease?.tagName
+        if (!tag.isNullOrBlank()) {
+            viewModelScope.launch {
+                prefsRepo.snoozeUpdate(
+                    tagName = tag,
+                    snoozeUntilMillis = System.currentTimeMillis() + UpdateNotificationActionReceiver.DEFAULT_SNOOZE_MILLIS
+                )
+            }
+        }
+        UpdateNotificationHelper.cancelUpdateNotification(getApplication())
+        updateFlow.update {
+            it.copy(
+                isSheetOpen = false,
+                dashboardDismissedTag = tag ?: it.dashboardDismissedTag
+            )
+        }
+    }
+
+    fun startUpdateDownload() {
+        val release = updateFlow.value.availableRelease ?: return
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            downloadManager.downloadAndVerify(release) { dlState ->
+                updateFlow.update { it.copy(downloadState = dlState) }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        downloadManager.cancelDownload()
+        downloadJob?.cancel()
+        downloadJob = null
+        updateFlow.update { it.copy(downloadState = UpdateDownloadState.Idle) }
+    }
+
+    fun refreshInstallPermissionState(): UpdateDownloadState? {
+        val dl = updateFlow.value.downloadState
+        val canInstall = downloadManager.canRequestPackageInstalls()
+        val updated = when (dl) {
+            is UpdateDownloadState.PermissionRequired -> if (canInstall) {
+                UpdateDownloadState.ReadyToInstall(dl.apkFilePath, dl.verifiedSha256, dl.release)
+            } else dl
+            is UpdateDownloadState.ReadyToInstall -> if (!canInstall) {
+                UpdateDownloadState.PermissionRequired(dl.apkFilePath, dl.verifiedSha256, dl.release)
+            } else dl
+            else -> dl
+        }
+        updateFlow.update { it.copy(downloadState = updated) }
+        return updated
+    }
+
+    fun buildUnknownSourcesSettingsIntent(): Intent =
+        downloadManager.buildUnknownSourcesSettingsIntent()
+
+    fun launchApkInstaller(): Intent? {
+        val current = refreshInstallPermissionState()
+        val ready = current as? UpdateDownloadState.ReadyToInstall ?: return null
+        updateFlow.update {
+            it.copy(downloadState = UpdateDownloadState.Installing(ready.apkFilePath, ready.release))
+        }
+        return downloadManager.buildInstallApkIntent(ready.apkFilePath)
+    }
+
+    fun reportInstallLaunchFailed(message: String) {
+        updateFlow.update {
+            it.copy(
+                downloadState = UpdateDownloadState.Failed(
+                    reason = UpdateErrorReason.INSTALL_LAUNCH_FAILED,
+                    message = message
+                )
+            )
         }
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -59,6 +61,7 @@ import com.example.data.db.FamilyMemberEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionSplitEntity
 import com.example.data.db.TransactionType
+import com.example.data.repo.FinanceAnalytics
 import com.example.data.repo.SplitInput
 import com.example.i18n.LocalAppStrings
 import com.example.util.DateFormatUtil
@@ -91,15 +94,19 @@ fun TransactionEntrySheet(
         receiptUri: String?,
     ) -> Unit,
     onDismiss: () -> Unit,
+    accountBalances: Map<Long, Long> = emptyMap(),
+    onOpenReceipt: ((TransactionEntity) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val activeAccounts = remember(accounts) { accounts.filter { !it.isArchived } }
+    val isStandardType = remember(editingTransaction) {
+        editingTransaction == null ||
+            editingTransaction.type == TransactionType.INCOME ||
+            editingTransaction.type == TransactionType.EXPENSE ||
+            editingTransaction.type == TransactionType.TRANSFER
+    }
     var txType by remember {
-        mutableStateOf(
-            editingTransaction?.type?.takeIf {
-                it == TransactionType.INCOME || it == TransactionType.EXPENSE || it == TransactionType.TRANSFER
-            } ?: initialType
-        )
+        mutableStateOf(editingTransaction?.type ?: initialType)
     }
     var amountText by remember {
         mutableStateOf(editingTransaction?.let { MoneyFormat.minorToEditString(it.amountMinor) } ?: "")
@@ -166,27 +173,59 @@ fun TransactionEntrySheet(
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
         ) {
-            Text(
-                text = if (editingTransaction != null) strings.editTransaction else strings.addTransaction,
-                style = MaterialTheme.typography.headlineSmall
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (editingTransaction != null) strings.editTransaction else strings.addTransaction,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                if (editingTransaction != null && onOpenReceipt != null) {
+                    TextButton(
+                        onClick = { onOpenReceipt(editingTransaction) },
+                        modifier = Modifier.testTag("entry_pdf_receipt_button")
+                    ) {
+                        Icon(Icons.Filled.ReceiptLong, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.pdfReceipt)
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
-            val types = listOf(
-                TransactionType.INCOME to strings.moneyIn,
-                TransactionType.EXPENSE to strings.moneyOut,
-                TransactionType.TRANSFER to strings.transfer
-            )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                types.forEachIndexed { idx, (typeVal, label) ->
-                    SegmentedButton(
-                        selected = txType == typeVal,
-                        onClick = { txType = typeVal; errorMessage = null },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = types.size),
-                        modifier = Modifier.testTag("tx_type_${typeVal.name}")
-                    ) {
-                        Text(label, maxLines = 1)
+            if (isStandardType) {
+                val types = listOf(
+                    TransactionType.INCOME to strings.moneyIn,
+                    TransactionType.EXPENSE to strings.moneyOut,
+                    TransactionType.TRANSFER to strings.transfer
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    types.forEachIndexed { idx, (typeVal, label) ->
+                        SegmentedButton(
+                            selected = txType == typeVal,
+                            onClick = { txType = typeVal; errorMessage = null },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = types.size),
+                            modifier = Modifier.testTag("tx_type_${typeVal.name}")
+                        ) {
+                            Text(label, maxLines = 1)
+                        }
                     }
+                }
+            } else {
+                val (typeEn, typeUr) = FinanceAnalytics.transactionTypeLabels(txType)
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isUrdu) typeUr else typeEn,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
                 }
             }
 
@@ -258,7 +297,7 @@ fun TransactionEntrySheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-            } else {
+            } else if (txType != TransactionType.BALANCE_ADJUSTMENT) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -416,12 +455,29 @@ fun TransactionEntrySheet(
                         } else emptyList()
 
                         val feeMinor = MoneyFormat.parseToMinor(transferFeeText) ?: 0L
+                        if (txType == TransactionType.TRANSFER && accountBalances.containsKey(selectedAccountId)) {
+                            val currentBal = accountBalances[selectedAccountId] ?: 0L
+                            val effectiveAvailable = if (editingTransaction != null &&
+                                editingTransaction.type == TransactionType.TRANSFER &&
+                                editingTransaction.accountId == selectedAccountId
+                            ) {
+                                currentBal + editingTransaction.amountMinor
+                            } else {
+                                currentBal
+                            }
+                            val required = if (editingTransaction == null) amountMinor + feeMinor else amountMinor
+                            if (required > effectiveAvailable) {
+                                errorMessage = strings.insufficientBalanceError
+                                return@Button
+                            }
+                        }
+
                         onSave(
                             txType,
                             amountMinor,
                             selectedAccountId,
                             if (txType == TransactionType.TRANSFER) selectedToAccountId else null,
-                            if (txType == TransactionType.TRANSFER) null else selectedCategoryId,
+                            if (txType == TransactionType.TRANSFER || txType == TransactionType.BALANCE_ADJUSTMENT) null else selectedCategoryId,
                             if (txType == TransactionType.TRANSFER || splitEnabled) null else selectedMemberId,
                             note.trim(),
                             timestamp,

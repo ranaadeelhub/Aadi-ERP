@@ -26,6 +26,11 @@ data class UserPreferences(
     val pinSalt: String? = null,
     val biometricEnabled: Boolean = false,
     val autoLockImmediate: Boolean = true,
+    val autoUpdateCheckEnabled: Boolean = true,
+    val lastUpdateCheckAtMillis: Long = 0L,
+    val snoozedUpdateTag: String? = null,
+    val snoozeUntilMillis: Long = 0L,
+    val lastNotifiedUpdateTag: String? = null,
 ) {
     val isPinEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
 }
@@ -43,6 +48,11 @@ class UserPreferencesRepository(private val context: Context) {
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val AUTO_LOCK_IMMEDIATE = booleanPreferencesKey("auto_lock_immediate")
         val LAST_BG_AT = longPreferencesKey("last_bg_at")
+        val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check_enabled")
+        val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        val SNOOZED_UPDATE_TAG = stringPreferencesKey("snoozed_update_tag")
+        val SNOOZE_UNTIL_AT = longPreferencesKey("snooze_until_at")
+        val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -59,6 +69,11 @@ class UserPreferencesRepository(private val context: Context) {
             pinSalt = prefs[Keys.PIN_SALT],
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             autoLockImmediate = prefs[Keys.AUTO_LOCK_IMMEDIATE] ?: true,
+            autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK] ?: true,
+            lastUpdateCheckAtMillis = prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L,
+            snoozedUpdateTag = prefs[Keys.SNOOZED_UPDATE_TAG],
+            snoozeUntilMillis = prefs[Keys.SNOOZE_UNTIL_AT] ?: 0L,
+            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG],
         )
     }
 
@@ -110,5 +125,31 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoLockImmediate(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_LOCK_IMMEDIATE] = enabled }
+    }
+
+    suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_CHECK] = enabled }
+    }
+
+    suspend fun recordUpdateCheck(checkedAtMillis: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT] = checkedAtMillis }
+    }
+
+    suspend fun snoozeUpdate(tagName: String, snoozeUntilMillis: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SNOOZED_UPDATE_TAG] = tagName
+            prefs[Keys.SNOOZE_UNTIL_AT] = snoozeUntilMillis
+        }
+    }
+
+    suspend fun clearUpdateSnooze() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.SNOOZED_UPDATE_TAG)
+            prefs.remove(Keys.SNOOZE_UNTIL_AT)
+        }
+    }
+
+    suspend fun recordUpdateNotified(tagName: String) {
+        context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_TAG] = tagName }
     }
 }

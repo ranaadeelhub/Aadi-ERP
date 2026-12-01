@@ -16,6 +16,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts ORDER BY id ASC")
     suspend fun getAllOnce(): List<AccountEntity>
 
+    @Query("SELECT * FROM accounts WHERE id = :id")
+    suspend fun getById(id: Long): AccountEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(account: AccountEntity): Long
 
@@ -31,14 +34,26 @@ interface FamilyMemberDao {
     @Query("SELECT * FROM family_members ORDER BY id ASC")
     fun observeAll(): Flow<List<FamilyMemberEntity>>
 
+    @Query("SELECT * FROM family_members WHERE isDeleted = 0 ORDER BY id ASC")
+    fun observeActive(): Flow<List<FamilyMemberEntity>>
+
+    @Query("SELECT * FROM family_members WHERE isDeleted = 1 ORDER BY deletedAt DESC, id DESC")
+    fun observeDeleted(): Flow<List<FamilyMemberEntity>>
+
     @Query("SELECT * FROM family_members ORDER BY id ASC")
     suspend fun getAllOnce(): List<FamilyMemberEntity>
+
+    @Query("SELECT * FROM family_members WHERE id = :id")
+    suspend fun getById(id: Long): FamilyMemberEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(member: FamilyMemberEntity): Long
 
     @Update
     suspend fun update(member: FamilyMemberEntity)
+
+    @Query("UPDATE family_members SET isDeleted = 1, deletedAt = :deletedAt, deletionReason = :reason WHERE id = :id")
+    suspend fun softDelete(id: Long, deletedAt: Long, reason: String)
 
     @Delete
     suspend fun delete(member: FamilyMemberEntity)

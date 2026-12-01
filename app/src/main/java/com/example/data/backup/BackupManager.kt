@@ -57,6 +57,7 @@ class BackupManager(private val db: AppDatabase) {
                     put("openingBalanceMinor", a.openingBalanceMinor)
                     put("isArchived", a.isArchived)
                     put("createdAt", a.createdAt)
+                    put("bankName", a.bankName)
                 })
             }
         })
@@ -70,6 +71,9 @@ class BackupManager(private val db: AppDatabase) {
                     put("photoUri", m.photoUri ?: JSONObject.NULL)
                     put("monthlyBudgetMinor", m.monthlyBudgetMinor)
                     put("createdAt", m.createdAt)
+                    put("isDeleted", m.isDeleted)
+                    put("deletedAt", m.deletedAt ?: JSONObject.NULL)
+                    put("deletionReason", m.deletionReason ?: JSONObject.NULL)
                 })
             }
         })
@@ -104,6 +108,9 @@ class BackupManager(private val db: AppDatabase) {
                     put("transferFeeMinor", t.transferFeeMinor)
                     put("linkedEntityId", t.linkedEntityId ?: JSONObject.NULL)
                     put("dedupeKey", t.dedupeKey ?: JSONObject.NULL)
+                    put("reference", t.reference)
+                    put("paymentMethod", t.paymentMethod)
+                    put("transferReference", t.transferReference)
                 })
             }
         })
@@ -275,7 +282,8 @@ class BackupManager(private val db: AppDatabase) {
                             currency = o.optString("currency", "PKR"),
                             openingBalanceMinor = o.optLong("openingBalanceMinor", 0L),
                             isArchived = o.optBoolean("isArchived", false),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                            bankName = o.optString("bankName", "")
                         )
                     )
                     accountIdMap[oldId] = newId
@@ -300,7 +308,10 @@ class BackupManager(private val db: AppDatabase) {
                             relationship = o.optString("relationship", "Family"),
                             photoUri = o.optString("photoUri", "").takeIf { it.isNotBlank() && it != "null" },
                             monthlyBudgetMinor = o.optLong("monthlyBudgetMinor", 0L),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                            isDeleted = o.optBoolean("isDeleted", false),
+                            deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt"),
+                            deletionReason = if (o.isNull("deletionReason")) null else o.optString("deletionReason")
                         )
                     )
                     memberIdMap[oldId] = newId
@@ -371,7 +382,10 @@ class BackupManager(private val db: AppDatabase) {
                         deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt"),
                         transferFeeMinor = o.optLong("transferFeeMinor", 0L),
                         linkedEntityId = if (o.isNull("linkedEntityId")) null else o.optLong("linkedEntityId"),
-                        dedupeKey = if (rawDedupe != null && db.transactionDao().findByDedupeKey(rawDedupe) == null) rawDedupe else null
+                        dedupeKey = if (rawDedupe != null && db.transactionDao().findByDedupeKey(rawDedupe) == null) rawDedupe else null,
+                        reference = o.optString("reference", ""),
+                        paymentMethod = o.optString("paymentMethod", ""),
+                        transferReference = o.optString("transferReference", "")
                     )
                 )
                 txIdMap[oldId] = newTxId

@@ -29,11 +29,14 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -76,6 +79,9 @@ fun HomeDashboardScreen(
     onOpenAccounts: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onOpenModule: (ModuleSheetType) -> Unit,
+    onOpenUpdateSheet: () -> Unit = {},
+    onUpdateNow: () -> Unit = {},
+    onRemindLaterUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -84,7 +90,7 @@ fun HomeDashboardScreen(
     val currency = state.prefs.currencyCode
     val accountMap = state.accounts.associateBy { it.id }
     val catMap = state.categories.associateBy { it.id }
-    val memberMap = state.members.associateBy { it.id }
+    val memberMap = state.allMembersById
     val activeAccounts = state.accounts.filter { !it.isArchived }
     val topAlert = state.budgetStatuses.maxByOrNull { it.percent }?.takeIf { it.alertLevel != BudgetAlertLevel.NONE }
 
@@ -119,7 +125,39 @@ fun HomeDashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.updateState.availableRelease?.let { rel ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onOpenUpdateSheet() }
+                                    .testTag("dashboard_update_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SystemUpdate,
+                                        contentDescription = strings.updater.updateAvailableTitle,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "v${rel.versionName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = { onOpenModule(ModuleSheetType.UNIVERSAL_SEARCH) },
                             modifier = Modifier.testTag("dashboard_search_button")
@@ -131,6 +169,86 @@ fun HomeDashboardScreen(
                             modifier = Modifier.testTag("dashboard_family_button")
                         ) {
                             Icon(Icons.Filled.Group, contentDescription = strings.familyMembersTitle)
+                        }
+                    }
+                }
+            }
+
+            if (state.updateState.showDashboardBanner) {
+                state.updateState.availableRelease?.let { rel ->
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenUpdateSheet() }
+                                .testTag("dashboard_update_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SystemUpdate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column {
+                                            Text(
+                                                text = strings.updater.updateAvailableTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                text = "v${rel.versionName} • ${rel.publishedAtFormatted}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = onRemindLaterUpdate,
+                                        modifier = Modifier.testTag("dashboard_update_dismiss")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = strings.updater.remindMeLater,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = onUpdateNow,
+                                        modifier = Modifier.weight(1f).testTag("dashboard_update_now_button")
+                                    ) {
+                                        Text(strings.updater.updateNow)
+                                    }
+                                    TextButton(
+                                        onClick = onOpenUpdateSheet,
+                                        modifier = Modifier.testTag("dashboard_update_details_button")
+                                    ) {
+                                        Text(strings.updater.whatsNewLabel)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
