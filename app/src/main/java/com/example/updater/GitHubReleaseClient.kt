@@ -204,6 +204,10 @@ class GitHubReleaseClient(
 
     internal fun isAllowedUrl(rawUrl: String): Boolean {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return false
+        val lowerPath = parsed.encodedPath.lowercase(Locale.US)
+        if (lowerPath.contains("/actions/artifacts/") || lowerPath.contains("/archive/")) {
+            return false
+        }
         if (allowCustomTestHost) {
             return parsed.scheme == "http" || parsed.scheme == "https"
         }

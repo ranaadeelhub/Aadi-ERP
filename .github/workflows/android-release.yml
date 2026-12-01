@@ -7,13 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to publish (e.g., v1.0.0)'
+        description: 'Version tag to publish (e.g., v1.0.1)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.0.1'
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
@@ -29,6 +33,64 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Resolve and validate release tag
+        id: release_meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="$(printf '%s' "$INPUT_RELEASE_TAG" | xargs)"
+            if [ -z "$RELEASE_TAG" ]; then
+              RELEASE_TAG="v1.0.1"
+            fi
+          fi
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'. Expected semantic tag such as v1.0.1."
+            exit 1
+          fi
+
+          BUILD_VERSION_NAME="${RELEASE_TAG#v}"
+
+          # Fail early if a published GitHub Release already exists for this tag to prevent duplicate releases
+          REL_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${RELEASE_TAG}")
+          if [ "$REL_STATUS" = "200" ]; then
+            echo "::error::A GitHub Release already exists for tag '${RELEASE_TAG}'. Increment release_tag (e.g., v1.0.2) to avoid duplicate releases."
+            exit 1
+          fi
+
+          NEEDS_TAG_PUSH="false"
+          EXISTING_TAG_SHA=$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}^{}" | awk '{print $1}' | head -n 1 || true)
+          if [ -z "$EXISTING_TAG_SHA" ]; then
+            EXISTING_TAG_SHA=$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" | awk '{print $1}' | head -n 1 || true)
+          fi
+
+          if [ -n "$EXISTING_TAG_SHA" ]; then
+            if [ "$EVENT_NAME" != "push" ] && [ "$EXISTING_TAG_SHA" != "$TARGET_SHA" ]; then
+              echo "::error::Tag '${RELEASE_TAG}' already exists on commit ${EXISTING_TAG_SHA} (current commit is ${TARGET_SHA}). Use a new version tag."
+              exit 1
+            fi
+            echo "Using existing tag '${RELEASE_TAG}' pointing to ${EXISTING_TAG_SHA}."
+          else
+            NEEDS_TAG_PUSH="true"
+            echo "Tag '${RELEASE_TAG}' will be created on commit ${TARGET_SHA} after build and verification."
+          fi
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${BUILD_VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "needs_tag_push=${NEEDS_TAG_PUSH}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -55,7 +117,7 @@ jobs:
           fi
 
       - name: Run unit and Robolectric tests
-        run: gradle :app:testDebugUnitTest
+        run: gradle :app:testDebugUnitTest -PappVersionName="${{ steps.release_meta.outputs.version_name }}"
 
       - name: Detect release signing configuration
         id: signing
@@ -83,62 +145,99 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease :app:bundleRelease
+        run: gradle :app:assembleRelease :app:bundleRelease -PappVersionName="${{ steps.release_meta.outputs.version_name }}"
 
-      - name: Build debug-signed APK (initial testing fallback)
+      - name: Build debug-signed APK (fallback when release keystore secrets are absent)
         if: steps.signing.outputs.release_ready != 'true'
-        run: gradle :app:assembleDebug
+        run: gradle :app:assembleDebug -PappVersionName="${{ steps.release_meta.outputs.version_name }}"
 
-      - name: Prepare and verify APK artifact
+      - name: Verify APK output and prepare release assets
         id: artifacts
         shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.release_tag }}
+          EXPECTED_VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
         run: |
+          set -euo pipefail
           rm -rf dist
-          mkdir -p dist
+          mkdir -p dist/release-assets
 
           if [ "${{ steps.signing.outputs.release_ready }}" = "true" ]; then
-            SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
-            APK_NAME="family-finance-manager-release.apk"
-            APK_FILE="dist/${APK_NAME}"
-            cp "$SOURCE_APK" "$APK_FILE"
-            cp app/build/outputs/bundle/release/app-release.aab dist/family-finance-manager-release.aab
+            OUTPUT_DIR="app/build/outputs/apk/release"
+            SOURCE_APK="${OUTPUT_DIR}/app-release.apk"
+            APK_NAME="aadi-erp-${RELEASE_TAG}-release.apk"
+            AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+            AAB_NAME="aadi-erp-${RELEASE_TAG}-release.aab"
             echo "signing_mode=Release-signed APK + AAB" >> "$GITHUB_OUTPUT"
           else
-            SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
-            APK_NAME="family-finance-manager-debug.apk"
-            APK_FILE="dist/${APK_NAME}"
-            cp "$SOURCE_APK" "$APK_FILE"
-            echo "signing_mode=Debug-signed APK (initial testing release)" >> "$GITHUB_OUTPUT"
+            OUTPUT_DIR="app/build/outputs/apk/debug"
+            SOURCE_APK="${OUTPUT_DIR}/app-debug.apk"
+            APK_NAME="aadi-erp-${RELEASE_TAG}-debug.apk"
+            AAB_SOURCE=""
+            AAB_NAME=""
+            echo "signing_mode=Debug-signed APK" >> "$GITHUB_OUTPUT"
           fi
 
+          echo "Inspecting build output directory: ${OUTPUT_DIR}"
+          if [ ! -d "$OUTPUT_DIR" ]; then
+            echo "::error::Android APK output directory does not exist: ${OUTPUT_DIR}"
+            exit 1
+          fi
+          ls -lh "$OUTPUT_DIR"
+
+          if [ ! -f "$SOURCE_APK" ] || [ ! -s "$SOURCE_APK" ]; then
+            echo "::error::Generated APK file is missing or empty at: ${SOURCE_APK}"
+            exit 1
+          fi
+
+          APK_FILE="dist/release-assets/${APK_NAME}"
+          cp "$SOURCE_APK" "$APK_FILE"
           cmp -s "$SOURCE_APK" "$APK_FILE"
 
-          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
-            APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1)
-            if [ -n "$APKSIGNER" ]; then
-              "$APKSIGNER" verify --verbose "$APK_FILE"
+          if [ -n "$AAB_SOURCE" ]; then
+            if [ ! -f "$AAB_SOURCE" ] || [ ! -s "$AAB_SOURCE" ]; then
+              echo "::error::Generated AAB file is missing or empty at: ${AAB_SOURCE}"
+              exit 1
             fi
+            cp "$AAB_SOURCE" "dist/release-assets/${AAB_NAME}"
+          fi
+
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR/build-tools" ]; then
+            echo "::error::Android SDK build-tools directory not found for APK verification."
+            exit 1
+          fi
+
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK_FILE"
+
+          AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1 || true)
+          if [ -z "$AAPT2" ]; then
+            echo "::error::aapt2 not found in Android SDK build-tools."
+            exit 1
+          fi
+          BADGING=$("$AAPT2" dump badging "$APK_FILE" | head -n 1)
+          APK_VERSION_CODE=$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          APK_VERSION_NAME=$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+
+          if [ -z "$APK_VERSION_CODE" ] || [ -z "$APK_VERSION_NAME" ]; then
+            echo "::error::Failed to read versionCode/versionName from ${APK_FILE}: ${BADGING}"
+            exit 1
+          fi
+          if [ "$APK_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]; then
+            echo "::error::Built APK versionName (${APK_VERSION_NAME}) does not match tag (${EXPECTED_VERSION_NAME})."
+            exit 1
           fi
 
           APK_BYTES=$(wc -c < "$APK_FILE" | tr -d ' ')
           APK_HUMAN=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MiB", b / 1048576 }')
           APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
 
-          APK_VERSION_CODE=""
-          APK_VERSION_NAME=""
-          if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
-            AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 | sort -V | tail -n 1)
-            if [ -n "$AAPT2" ]; then
-              BADGING=$("$AAPT2" dump badging "$APK_FILE" | head -n 1 || true)
-              APK_VERSION_CODE=$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
-              APK_VERSION_NAME=$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-            fi
-          fi
-          APK_VERSION_CODE="${APK_VERSION_CODE:-2}"
-          APK_VERSION_NAME="${APK_VERSION_NAME:-1.1.0}"
-
-          (cd dist && sha256sum * > release-checksums.sha256)
+          (cd dist/release-assets && sha256sum * > release-checksums.sha256)
 
           echo "apk_path=${APK_FILE}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -148,44 +247,30 @@ jobs:
           echo "apk_version_code=${APK_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "apk_version_name=${APK_VERSION_NAME}" >> "$GITHUB_OUTPUT"
 
-          ls -lh dist/
-          cat dist/release-checksums.sha256
+          ls -lh dist/release-assets/
+          cat dist/release-assets/release-checksums.sha256
 
       - name: Upload APK build artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
-          name: family-finance-android-apk
-          path: dist/*
+          name: aadi-erp-android-apk
+          path: ${{ steps.artifacts.outputs.apk_path }}
+          if-no-files-found: error
           compression-level: 0
           overwrite: true
 
-      - name: Resolve or create release tag
-        id: release_meta
+      - name: Push release tag for verified build
+        if: steps.release_meta.outputs.needs_tag_push == 'true'
         shell: bash
         env:
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ steps.release_meta.outputs.release_tag }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          else
-            RELEASE_TAG="$(printf '%s' "$INPUT_RELEASE_TAG" | xargs)"
-            if [ -z "$RELEASE_TAG" ]; then
-              RELEASE_TAG="v1.0.0"
-            fi
-          fi
-
-          if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Tag ${RELEASE_TAG} not found on origin; creating from origin/main..."
-            git fetch origin main --depth=1
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "${RELEASE_TAG}" FETCH_HEAD -m "Aadi-ERP Android ${RELEASE_TAG}"
-            git push origin "refs/tags/${RELEASE_TAG}"
-          else
-            echo "Using existing remote tag ${RELEASE_TAG}."
-          fi
-
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${RELEASE_TAG}" "${TARGET_SHA}" -m "Aadi-ERP Android ${RELEASE_TAG}"
+          git push origin "refs/tags/${RELEASE_TAG}"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -198,6 +283,7 @@ jobs:
           prerelease: false
           make_latest: 'true'
           overwrite_files: true
+          fail_on_unmatched_files: true
           body: |
             ## Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
 
@@ -206,9 +292,9 @@ jobs:
             **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
 
             ### What's New
-            - In-App Auto Updater with automatic launch and background GitHub Release checks.
-            - Real-time APK download progress, download speed, SHA-256 checksum, and signing verification before installation.
-            - All accounts, family members, transactions, balances, and Room database records remain safely preserved across updates.
+            - Verified direct `.apk` GitHub Release asset publishing and Node.js 24 CI workflow.
+            - In-App Auto Updater connected to GitHub Releases with real-time download progress, SHA-256 checksum verification, and signing validation.
+            - All existing accounts, family members, ledger transactions, balances, and Room database records remain safely preserved across updates.
 
             ### Direct APK Download & Verification
             - **App Version:** `v${{ steps.artifacts.outputs.apk_version_name }}` (Version Code: `${{ steps.artifacts.outputs.apk_version_code }}`)
@@ -217,23 +303,11 @@ jobs:
             - **File Size:** `${{ steps.artifacts.outputs.apk_size_human }}` (`${{ steps.artifacts.outputs.apk_size_bytes }}` bytes)
             - **SHA-256 Checksum:** `${{ steps.artifacts.outputs.apk_sha256 }}`
 
-            ### Key Features
-            - **100% Offline SQLite Ledger**: Room database with integer minor currency units, atomic transfers, recoverable Trash, and audit history.
-            - **Accounts & Family Splits**: Cash, Bank, JazzCash, Easypaisa, custom accounts, and expense splitting across family members.
-            - **Budgets & Savings**: Monthly overall, category, and member budgets with alerts, savings goals, and emergency fund tracking.
-            - **Loans, Bills & Committees**: Track loans and repayments, household bills, installments, Pakistani committees (Bisi), recurring schedules, financial calendar, and net worth.
-            - **English & Urdu RTL**: Instant language switcher with full RTL layout plus light and dark themes.
-            - **Security & Local Backups**: Salted PBKDF2 PIN lock, Biometric unlock, JSON/CSV export & import, and AES-256-GCM encrypted `.ffbak` backups.
-
             ### Android Installation
             1. Download `${{ steps.artifacts.outputs.apk_name }}` directly from **Assets** below (no ZIP extraction required).
             2. On your Android device (**Android 7.0 / API 24 or higher**), allow installing apps from your browser or file manager if prompted.
             3. Open the downloaded `.apk` file and tap **Install**.
-          fail_on_unmatched_files: false
-          files: |
-            ${{ steps.artifacts.outputs.apk_path }}
-            dist/*.aab
-            dist/release-checksums.sha256
+          files: dist/release-assets/*
 
       - name: Verify published release asset
         shell: bash
@@ -259,6 +333,7 @@ jobs:
           asset = apk_assets[0]
           assert asset["name"] == expected_apk, f"Unexpected APK name: {asset['name']}"
           assert int(asset["size"]) == expected_size, f"Size mismatch: {asset['size']} != {expected_size}"
+          assert asset["browser_download_url"].endswith(".apk"), f"Invalid download URL: {asset['browser_download_url']}"
           print(asset["browser_download_url"])
           PY
           )
@@ -271,13 +346,13 @@ jobs:
             echo "Public unauthenticated HTTP status: ${HTTP_CODE}"
             [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "206" ]
           else
-            echo "::warning::Repository is currently private, so unauthenticated public download requires changing repository visibility to Public."
+            echo "::warning::Repository is currently private, so unauthenticated public download and in-app auto-updates require setting repository visibility to Public."
           fi
 
           {
             echo "### GitHub Release Verification"
             echo "- **Release Tag:** \`${RELEASE_TAG}\`"
             echo "- **APK Asset:** \`${EXPECTED_APK}\` (${EXPECTED_SIZE} bytes)"
-            echo "- **Download URL:** ${DOWNLOAD_URL}"
+            echo "- **Direct APK Download URL:** ${DOWNLOAD_URL}"
             echo "- **Public Visibility:** $([ "$IS_PRIVATE" = "false" ] && echo "Public (HTTP ${HTTP_CODE} verified)" || echo "Private repository — set to Public for unauthenticated downloads")"
           } >> "$GITHUB_STEP_SUMMARY"

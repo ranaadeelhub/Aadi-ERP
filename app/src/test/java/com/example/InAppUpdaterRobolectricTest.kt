@@ -125,6 +125,22 @@ class InAppUpdaterRobolectricTest {
 
         // Installed 1.0 (code 1) vs GitHub v1.0.0 (code 1) -> Up to date
         assertFalse(VersionComparator.isUpdateAvailable("1.0", 1L, sample))
+        // Installed 1.0 (code 1) vs GitHub v1.0.1 (code 2) -> Update available
+        assertTrue(
+            VersionComparator.isUpdateAvailable(
+                "1.0",
+                1L,
+                sample.copy(tagName = "v1.0.1", versionName = "1.0.1", versionCode = 2L)
+            )
+        )
+        // Installed 1.0.1 (code 2) vs GitHub v1.0.1 (code 2) -> Up to date
+        assertFalse(
+            VersionComparator.isUpdateAvailable(
+                "1.0.1",
+                2L,
+                sample.copy(tagName = "v1.0.1", versionName = "1.0.1", versionCode = 2L)
+            )
+        )
         // Installed 1.1.0 (code 2) vs GitHub v1.0.0 (code 1) -> Up to date (no downgrade)
         assertFalse(VersionComparator.isUpdateAvailable("1.1.0", 2L, sample))
         // Same semantic version but higher versionCode -> Update available
@@ -135,6 +151,12 @@ class InAppUpdaterRobolectricTest {
         // Draft or prerelease never considered an update
         assertFalse(VersionComparator.isUpdateAvailable("1.0", 1L, sample.copy(tagName = "v2.0.0", versionName = "2.0.0", isDraft = true)))
         assertFalse(VersionComparator.isUpdateAvailable("1.0", 1L, sample.copy(tagName = "v2.0.0-rc1", versionName = "2.0.0-rc1", isPrerelease = true)))
+
+        // Reject GitHub Actions artifacts and source archive URLs
+        val prodClient = GitHubReleaseClient()
+        assertFalse(prodClient.isAllowedUrl("https://github.com/ranaadeelhub/Aadi-ERP/actions/artifacts/12345.apk"))
+        assertFalse(prodClient.isAllowedUrl("https://github.com/ranaadeelhub/Aadi-ERP/archive/refs/tags/v1.0.1.zip"))
+        assertTrue(prodClient.isAllowedUrl("https://github.com/ranaadeelhub/Aadi-ERP/releases/download/v1.0.1/aadi-erp-v1.0.1-release.apk"))
     }
 
     @Test

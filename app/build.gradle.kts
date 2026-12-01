@@ -19,7 +19,7 @@ android {
     val propVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull()
     val propVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() }
     versionCode = propVersionCode ?: 2
-    versionName = propVersionName ?: "1.1.0"
+    versionName = propVersionName ?: "1.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
