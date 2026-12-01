@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
@@ -67,6 +66,7 @@ import com.example.ui.screens.ModuleSheetType
 import com.example.ui.screens.MoneyMoveOutSheet
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.ReportsTab
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionEntrySheet
 import com.example.ui.screens.TransactionReceiptSheet
@@ -75,7 +75,7 @@ import com.example.ui.theme.FamilyFinanceTheme
 import com.example.updater.UpdateNotificationHelper
 
 enum class AppTab {
-    HOME, ACCOUNTS, TRANSACTIONS, REPORTS, SETTINGS
+    HOME, TRANSACTIONS, REPORTS, SETTINGS
 }
 
 class MainActivity : FragmentActivity() {
@@ -183,8 +183,11 @@ private fun MainShell(
 ) {
     val strings = LocalAppStrings.current
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var showAccountsScreen by remember { mutableStateOf(false) }
+    var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var initialCategoryIdForEntry by remember { mutableStateOf<Long?>(null) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var activeModuleSheet by remember { mutableStateOf<ModuleSheetType?>(null) }
     var showReceiptForTx by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -198,13 +201,14 @@ private fun MainShell(
         }
     }
 
-    if (currentTab != AppTab.HOME) {
+    if (showAccountsScreen) {
+        BackHandler { showAccountsScreen = false }
+    } else if (currentTab != AppTab.HOME) {
         BackHandler { currentTab = AppTab.HOME }
     }
 
     val navItems: List<Triple<AppTab, String, ImageVector>> = listOf(
         Triple(AppTab.HOME, strings.navHome, Icons.Filled.Home),
-        Triple(AppTab.ACCOUNTS, strings.navAccounts, Icons.Filled.AccountBalanceWallet),
         Triple(AppTab.TRANSACTIONS, strings.navTransactions, Icons.AutoMirrored.Filled.ReceiptLong),
         Triple(AppTab.REPORTS, strings.navReports, Icons.Filled.BarChart),
         Triple(AppTab.SETTINGS, strings.navSettings, Icons.Filled.Settings),
@@ -221,8 +225,12 @@ private fun MainShell(
                     NavigationBar {
                         navItems.forEach { (tab, label, icon) ->
                             NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
+                                selected = !showAccountsScreen && currentTab == tab,
+                                onClick = {
+                                    showAccountsScreen = false
+                                    if (tab == AppTab.REPORTS) initialReportsTab = ReportsTab.OVERVIEW
+                                    currentTab = tab
+                                },
                                 icon = { Icon(icon, contentDescription = label) },
                                 label = { Text(label, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_${tab.name}")
@@ -232,10 +240,11 @@ private fun MainShell(
                 }
             },
             floatingActionButton = {
-                if (currentTab != AppTab.SETTINGS && state.accounts.any { !it.isArchived }) {
+                if (currentTab != AppTab.SETTINGS && !showAccountsScreen && state.accounts.any { !it.isArchived }) {
                     FloatingActionButton(
                         onClick = {
                             editingTx = null
+                            initialCategoryIdForEntry = null
                             initialTxType = TransactionType.EXPENSE
                             showEntrySheet = true
                         },
@@ -253,8 +262,12 @@ private fun MainShell(
                     NavigationRail {
                         navItems.forEach { (tab, label, icon) ->
                             NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
+                                selected = !showAccountsScreen && currentTab == tab,
+                                onClick = {
+                                    showAccountsScreen = false
+                                    if (tab == AppTab.REPORTS) initialReportsTab = ReportsTab.OVERVIEW
+                                    currentTab = tab
+                                },
                                 icon = { Icon(icon, contentDescription = label) },
                                 label = { Text(label, maxLines = 1) },
                                 modifier = Modifier.testTag("rail_${tab.name}")
@@ -264,81 +277,103 @@ private fun MainShell(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        AppTab.HOME -> HomeDashboardScreen(
-                            state = state,
-                            onQuickAction = { type ->
-                                if (type == TransactionType.TRANSFER) {
-                                    showMoneyMoveOutSheet = true
-                                } else {
-                                    editingTx = null
-                                    initialTxType = type
-                                    showEntrySheet = true
-                                }
-                            },
-                            onOpenAllTransactions = { currentTab = AppTab.TRANSACTIONS },
-                            onOpenAccounts = { currentTab = AppTab.ACCOUNTS },
-                            onEditTransaction = { tx ->
-                                editingTx = tx
-                                showEntrySheet = true
-                            },
-                            onOpenModule = { mod -> activeModuleSheet = mod },
-                            onOpenUpdateSheet = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
-                            onUpdateNow = { viewModel.openUpdateSheet(startDownloadImmediately = true) },
-                            onRemindLaterUpdate = viewModel::remindMeLater,
-                        )
-
-                        AppTab.ACCOUNTS -> AccountsScreen(
+                    if (showAccountsScreen) {
+                        AccountsScreen(
                             state = state,
                             onSaveAccount = viewModel::saveAccount,
                             onAddBalanceAdjustment = viewModel::addBalanceAdjustment,
                             onToggleArchive = viewModel::toggleArchiveAccount,
                             onEditTransaction = { tx ->
                                 editingTx = tx
+                                initialCategoryIdForEntry = null
                                 showEntrySheet = true
                             },
                             onOpenReceipt = { tx -> showReceiptForTx = tx },
-                            onOpenMoveMoney = { showMoneyMoveOutSheet = true }
+                            onOpenMoveMoney = { showMoneyMoveOutSheet = true },
+                            onBack = { showAccountsScreen = false }
                         )
+                    } else {
+                        when (currentTab) {
+                            AppTab.HOME -> HomeDashboardScreen(
+                                state = state,
+                                onQuickAction = { type ->
+                                    if (type == TransactionType.TRANSFER) {
+                                        showMoneyMoveOutSheet = true
+                                    } else {
+                                        editingTx = null
+                                        initialCategoryIdForEntry = null
+                                        initialTxType = type
+                                        showEntrySheet = true
+                                    }
+                                },
+                                onOpenAllTransactions = { currentTab = AppTab.TRANSACTIONS },
+                                onOpenAccounts = { showAccountsScreen = true },
+                                onEditTransaction = { tx ->
+                                    editingTx = tx
+                                    initialCategoryIdForEntry = null
+                                    showEntrySheet = true
+                                },
+                                onOpenModule = { mod -> activeModuleSheet = mod },
+                                onOpenUpdateSheet = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
+                                onUpdateNow = { viewModel.openUpdateSheet(startDownloadImmediately = true) },
+                                onRemindLaterUpdate = viewModel::remindMeLater,
+                                onToggleHideBalances = viewModel::setHideBalances,
+                                onQuickCategoryExpense = { catId ->
+                                    editingTx = null
+                                    initialTxType = TransactionType.EXPENSE
+                                    initialCategoryIdForEntry = catId
+                                    showEntrySheet = true
+                                },
+                                onOpenSavings = {
+                                    initialReportsTab = ReportsTab.GOALS
+                                    currentTab = AppTab.REPORTS
+                                },
+                                onOpenProfile = { activeModuleSheet = ModuleSheetType.FAMILY },
+                            )
 
-                        AppTab.TRANSACTIONS -> TransactionsScreen(
-                            state = state,
-                            onEditTransaction = { tx ->
-                                editingTx = tx
-                                showEntrySheet = true
-                            },
-                            onOpenReceipt = { tx -> showReceiptForTx = tx },
-                            onRestoreTransaction = viewModel::restoreTransaction
-                        )
+                            AppTab.TRANSACTIONS -> TransactionsScreen(
+                                state = state,
+                                onEditTransaction = { tx ->
+                                    editingTx = tx
+                                    initialCategoryIdForEntry = null
+                                    showEntrySheet = true
+                                },
+                                onOpenReceipt = { tx -> showReceiptForTx = tx },
+                                onRestoreTransaction = viewModel::restoreTransaction
+                            )
 
-                        AppTab.REPORTS -> ReportsScreen(
-                            state = state,
-                            onSaveBudget = viewModel::saveBudget,
-                            onDeleteBudget = viewModel::deleteBudget,
-                            onAddGoal = viewModel::addSavingsGoal,
-                            onContributeGoal = viewModel::contributeGoal,
-                            onDeleteGoal = viewModel::deleteGoal,
-                            onAddAssetLiability = viewModel::addAssetLiability,
-                            onDeleteAssetLiability = viewModel::deleteAssetLiability
-                        )
+                            AppTab.REPORTS -> ReportsScreen(
+                                state = state,
+                                onSaveBudget = viewModel::saveBudget,
+                                onDeleteBudget = viewModel::deleteBudget,
+                                onAddGoal = viewModel::addSavingsGoal,
+                                onContributeGoal = viewModel::contributeGoal,
+                                onDeleteGoal = viewModel::deleteGoal,
+                                onAddAssetLiability = viewModel::addAssetLiability,
+                                onDeleteAssetLiability = viewModel::deleteAssetLiability,
+                                initialTab = initialReportsTab
+                            )
 
-                        AppTab.SETTINGS -> SettingsScreen(
-                            state = state,
-                            onLanguageChange = viewModel::setLanguage,
-                            onThemeChange = viewModel::setThemeMode,
-                            onCurrencyChange = viewModel::setCurrency,
-                            onBusinessModeChange = viewModel::setShowBusinessAccounts,
-                            onSetupPin = viewModel::setupPin,
-                            onDisablePin = viewModel::disablePin,
-                            onBiometricChange = viewModel::setBiometricEnabled,
-                            onAutoLockChange = viewModel::setAutoLockImmediate,
-                            onExportUri = viewModel::exportToUri,
-                            onPrepareImportUri = viewModel::prepareImportFromUri,
-                            onConfirmImport = viewModel::executePendingImport,
-                            onDismissImport = viewModel::dismissPendingImport,
-                            onCheckForUpdates = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
-                            onAutoUpdateCheckChange = viewModel::setAutoUpdateCheckEnabled,
-                        )
+                            AppTab.SETTINGS -> SettingsScreen(
+                                state = state,
+                                onLanguageChange = viewModel::setLanguage,
+                                onThemeChange = viewModel::setThemeMode,
+                                onCurrencyChange = viewModel::setCurrency,
+                                onBusinessModeChange = viewModel::setShowBusinessAccounts,
+                                onSetupPin = viewModel::setupPin,
+                                onDisablePin = viewModel::disablePin,
+                                onBiometricChange = viewModel::setBiometricEnabled,
+                                onAutoLockChange = viewModel::setAutoLockImmediate,
+                                onExportUri = viewModel::exportToUri,
+                                onPrepareImportUri = viewModel::prepareImportFromUri,
+                                onConfirmImport = viewModel::executePendingImport,
+                                onDismissImport = viewModel::dismissPendingImport,
+                                onCheckForUpdates = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
+                                onAutoUpdateCheckChange = viewModel::setAutoUpdateCheckEnabled,
+                                onPrepareAutoImportUri = viewModel::prepareImportFromUriAuto,
+                                onOpenAccounts = { showAccountsScreen = true }
+                            )
+                        }
                     }
                 }
             }
@@ -359,15 +394,40 @@ private fun MainShell(
             isUrdu = state.prefs.language.isUrdu,
             onAddCustomCategory = viewModel::addCustomCategory,
             onSave = { type, amt, accId, toAccId, catId, memId, note, ts, fee, splits, receipt ->
-                viewModel.saveTransaction(tx, type, amt, accId, toAccId, catId, memId, note, ts, fee, splits, receipt)
+                viewModel.saveTransaction(
+                    existing = tx,
+                    type = type,
+                    amountMinor = amt,
+                    accountId = accId,
+                    toAccountId = toAccId,
+                    categoryId = catId,
+                    memberId = memId,
+                    note = note,
+                    timestamp = ts,
+                    transferFeeMinor = fee,
+                    splits = splits,
+                    receiptUri = receipt,
+                    onSaved = { created ->
+                        if (created != null) {
+                            showReceiptForTx = created
+                        }
+                    }
+                )
             },
-            onDismiss = { showEntrySheet = false; editingTx = null },
+            onDismiss = {
+                showEntrySheet = false
+                editingTx = null
+                initialCategoryIdForEntry = null
+            },
             accountBalances = state.accountBalances,
             onOpenReceipt = { receiptTx ->
                 showEntrySheet = false
                 editingTx = null
+                initialCategoryIdForEntry = null
                 showReceiptForTx = receiptTx
-            }
+            },
+            initialCategoryId = initialCategoryIdForEntry,
+            onDelete = viewModel::deleteTransaction
         )
     }
 

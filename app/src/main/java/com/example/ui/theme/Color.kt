@@ -4,49 +4,49 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Light Palette - Warm Ivory & Deep Emerald
-val EmeraldPrimaryLight = Color(0xFF0F5C4D)
-val OnEmeraldLight = Color(0xFFFFFFFF)
-val EmeraldContainerLight = Color(0xFFD2F3E8)
-val OnEmeraldContainerLight = Color(0xFF033329)
+// Light Palette - Clean Royal Blue, Pure White & Crisp Ink Black
+val BluePrimaryLight = Color(0xFF1D4ED8)
+val OnBlueLight = Color(0xFFFFFFFF)
+val BlueContainerLight = Color(0xFFDBEAFE)
+val OnBlueContainerLight = Color(0xFF0B132B)
 
-val AmberSecondaryLight = Color(0xFFB45309)
-val OnAmberLight = Color(0xFFFFFFFF)
-val AmberContainerLight = Color(0xFFFEF3C7)
-val OnAmberContainerLight = Color(0xFF451A03)
+val InkSecondaryLight = Color(0xFF111827)
+val OnInkLight = Color(0xFFFFFFFF)
+val SlateContainerLight = Color(0xFFE2E8F0)
+val OnSlateContainerLight = Color(0xFF0F172A)
 
-val TealTertiaryLight = Color(0xFF0E7490)
-val TealContainerLight = Color(0xFFCFFAFE)
-val OnTealContainerLight = Color(0xFF083344)
+val AzureTertiaryLight = Color(0xFF0284C7)
+val AzureContainerLight = Color(0xFFE0F2FE)
+val OnAzureContainerLight = Color(0xFF082F49)
 
-val BackgroundLight = Color(0xFFFBF9F5)
+val BackgroundLight = Color(0xFFF8FAFC)
 val SurfaceLight = Color(0xFFFFFFFF)
-val SurfaceVariantLight = Color(0xFFF1EFEA)
-val OnSurfaceLight = Color(0xFF141C19)
-val OnSurfaceVariantLight = Color(0xFF4B5954)
-val OutlineLight = Color(0xFFD5D2CA)
+val SurfaceVariantLight = Color(0xFFF1F5F9)
+val OnSurfaceLight = Color(0xFF0B0F19)
+val OnSurfaceVariantLight = Color(0xFF475569)
+val OutlineLight = Color(0xFFCBD5E1)
 
-// Dark Palette - Obsidian Slate & Bright Mint
-val EmeraldPrimaryDark = Color(0xFF5EEAD4)
-val OnEmeraldDark = Color(0xFF003730)
-val EmeraldContainerDark = Color(0xFF0B4B40)
-val OnEmeraldContainerDark = Color(0xFFCCFBF1)
+// Dark Palette - Deep Black, Crisp White & Electric Blue
+val BluePrimaryDark = Color(0xFF3B82F6)
+val OnBlueDark = Color(0xFFFFFFFF)
+val BlueContainerDark = Color(0xFF1E3A8A)
+val OnBlueContainerDark = Color(0xFFEFF6FF)
 
-val AmberSecondaryDark = Color(0xFFFBBF24)
-val OnAmberDark = Color(0xFF451A03)
-val AmberContainerDark = Color(0xFF78350F)
-val OnAmberContainerDark = Color(0xFFFEF3C7)
+val InkSecondaryDark = Color(0xFFE2E8F0)
+val OnInkDark = Color(0xFF0B0F19)
+val SlateContainerDark = Color(0xFF1E293B)
+val OnSlateContainerDark = Color(0xFFF8FAFC)
 
-val TealTertiaryDark = Color(0xFF67E8F9)
-val TealContainerDark = Color(0xFF155E75)
-val OnTealContainerDark = Color(0xFFCFFAFE)
+val AzureTertiaryDark = Color(0xFF38BDF8)
+val AzureContainerDark = Color(0xFF0C4A6E)
+val OnAzureContainerDark = Color(0xFFE0F2FE)
 
-val BackgroundDark = Color(0xFF0C1210)
-val SurfaceDark = Color(0xFF141E1B)
-val SurfaceVariantDark = Color(0xFF1E2B27)
-val OnSurfaceDark = Color(0xFFE9F0ED)
-val OnSurfaceVariantDark = Color(0xFF9FB0AA)
-val OutlineDark = Color(0xFF2D3E38)
+val BackgroundDark = Color(0xFF05070B)
+val SurfaceDark = Color(0xFF0F141D)
+val SurfaceVariantDark = Color(0xFF1A2230)
+val OnSurfaceDark = Color(0xFFF8FAFC)
+val OnSurfaceVariantDark = Color(0xFF94A3B8)
+val OutlineDark = Color(0xFF283548)
 
 @Immutable
 data class FinanceColors(
@@ -68,12 +68,12 @@ val LightFinanceColors = FinanceColors(
     incomeContainer = Color(0xFFDCFCE7),
     expense = Color(0xFFDC2626),
     expenseContainer = Color(0xFFFEE2E2),
-    transfer = Color(0xFF0284C7),
-    transferContainer = Color(0xFFE0F2FE),
+    transfer = Color(0xFF1D4ED8),
+    transferContainer = Color(0xFFDBEAFE),
     warning = Color(0xFFD97706),
     warningContainer = Color(0xFFFEF3C7),
-    heroStart = Color(0xFF0D685F),
-    heroEnd = Color(0xFF083D37),
+    heroStart = Color(0xFF0B132B),
+    heroEnd = Color(0xFF1D4ED8),
     goldAccent = Color(0xFFF59E0B),
 )
 
@@ -82,12 +82,12 @@ val DarkFinanceColors = FinanceColors(
     incomeContainer = Color(0xFF14532D),
     expense = Color(0xFFF87171),
     expenseContainer = Color(0xFF7F1D1D),
-    transfer = Color(0xFF38BDF8),
-    transferContainer = Color(0xFF0C4A6E),
+    transfer = Color(0xFF60A5FA),
+    transferContainer = Color(0xFF1E3A8A),
     warning = Color(0xFFFBBF24),
     warningContainer = Color(0xFF78350F),
-    heroStart = Color(0xFF114B43),
-    heroEnd = Color(0xFF0A2925),
+    heroStart = Color(0xFF090D16),
+    heroEnd = Color(0xFF1E40AF),
     goldAccent = Color(0xFFFBBF24),
 )
 

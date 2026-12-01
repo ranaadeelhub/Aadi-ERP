@@ -31,6 +31,7 @@ data class UserPreferences(
     val snoozedUpdateTag: String? = null,
     val snoozeUntilMillis: Long = 0L,
     val lastNotifiedUpdateTag: String? = null,
+    val hideBalances: Boolean = false,
 ) {
     val isPinEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
 }
@@ -53,6 +54,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SNOOZED_UPDATE_TAG = stringPreferencesKey("snoozed_update_tag")
         val SNOOZE_UNTIL_AT = longPreferencesKey("snooze_until_at")
         val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
+        val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -74,6 +76,7 @@ class UserPreferencesRepository(private val context: Context) {
             snoozedUpdateTag = prefs[Keys.SNOOZED_UPDATE_TAG],
             snoozeUntilMillis = prefs[Keys.SNOOZE_UNTIL_AT] ?: 0L,
             lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG],
+            hideBalances = prefs[Keys.HIDE_BALANCES] ?: false,
         )
     }
 
@@ -151,5 +154,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun recordUpdateNotified(tagName: String) {
         context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_TAG] = tagName }
+    }
+
+    suspend fun setHideBalances(hide: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_BALANCES] = hide }
     }
 }

@@ -125,11 +125,11 @@ fun TransactionReceiptSheet(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Clean Institutional White Receipt Card
+            // Clean Institutional Blue/Black/White Receipt Card
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                 modifier = Modifier.fillMaxWidth().testTag("receipt_preview_card")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -137,7 +137,7 @@ fun TransactionReceiptSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0F5C4D))
+                            .background(Color(0xFF0B132B))
                             .padding(16.dp)
                     ) {
                         Row(
@@ -149,7 +149,7 @@ fun TransactionReceiptSheet(
                                 Text("Aadi-ERP", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     if (isUrdu) "سرکاری لین دین کی رسید" else "OFFICIAL TRANSACTION RECEIPT",
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = Color(0xFF93C5FD),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -161,7 +161,7 @@ fun TransactionReceiptSheet(
                                 )
                                 Text(
                                     "#TX-${tx.id}",
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = Color(0xFF93C5FD),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily)
                                 )
                             }
@@ -170,7 +170,7 @@ fun TransactionReceiptSheet(
 
                     // Amount Highlight
                     Surface(
-                        color = Color(0xFFF4F7F6),
+                        color = Color(0xFFEFF6FF),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -190,13 +190,13 @@ fun TransactionReceiptSheet(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = Color(0xFF0F5C4D)
+                                color = Color(0xFF1D4ED8)
                             )
                             if (tx.transferFeeMinor > 0L) {
                                 Text(
                                     "Fee: ${MoneyFormat.format(tx.transferFeeMinor, currency)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF64748B)
+                                    color = Color(0xFF475569)
                                 )
                             }
                         }
@@ -208,6 +208,10 @@ fun TransactionReceiptSheet(
                     ) {
                         ReceiptFieldRow(strings.receiptNumberLabel, receiptData.receiptNumber)
                         ReceiptFieldRow(strings.transactionIdLabel, "#TX-${tx.id}")
+                        ReceiptFieldRow(
+                            strings.categoryLabel,
+                            receiptData.category?.let { if (isUrdu) it.nameUrdu else it.name } ?: typeLabel
+                        )
                         if (tx.transferReference.isNotBlank()) {
                             ReceiptFieldRow(strings.transferReferenceLabel, tx.transferReference)
                         } else if (tx.reference.isNotBlank()) {

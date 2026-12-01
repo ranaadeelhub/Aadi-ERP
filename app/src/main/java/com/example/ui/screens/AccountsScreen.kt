@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,17 +21,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +70,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.db.AccountEntity
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
@@ -78,6 +86,8 @@ import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
+import androidx.compose.ui.draw.clip
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AccountsScreen(
@@ -88,6 +98,7 @@ fun AccountsScreen(
     onEditTransaction: (TransactionEntity) -> Unit,
     onOpenReceipt: (TransactionEntity) -> Unit,
     onOpenMoveMoney: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -115,7 +126,14 @@ fun AccountsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.accountsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("accounts_back_button")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                            }
+                        }
+                        Text(strings.accountsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (activeAccounts.size >= 2) {
                             OutlinedButton(
@@ -195,11 +213,31 @@ fun AccountsScreen(
             mutableStateOf(editingAccount?.let { MoneyFormat.minorToEditString(it.openingBalanceMinor) } ?: "0")
         }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showAccountDialog = false },
-            title = { Text(if (!isEditing) strings.addAccount else strings.editAccount) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .widthIn(max = 480.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (!isEditing) strings.addAccount else strings.editAccount,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     editingAccount?.let { existing ->
                         Text(
                             "${strings.accountIdLabel}: #${existing.id}",
@@ -222,7 +260,10 @@ fun AccountsScreen(
                         modifier = Modifier.fillMaxWidth().testTag("account_bank_name_input")
                     )
                     Text(strings.accountTypeLabel, style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         AccountType.entries.forEach { t ->
                             FilterChip(
                                 selected = type == t,
@@ -232,7 +273,10 @@ fun AccountsScreen(
                         }
                     }
                     if (state.prefs.showBusinessAccounts) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             AccountScope.entries.forEach { s ->
                                 FilterChip(
                                     selected = scope == s,
@@ -242,45 +286,112 @@ fun AccountsScreen(
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = openingText,
-                        onValueChange = { if (!isEditing) openingText = it },
-                        readOnly = isEditing,
-                        enabled = !isEditing,
-                        label = { Text(strings.openingBalance) },
-                        leadingIcon = if (isEditing) {
-                            { Icon(Icons.Filled.Lock, contentDescription = null) }
-                        } else null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("account_opening_input")
-                    )
-                    if (isEditing) {
-                        Text(
-                            text = strings.openingBalanceLockedHint,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (!isEditing) {
+                        OutlinedTextField(
+                            value = openingText,
+                            onValueChange = { openingText = it },
+                            label = { Text(strings.openingBalance) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("account_opening_input")
                         )
+                    } else {
+                        val existing = editingAccount!!
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth().testTag("account_opening_locked_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Lock,
+                                                contentDescription = strings.redesign.openingBalanceLockedBadge,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = strings.openingBalance,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = MoneyFormat.format(existing.openingBalanceMinor, currency),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.redesign.openingBalanceLockedBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = strings.redesign.openingBalanceLockedSub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showAccountDialog = false }) { Text(strings.cancel) }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (name.isNotBlank()) {
+                                    val opening = editingAccount?.openingBalanceMinor
+                                        ?: (MoneyFormat.parseToMinor(openingText) ?: 0L)
+                                    onSaveAccount(editingAccount, name.trim(), type, scope, opening, bankName.trim())
+                                    showAccountDialog = false
+                                }
+                            },
+                            modifier = Modifier.testTag("account_save_button")
+                        ) { Text(strings.save) }
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            val opening = editingAccount?.openingBalanceMinor
-                                ?: (MoneyFormat.parseToMinor(openingText) ?: 0L)
-                            onSaveAccount(editingAccount, name.trim(), type, scope, opening, bankName.trim())
-                            showAccountDialog = false
-                        }
-                    },
-                    modifier = Modifier.testTag("account_save_button")
-                ) { Text(strings.save) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAccountDialog = false }) { Text(strings.cancel) }
             }
-        )
+        }
     }
 
     selectedAccountId?.let { accId ->
@@ -331,21 +442,48 @@ fun AccountsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(14.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(strings.openingBalance, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    MoneyFormat.format(acc.openingBalanceMinor, currency),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily)
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = strings.redesign.openingBalanceLockedBadge,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        strings.openingBalance,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        MoneyFormat.format(acc.openingBalanceMinor, currency),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    )
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(strings.currentBalance, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -396,7 +534,7 @@ fun AccountsScreen(
                                     )
                                     IconButton(onClick = { onOpenReceipt(tx) }) {
                                         Icon(
-                                            Icons.Filled.ReceiptLong,
+                                            Icons.AutoMirrored.Filled.ReceiptLong,
                                             contentDescription = strings.pdfReceipt,
                                             tint = MaterialTheme.colorScheme.primary
                                         )

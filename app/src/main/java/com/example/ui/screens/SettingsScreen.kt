@@ -40,6 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,12 +80,15 @@ fun SettingsScreen(
     onDismissImport: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onAutoUpdateCheckChange: (Boolean) -> Unit = {},
+    onPrepareAutoImportUri: ((Uri) -> Unit)? = null,
+    onOpenAccounts: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
 
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showExportChoiceDialog by remember { mutableStateOf(false) }
     var showEncryptedExportDialog by remember { mutableStateOf(false) }
     var exportPassphrase by remember { mutableStateOf("") }
     var importPassphrase by remember { mutableStateOf("") }
@@ -99,19 +109,19 @@ fun SettingsScreen(
         uri?.let { onExportUri(it, "CSV", "") }
     }
 
-    val importJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { onPrepareImportUri(it, true, false) }
-    }
-    val importEncLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { onPrepareImportUri(it, true, true) }
-    }
-    val importCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { onPrepareImportUri(it, false, false) }
+    val importUnifiedLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { picked ->
+            if (onPrepareAutoImportUri != null) {
+                onPrepareAutoImportUri(picked)
+            } else {
+                onPrepareImportUri(picked, true, false)
+            }
+        }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().testTag("settings_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -202,28 +212,48 @@ fun SettingsScreen(
                 }
             }
 
-            // Local Backup & Restore
+            if (onOpenAccounts != null) {
+                item {
+                    OutlinedButton(
+                        onClick = onOpenAccounts,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_manage_accounts_button")
+                    ) {
+                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.redesign.manageAccounts)
+                    }
+                }
+            }
+
+            // Local Backup & Restore — Unified Single Export & Single Import Button
             item {
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        OutlinedButton(onClick = { exportJsonLauncher.launch("aadi_erp_backup.json") }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.exportJson)
-                        }
-                        OutlinedButton(onClick = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.importJson)
-                        }
-                        OutlinedButton(onClick = { showEncryptedExportDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.exportEncrypted)
-                        }
-                        OutlinedButton(onClick = { importEncLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.importEncrypted)
-                        }
-                        OutlinedButton(onClick = { exportCsvLauncher.launch("aadi_erp_transactions.csv") }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.exportCsv)
-                        }
-                        OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(strings.importCsv)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { showExportChoiceDialog = true },
+                                modifier = Modifier.weight(1f).testTag("settings_export_button")
+                            ) {
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.redesign.exportData, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importUnifiedLauncher.launch(
+                                        arrayOf("application/json", "text/csv", "text/comma-separated-values", "*/*")
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).testTag("settings_import_button")
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.redesign.importData, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -311,6 +341,53 @@ fun SettingsScreen(
                 ) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { showPinSetupDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showExportChoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportChoiceDialog = false },
+            title = { Text(strings.redesign.chooseExportFormat) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        strings.redesign.exportFormatSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            showExportChoiceDialog = false
+                            exportJsonLauncher.launch("aadi_erp_backup.json")
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("export_format_json")
+                    ) {
+                        Text(strings.redesign.backupJsonOption)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showExportChoiceDialog = false
+                            showEncryptedExportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("export_format_encrypted")
+                    ) {
+                        Text(strings.redesign.backupEncryptedOption)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showExportChoiceDialog = false
+                            exportCsvLauncher.launch("aadi_erp_transactions.csv")
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("export_format_csv")
+                    ) {
+                        Text(strings.redesign.backupCsvOption)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportChoiceDialog = false }) { Text(strings.cancel) }
+            }
         )
     }
 

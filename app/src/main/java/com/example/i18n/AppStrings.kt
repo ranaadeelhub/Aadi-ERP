@@ -249,6 +249,74 @@ data class AppStrings(
     val aboutAppTitle: String,
     val offlinePrivacySummary: String,
     val updater: UpdateStrings = EnglishUpdateStrings,
+    val redesign: RedesignStrings = EnglishRedesignStrings,
+)
+
+@Immutable
+data class RedesignStrings(
+    val exportData: String,
+    val importData: String,
+    val chooseExportFormat: String,
+    val exportFormatSubtitle: String,
+    val backupJsonOption: String,
+    val backupEncryptedOption: String,
+    val backupCsvOption: String,
+    val hideBalance: String,
+    val showBalance: String,
+    val quickCategoriesTitle: String,
+    val savingsLabel: String,
+    val loansShortLabel: String,
+    val deleteConfirmTitle: String,
+    val deleteConfirmBody: String,
+    val deleteEntryButton: String,
+    val openingBalanceLockedBadge: String,
+    val openingBalanceLockedSub: String,
+    val receiptSummaryTitle: String,
+    val manageAccounts: String,
+)
+
+val EnglishRedesignStrings = RedesignStrings(
+    exportData = "Export Data",
+    importData = "Import Data",
+    chooseExportFormat = "Export App Data",
+    exportFormatSubtitle = "Choose how to export your financial records.",
+    backupJsonOption = "Full Backup (.json)",
+    backupEncryptedOption = "Encrypted Backup (.ffbak)",
+    backupCsvOption = "Transactions Sheet (.csv)",
+    hideBalance = "Hide Balance",
+    showBalance = "Show Balance",
+    quickCategoriesTitle = "Expense Categories",
+    savingsLabel = "Savings",
+    loansShortLabel = "Loans",
+    deleteConfirmTitle = "Delete Transaction?",
+    deleteConfirmBody = "This entry will move to Trash and your account balances will update automatically. You can restore it anytime from Audit & Trash.",
+    deleteEntryButton = "Delete Entry",
+    openingBalanceLockedBadge = "Locked",
+    openingBalanceLockedSub = "Original opening balance cannot be changed after creation. Use Add Balance to adjust funds.",
+    receiptSummaryTitle = "Entry Saved • Receipt",
+    manageAccounts = "Manage Accounts",
+)
+
+val UrduRedesignStrings = RedesignStrings(
+    exportData = "ڈیٹا ایکسپورٹ",
+    importData = "ڈیٹا امپورٹ",
+    chooseExportFormat = "ڈیٹا ایکسپورٹ کریں",
+    exportFormatSubtitle = "اپنا مالیاتی بیک اپ محفوظ کرنے کا طریقہ منتخب کریں۔",
+    backupJsonOption = "مکمل بیک اپ (.json)",
+    backupEncryptedOption = "انکرپٹڈ بیک اپ (.ffbak)",
+    backupCsvOption = "لین دین شیٹ (.csv)",
+    hideBalance = "بیلنس چھپائیں",
+    showBalance = "بیلنس دکھائیں",
+    quickCategoriesTitle = "اخراجات کی کیٹیگریاں",
+    savingsLabel = "بچت",
+    loansShortLabel = "ادھار / قرض",
+    deleteConfirmTitle = "لین دین حذف کریں؟",
+    deleteConfirmBody = "یہ اندراج کوڑے دان میں منتقل ہو جائے گا اور آپ کے کھاتے کا بیلنس خودکار اپ ڈیٹ ہو جائے گا۔",
+    deleteEntryButton = "اندراج حذف کریں",
+    openingBalanceLockedBadge = "مقفل",
+    openingBalanceLockedSub = "کھاتہ بننے کے بعد ابتدائی بیلنس تبدیل نہیں ہو سکتا۔ رقم بڑھانے کے لیے بیلنس شامل کریں۔",
+    receiptSummaryTitle = "اندراج محفوظ • رسید",
+    manageAccounts = "کھاتے دیکھیں",
 )
 
 @Immutable
@@ -561,6 +629,7 @@ val EnglishStrings = AppStrings(
     aboutAppTitle = "About Aadi-ERP",
     offlinePrivacySummary = "Aadi-ERP runs 100% offline with local SQLite storage, encrypted backups, and native PDF receipts & statements.",
     updater = EnglishUpdateStrings,
+    redesign = EnglishRedesignStrings,
 )
 
 val UrduStrings = AppStrings(
@@ -788,6 +857,7 @@ val UrduStrings = AppStrings(
     aboutAppTitle = "Aadi-ERP کے بارے میں",
     offlinePrivacySummary = "Aadi-ERP مکمل طور پر آف لائن مقامی SQLite ڈیٹا بیس، انکرپٹڈ بیک اپ اور PDF رسیدوں کے ساتھ کام کرتا ہے۔",
     updater = UrduUpdateStrings,
+    redesign = UrduRedesignStrings,
 )
 
 val LocalAppStrings = staticCompositionLocalOf { EnglishStrings }

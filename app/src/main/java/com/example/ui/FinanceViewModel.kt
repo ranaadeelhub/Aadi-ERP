@@ -498,6 +498,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setShowBusinessAccounts(show) }
     }
 
+    fun setHideBalances(hide: Boolean) {
+        viewModelScope.launch { prefsRepo.setHideBalances(hide) }
+    }
+
     // Accounts
     fun saveAccount(
         existing: AccountEntity?,
@@ -644,11 +648,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         transferFeeMinor: Long,
         splits: List<SplitInput>,
         receiptUri: String?,
+        onSaved: (TransactionEntity?) -> Unit = {},
     ) {
         viewModelScope.launch {
             runCatching {
                 if (existing == null) {
-                    repo.recordTransaction(
+                    val txId = repo.recordTransaction(
                         type = type,
                         amountMinor = amountMinor,
                         accountId = accountId,
@@ -661,6 +666,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                         splits = splits,
                         receiptUri = receiptUri
                     )
+                    db.transactionDao().getById(txId)
                 } else {
                     repo.updateTransaction(
                         existing = existing,
@@ -675,6 +681,11 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                         newSplits = splits,
                         newReceiptUri = receiptUri
                     )
+                    null
+                }
+            }.onSuccess { createdTx ->
+                if (createdTx != null) {
+                    onSaved(createdTx)
                 }
             }.onFailure { e ->
                 showMessage(e.message ?: "Could not save transaction")
@@ -852,6 +863,25 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     } ?: error("Cannot read file")
                 }
             }.onSuccess { content ->
+                pendingImportFlow.value = PendingImportPayload(content, isJson, isEncrypted)
+            }.onFailure {
+                showMessage("Read failed: ${it.message}")
+            }
+        }
+    }
+
+    fun prepareImportFromUriAuto(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                        it.readText()
+                    } ?: error("Cannot read file")
+                }
+            }.onSuccess { content ->
+                val trimmed = content.trimStart('\uFEFF').trimStart()
+                val isEncrypted = trimmed.startsWith("FFBAK1:")
+                val isJson = isEncrypted || trimmed.startsWith("{")
                 pendingImportFlow.value = PendingImportPayload(content, isJson, isEncrypted)
             }.onFailure {
                 showMessage("Read failed: ${it.message}")

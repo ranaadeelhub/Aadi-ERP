@@ -3,45 +3,56 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -52,8 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.db.AccountEntity
 import com.example.data.db.CategoryEntity
 import com.example.data.db.CategoryType
@@ -96,6 +110,8 @@ fun TransactionEntrySheet(
     onDismiss: () -> Unit,
     accountBalances: Map<Long, Long> = emptyMap(),
     onOpenReceipt: ((TransactionEntity) -> Unit)? = null,
+    initialCategoryId: Long? = null,
+    onDelete: ((TransactionEntity) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val activeAccounts = remember(accounts) { accounts.filter { !it.isArchived } }
@@ -134,9 +150,10 @@ fun TransactionEntrySheet(
         val catType = if (txType == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE
         categories.filter { it.type == catType }
     }
-    var selectedCategoryId by remember(txType) {
+    var selectedCategoryId by remember(txType, initialCategoryId) {
         mutableStateOf(
             editingTransaction?.categoryId?.takeIf { id -> filteredCategories.any { it.id == id } }
+                ?: initialCategoryId?.takeIf { id -> filteredCategories.any { it.id == id } }
                 ?: filteredCategories.firstOrNull()?.id
         )
     }
@@ -153,6 +170,7 @@ fun TransactionEntrySheet(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showCustomCategoryDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var customCatName by remember { mutableStateOf("") }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -161,339 +179,460 @@ fun TransactionEntrySheet(
         if (uri != null) receiptUri = uri.toString()
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                Text(
-                    text = if (editingTransaction != null) strings.editTransaction else strings.addTransaction,
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                if (editingTransaction != null && onOpenReceipt != null) {
-                    TextButton(
-                        onClick = { onOpenReceipt(editingTransaction) },
-                        modifier = Modifier.testTag("entry_pdf_receipt_button")
-                    ) {
-                        Icon(Icons.Filled.ReceiptLong, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.pdfReceipt)
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (isStandardType) {
-                val types = listOf(
-                    TransactionType.INCOME to strings.moneyIn,
-                    TransactionType.EXPENSE to strings.moneyOut,
-                    TransactionType.TRANSFER to strings.transfer
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    types.forEachIndexed { idx, (typeVal, label) ->
-                        SegmentedButton(
-                            selected = txType == typeVal,
-                            onClick = { txType = typeVal; errorMessage = null },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = types.size),
-                            modifier = Modifier.testTag("tx_type_${typeVal.name}")
-                        ) {
-                            Text(label, maxLines = 1)
-                        }
-                    }
-                }
-            } else {
-                val (typeEn, typeUr) = FinanceAnalytics.transactionTypeLabels(txType)
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isUrdu) typeUr else typeEn,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it; errorMessage = null },
-                label = { Text("${strings.amountLabel} ($currencyCode)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("tx_amount_input")
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(500, 1000, 5000).forEach { quick ->
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            val cur = amountText.toDoubleOrNull() ?: 0.0
-                            amountText = (cur.toLong() + quick).toString()
-                        },
-                        label = { Text("+$quick") }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = if (txType == TransactionType.TRANSFER) strings.fromAccountLabel else strings.accountLabel,
-                style = MaterialTheme.typography.labelLarge
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                activeAccounts.forEach { acc ->
-                    FilterChip(
-                        selected = selectedAccountId == acc.id,
-                        onClick = { selectedAccountId = acc.id },
-                        label = { Text(acc.name) }
-                    )
-                }
-            }
-
-            if (txType == TransactionType.TRANSFER) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(strings.toAccountLabel, style = MaterialTheme.typography.labelLarge)
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    activeAccounts.forEach { acc ->
-                        FilterChip(
-                            selected = selectedToAccountId == acc.id,
-                            onClick = { selectedToAccountId = acc.id },
-                            label = { Text(acc.name) }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = transferFeeText,
-                    onValueChange = { transferFeeText = it },
-                    label = { Text(strings.transferFeeLabel) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else if (txType != TransactionType.BALANCE_ADJUSTMENT) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(strings.categoryLabel, style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { showCustomCategoryDialog = true }) {
-                        Text(strings.addCustomCategory)
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    filteredCategories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategoryId == cat.id,
-                            onClick = { selectedCategoryId = cat.id },
-                            label = { Text(if (isUrdu) cat.nameUrdu else cat.name) }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it; errorMessage = null },
-                label = { Text(strings.mandatoryNoteLabel) },
-                modifier = Modifier.fillMaxWidth().testTag("tx_note_input")
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showDatePicker = true },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.CalendarToday, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(DateFormatUtil.formatDate(timestamp, isUrdu), maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (editingTransaction != null) strings.editTransaction else strings.addTransaction,
+                            fontWeight = FontWeight.Bold
                         )
                     },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        if (receiptUri != null) strings.receiptAttached else strings.attachReceipt,
-                        maxLines = 1
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("tx_entry_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.back
+                            )
+                        }
+                    },
+                    actions = {
+                        if (editingTransaction != null && onOpenReceipt != null) {
+                            IconButton(
+                                onClick = { onOpenReceipt(editingTransaction) },
+                                modifier = Modifier.testTag("entry_pdf_receipt_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ReceiptLong,
+                                    contentDescription = strings.pdfReceipt,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (editingTransaction != null && onDelete != null) {
+                            IconButton(
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("tx_entry_header_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = strings.redesign.deleteEntryButton,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
                     )
-                }
-            }
+                )
 
-            if (txType != TransactionType.TRANSFER && members.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                if (txType == TransactionType.EXPENSE && members.size >= 2) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (isStandardType) {
+                        val types = listOf(
+                            TransactionType.INCOME to strings.moneyIn,
+                            TransactionType.EXPENSE to strings.moneyOut,
+                            TransactionType.TRANSFER to strings.transfer
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            types.forEachIndexed { idx, (typeVal, label) ->
+                                SegmentedButton(
+                                    selected = txType == typeVal,
+                                    onClick = { txType = typeVal; errorMessage = null },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = types.size),
+                                    modifier = Modifier.testTag("tx_type_${typeVal.name}")
+                                ) {
+                                    Text(label, maxLines = 1)
+                                }
+                            }
+                        }
+                    } else {
+                        val (typeEn, typeUr) = FinanceAnalytics.transactionTypeLabels(txType)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isUrdu) typeUr else typeEn,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    // Prominent Amount Card
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = amountText,
+                                onValueChange = { amountText = it; errorMessage = null },
+                                label = { Text("${strings.amountLabel} ($currencyCode)") },
+                                textStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("tx_amount_input")
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(500, 1000, 5000).forEach { quick ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            val cur = amountText.toDoubleOrNull() ?: 0.0
+                                            amountText = (cur.toLong() + quick).toString()
+                                        },
+                                        label = { Text("+$quick") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Account selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (txType == TransactionType.TRANSFER) strings.fromAccountLabel else strings.accountLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            activeAccounts.forEach { acc ->
+                                FilterChip(
+                                    selected = selectedAccountId == acc.id,
+                                    onClick = { selectedAccountId = acc.id },
+                                    label = { Text(acc.name) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (txType == TransactionType.TRANSFER) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = strings.toAccountLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                activeAccounts.forEach { acc ->
+                                    FilterChip(
+                                        selected = selectedToAccountId == acc.id,
+                                        onClick = { selectedToAccountId = acc.id },
+                                        label = { Text(acc.name) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = transferFeeText,
+                                onValueChange = { transferFeeText = it },
+                                label = { Text(strings.transferFeeLabel) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else if (txType != TransactionType.BALANCE_ADJUSTMENT) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = strings.categoryLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(onClick = { showCustomCategoryDialog = true }) {
+                                    Text(strings.addCustomCategory)
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                filteredCategories.forEach { cat ->
+                                    FilterChip(
+                                        selected = selectedCategoryId == cat.id,
+                                        onClick = { selectedCategoryId = cat.id },
+                                        label = { Text(if (isUrdu) cat.nameUrdu else cat.name) },
+                                        modifier = Modifier.testTag("tx_category_chip_${cat.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it; errorMessage = null },
+                        label = { Text(strings.mandatoryNoteLabel) },
+                        placeholder = {
+                            val selectedCat = filteredCategories.firstOrNull { it.id == selectedCategoryId }
+                            val fallbackLabel = selectedCat?.let { if (isUrdu) it.nameUrdu else it.name }
+                                ?: FinanceAnalytics.transactionTypeLabels(txType).let { if (isUrdu) it.second else it.first }
+                            Text(fallbackLabel)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("tx_note_input")
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(strings.splitExpenseToggle, style = MaterialTheme.typography.titleSmall)
-                        Switch(checked = splitEnabled, onCheckedChange = { splitEnabled = it })
+                        OutlinedButton(
+                            onClick = { showDatePicker = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.CalendarToday, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(DateFormatUtil.formatDate(timestamp, isUrdu), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Filled.AttachFile, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (receiptUri != null) strings.receiptAttached else strings.attachReceipt,
+                                maxLines = 1
+                            )
+                        }
                     }
+
+                    if (txType != TransactionType.TRANSFER && members.isNotEmpty()) {
+                        if (txType == TransactionType.EXPENSE && members.size >= 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.splitExpenseToggle, style = MaterialTheme.typography.titleSmall)
+                                Switch(checked = splitEnabled, onCheckedChange = { splitEnabled = it })
+                            }
+                        }
+                        if (splitEnabled && txType == TransactionType.EXPENSE) {
+                            members.forEach { m ->
+                                OutlinedTextField(
+                                    value = splitAmounts[m.id] ?: "",
+                                    onValueChange = { splitAmounts[m.id] = it; errorMessage = null },
+                                    label = { Text("${m.name} ($currencyCode)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(strings.familyMemberOptional, style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = selectedMemberId == null,
+                                        onClick = { selectedMemberId = null },
+                                        label = { Text(strings.filterAll) }
+                                    )
+                                    members.forEach { m ->
+                                        FilterChip(
+                                            selected = selectedMemberId == m.id,
+                                            onClick = { selectedMemberId = m.id },
+                                            label = { Text(m.name) },
+                                            leadingIcon = if (selectedMemberId == m.id) {
+                                                { Icon(Icons.Filled.Check, null) }
+                                            } else null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (editingTransaction != null && onDelete != null) {
+                        OutlinedButton(
+                            onClick = { showDeleteConfirm = true },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("tx_delete_button")
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.redesign.deleteEntryButton, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-                if (splitEnabled && txType == TransactionType.EXPENSE) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    members.forEach { m ->
-                        OutlinedTextField(
-                            value = splitAmounts[m.id] ?: "",
-                            onValueChange = { splitAmounts[m.id] = it; errorMessage = null },
-                            label = { Text("${m.name} ($currencyCode)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                        )
-                    }
-                } else {
-                    Text(strings.familyMemberOptional, style = MaterialTheme.typography.labelLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                // Bottom pinned Save Bar
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 6.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
                     ) {
-                        FilterChip(
-                            selected = selectedMemberId == null,
-                            onClick = { selectedMemberId = null },
-                            label = { Text(strings.filterAll) }
-                        )
-                        members.forEach { m ->
-                            FilterChip(
-                                selected = selectedMemberId == m.id,
-                                onClick = { selectedMemberId = m.id },
-                                label = { Text(m.name) },
-                                leadingIcon = if (selectedMemberId == m.id) {
-                                    { Icon(Icons.Filled.Check, null) }
-                                } else null
+                        Button(
+                            onClick = {
+                                val amountMinor = MoneyFormat.parseToMinor(amountText)
+                                if (amountMinor == null || amountMinor <= 0L) {
+                                    errorMessage = strings.invalidAmountError
+                                    return@Button
+                                }
+                                val selectedCat = filteredCategories.firstOrNull { it.id == selectedCategoryId }
+                                val defaultNote = selectedCat?.let { if (isUrdu) it.nameUrdu else it.name }
+                                    ?: FinanceAnalytics.transactionTypeLabels(txType).let { if (isUrdu) it.second else it.first }
+                                val resolvedNote = note.trim().ifBlank { defaultNote }
+                                if (txType == TransactionType.TRANSFER && selectedAccountId == selectedToAccountId) {
+                                    errorMessage = strings.sameAccountError
+                                    return@Button
+                                }
+                                val splits = if (splitEnabled && txType == TransactionType.EXPENSE) {
+                                    val list = members.mapNotNull { m ->
+                                        val part = MoneyFormat.parseToMinor(splitAmounts[m.id] ?: "") ?: 0L
+                                        if (part > 0L) SplitInput(m.id, part) else null
+                                    }
+                                    if (list.sumOf { it.amountMinor } != amountMinor) {
+                                        errorMessage = strings.splitMismatchError
+                                        return@Button
+                                    }
+                                    list
+                                } else emptyList()
+
+                                val feeMinor = MoneyFormat.parseToMinor(transferFeeText) ?: 0L
+                                if (txType == TransactionType.TRANSFER && accountBalances.containsKey(selectedAccountId)) {
+                                    val currentBal = accountBalances[selectedAccountId] ?: 0L
+                                    val effectiveAvailable = if (editingTransaction != null &&
+                                        editingTransaction.type == TransactionType.TRANSFER &&
+                                        editingTransaction.accountId == selectedAccountId
+                                    ) {
+                                        currentBal + editingTransaction.amountMinor
+                                    } else {
+                                        currentBal
+                                    }
+                                    val required = if (editingTransaction == null) amountMinor + feeMinor else amountMinor
+                                    if (required > effectiveAvailable) {
+                                        errorMessage = strings.insufficientBalanceError
+                                        return@Button
+                                    }
+                                }
+
+                                onSave(
+                                    txType,
+                                    amountMinor,
+                                    selectedAccountId,
+                                    if (txType == TransactionType.TRANSFER) selectedToAccountId else null,
+                                    if (txType == TransactionType.TRANSFER || txType == TransactionType.BALANCE_ADJUSTMENT) null else selectedCategoryId,
+                                    if (txType == TransactionType.TRANSFER || splitEnabled) null else selectedMemberId,
+                                    resolvedNote,
+                                    timestamp,
+                                    feeMinor,
+                                    splits,
+                                    receiptUri
+                                )
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .testTag("tx_save_button")
+                        ) {
+                            Text(
+                                text = strings.save,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
             }
+        }
+    }
 
-            errorMessage?.let { err ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(strings.cancel)
-                }
+    if (showDeleteConfirm && editingTransaction != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(strings.redesign.deleteConfirmTitle) },
+            text = { Text(strings.redesign.deleteConfirmBody) },
+            confirmButton = {
                 Button(
                     onClick = {
-                        val amountMinor = MoneyFormat.parseToMinor(amountText)
-                        if (amountMinor == null || amountMinor <= 0L) {
-                            errorMessage = strings.invalidAmountError
-                            return@Button
-                        }
-                        if (note.isBlank()) {
-                            errorMessage = strings.noteRequiredError
-                            return@Button
-                        }
-                        if (txType == TransactionType.TRANSFER && selectedAccountId == selectedToAccountId) {
-                            errorMessage = strings.sameAccountError
-                            return@Button
-                        }
-                        val splits = if (splitEnabled && txType == TransactionType.EXPENSE) {
-                            val list = members.mapNotNull { m ->
-                                val part = MoneyFormat.parseToMinor(splitAmounts[m.id] ?: "") ?: 0L
-                                if (part > 0L) SplitInput(m.id, part) else null
-                            }
-                            if (list.sumOf { it.amountMinor } != amountMinor) {
-                                errorMessage = strings.splitMismatchError
-                                return@Button
-                            }
-                            list
-                        } else emptyList()
-
-                        val feeMinor = MoneyFormat.parseToMinor(transferFeeText) ?: 0L
-                        if (txType == TransactionType.TRANSFER && accountBalances.containsKey(selectedAccountId)) {
-                            val currentBal = accountBalances[selectedAccountId] ?: 0L
-                            val effectiveAvailable = if (editingTransaction != null &&
-                                editingTransaction.type == TransactionType.TRANSFER &&
-                                editingTransaction.accountId == selectedAccountId
-                            ) {
-                                currentBal + editingTransaction.amountMinor
-                            } else {
-                                currentBal
-                            }
-                            val required = if (editingTransaction == null) amountMinor + feeMinor else amountMinor
-                            if (required > effectiveAvailable) {
-                                errorMessage = strings.insufficientBalanceError
-                                return@Button
-                            }
-                        }
-
-                        onSave(
-                            txType,
-                            amountMinor,
-                            selectedAccountId,
-                            if (txType == TransactionType.TRANSFER) selectedToAccountId else null,
-                            if (txType == TransactionType.TRANSFER || txType == TransactionType.BALANCE_ADJUSTMENT) null else selectedCategoryId,
-                            if (txType == TransactionType.TRANSFER || splitEnabled) null else selectedMemberId,
-                            note.trim(),
-                            timestamp,
-                            feeMinor,
-                            splits,
-                            receiptUri
-                        )
+                        showDeleteConfirm = false
+                        onDelete(editingTransaction)
                         onDismiss()
                     },
-                    modifier = Modifier.weight(1f).testTag("tx_save_button")
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("tx_delete_confirm_button")
                 ) {
-                    Text(strings.save)
+                    Text(strings.redesign.deleteEntryButton)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(strings.cancel)
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
+        )
     }
 
     if (showDatePicker) {

@@ -76,7 +76,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-private enum class ReportsTab {
+enum class ReportsTab {
     OVERVIEW, BUDGETS, GOALS, CALENDAR, NET_WORTH
 }
 
@@ -91,13 +91,14 @@ fun ReportsScreen(
     onDeleteGoal: (Long) -> Unit,
     onAddAssetLiability: (String, AssetLiabilityKind, String, Long, String) -> Unit,
     onDeleteAssetLiability: (Long) -> Unit,
+    initialTab: ReportsTab = ReportsTab.OVERVIEW,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
-    var selectedTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
 
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
