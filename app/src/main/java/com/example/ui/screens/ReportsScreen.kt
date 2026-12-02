@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +30,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -51,34 +60,60 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.db.AssetLiabilityKind
 import com.example.data.db.BudgetScope
 import com.example.data.db.CategoryType
+import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.i18n.LocalAppStrings
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
+import com.example.ui.components.AnimatedGlassProgressBar
 import com.example.ui.components.BudgetStatusCard
 import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.DonutSlice
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.IncomeExpenseBarChart
-import com.example.ui.components.MonthlyBarPoint
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class ReportsTab {
     OVERVIEW, BUDGETS, GOALS, CALENDAR, NET_WORTH
 }
+
+enum class AnalyticsPeriod {
+    THIS_MONTH, LAST_MONTH, THIS_YEAR
+}
+
+private data class TrendPoint(
+    val label: String,
+    val amountMinor: Long,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,13 +127,17 @@ fun ReportsScreen(
     onAddAssetLiability: (String, AssetLiabilityKind, String, Long, String) -> Unit,
     onDeleteAssetLiability: (Long) -> Unit,
     initialTab: ReportsTab = ReportsTab.OVERVIEW,
+    onBack: (() -> Unit)? = null,
+    onOpenTransactions: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var selectedPeriod by remember { mutableStateOf(AnalyticsPeriod.THIS_MONTH) }
 
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
@@ -106,15 +145,129 @@ fun ReportsScreen(
     var showAssetDialog by remember { mutableStateOf(false) }
     var selectedDayOfMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.DAY_OF_MONTH)) }
 
+    // Dynamic bounds for selectedPeriod and its comparison prior period
+    val periodBounds = remember(selectedPeriod, state.currentMonthKey) {
+        val now = Calendar.getInstance()
+        when (selectedPeriod) {
+            AnalyticsPeriod.THIS_MONTH -> {
+                val (curS, curE) = DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(now.timeInMillis))
+                val prevCal = (now.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+                val (prevS, prevE) = DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(prevCal.timeInMillis))
+                (curS to curE) to (prevS to prevE)
+            }
+            AnalyticsPeriod.LAST_MONTH -> {
+                val lastCal = (now.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+                val (curS, curE) = DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(lastCal.timeInMillis))
+                val twoAgoCal = (now.clone() as Calendar).apply { add(Calendar.MONTH, -2) }
+                val (prevS, prevE) = DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(twoAgoCal.timeInMillis))
+                (curS to curE) to (prevS to prevE)
+            }
+            AnalyticsPeriod.THIS_YEAR -> {
+                val year = now.get(Calendar.YEAR)
+                val curStart = Calendar.getInstance().apply {
+                    set(year, Calendar.JANUARY, 1, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val curEnd = Calendar.getInstance().apply {
+                    set(year + 1, Calendar.JANUARY, 1, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val prevStart = Calendar.getInstance().apply {
+                    set(year - 1, Calendar.JANUARY, 1, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                (curStart to curEnd) to (prevStart to curStart)
+            }
+        }
+    }
+
+    val (curStart, curEnd) = periodBounds.first
+    val (prevStart, prevEnd) = periodBounds.second
+
+    val periodExpenses = remember(state.transactions, curStart, curEnd) {
+        state.transactions.filter { it.type == TransactionType.EXPENSE && it.timestamp in curStart until curEnd }
+    }
+    val previousPeriodExpenseTotal = remember(state.transactions, prevStart, prevEnd) {
+        state.transactions
+            .filter { it.type == TransactionType.EXPENSE && it.timestamp in prevStart until prevEnd }
+            .sumOf { it.amountMinor }
+    }
+    val periodExpenseTotal = remember(periodExpenses) { periodExpenses.sumOf { it.amountMinor } }
+    val periodDiffPct = remember(periodExpenseTotal, previousPeriodExpenseTotal) {
+        when {
+            previousPeriodExpenseTotal > 0L ->
+                (((periodExpenseTotal - previousPeriodExpenseTotal).toDouble() / previousPeriodExpenseTotal.toDouble()) * 100.0).roundToInt()
+            periodExpenseTotal > 0L -> 100
+            else -> 0
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .testTag("analytics_list"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // A. Header: Back button on left, centered Analytics title, Calendar icon on right
             item {
-                Text(strings.reportsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (onBack != null) {
+                        Surface(
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = finColors.glassSurface,
+                            border = BorderStroke(1.dp, finColors.glassBorder),
+                            modifier = Modifier.size(44.dp).testTag("analytics_back_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = strings.back,
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.size(44.dp))
+                    }
+
+                    Text(
+                        text = glassStr.analyticsTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("analytics_header_title")
+                    )
+
+                    Surface(
+                        onClick = {
+                            selectedTab = if (selectedTab == ReportsTab.CALENDAR) ReportsTab.OVERVIEW else ReportsTab.CALENDAR
+                        },
+                        shape = CircleShape,
+                        color = if (selectedTab == ReportsTab.CALENDAR) MaterialTheme.colorScheme.primary else finColors.glassSurface,
+                        border = BorderStroke(1.dp, finColors.glassBorder),
+                        modifier = Modifier.size(44.dp).testTag("analytics_calendar_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = Icons.Outlined.CalendarMonth,
+                                contentDescription = strings.tabCalendar,
+                                tint = if (selectedTab == ReportsTab.CALENDAR) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Planning & Analytics Mode Tabs (Overview, Budgets, Savings, Calendar, Net Worth)
+            item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val tabs = listOf(
                         ReportsTab.OVERVIEW to strings.tabOverview,
@@ -124,10 +277,10 @@ fun ReportsScreen(
                         ReportsTab.NET_WORTH to strings.tabNetWorth,
                     )
                     items(tabs) { (tab, label) ->
-                        FilterChip(
+                        GlassPillChip(
+                            label = label,
                             selected = selectedTab == tab,
                             onClick = { selectedTab = tab },
-                            label = { Text(label) },
                             modifier = Modifier.testTag("reports_tab_${tab.name}")
                         )
                     }
@@ -136,83 +289,219 @@ fun ReportsScreen(
 
             when (selectedTab) {
                 ReportsTab.OVERVIEW -> {
+                    // B. Time Filter Buttons: This Month, Last Month, This Year
                     item {
-                        val sixMonthPoints = remember(state.transactions) {
-                            val cal = Calendar.getInstance()
-                            val list = mutableListOf<MonthlyBarPoint>()
-                            val fmt = SimpleDateFormat("MMM", Locale.ENGLISH)
-                            for (offset in 5 downTo 0) {
-                                val c = (cal.clone() as Calendar).apply { add(Calendar.MONTH, -offset) }
-                                val mk = DateFormatUtil.monthKey(c.timeInMillis)
-                                val (s, e) = DateFormatUtil.monthBoundsMillis(mk)
-                                val mTx = state.transactions.filter { it.timestamp in s until e }
-                                val inc = mTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor }
-                                val exp = mTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor }
-                                list.add(MonthlyBarPoint(fmt.format(c.time), inc, exp))
-                            }
-                            list
-                        }
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(strings.incomeVsExpense, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                IncomeExpenseBarChart(points = sixMonthPoints)
+                            val periods = listOf(
+                                AnalyticsPeriod.THIS_MONTH to glassStr.thisMonth,
+                                AnalyticsPeriod.LAST_MONTH to glassStr.lastMonth,
+                                AnalyticsPeriod.THIS_YEAR to glassStr.thisYear,
+                            )
+                            periods.forEach { (period, label) ->
+                                GlassPillChip(
+                                    label = label,
+                                    selected = selectedPeriod == period,
+                                    onClick = { selectedPeriod = period },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("analytics_period_${period.name}")
+                                )
                             }
                         }
                     }
 
+                    // C. Expense Overview Card with Weekly Mon-Sun Bar Chart
                     item {
-                        val catMap = state.categories.associateBy { it.id }
-                        val (mStart, mEnd) = DateFormatUtil.monthBoundsMillis(state.currentMonthKey)
+                        val dayBuckets = remember(periodExpenses) {
+                            // Mon = 0 .. Sun = 6
+                            val totals = LongArray(7)
+                            val c = Calendar.getInstance()
+                            periodExpenses.forEach { tx ->
+                                c.timeInMillis = tx.timestamp
+                                val idx = when (c.get(Calendar.DAY_OF_WEEK)) {
+                                    Calendar.MONDAY -> 0
+                                    Calendar.TUESDAY -> 1
+                                    Calendar.WEDNESDAY -> 2
+                                    Calendar.THURSDAY -> 3
+                                    Calendar.FRIDAY -> 4
+                                    Calendar.SATURDAY -> 5
+                                    else -> 6
+                                }
+                                totals[idx] += tx.amountMinor
+                            }
+                            listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").mapIndexed { i, day ->
+                                day to totals[i]
+                            }
+                        }
+
+                        GlassCard(
+                            cornerRadius = 24.dp,
+                            modifier = Modifier.testTag("analytics_expense_overview_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column {
+                                    Text(
+                                        text = glassStr.expenseOverview,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    AmountText(
+                                        amountMinor = periodExpenseTotal,
+                                        currencyCode = currency,
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("analytics_total_expense")
+                                    )
+                                }
+
+                                val isHigher = periodDiffPct > 0
+                                val pillBg = if (isHigher) finColors.expenseContainer else finColors.incomeContainer
+                                val pillFg = if (isHigher) finColors.expense else finColors.income
+                                val diffLabel = if (periodDiffPct > 0) "+$periodDiffPct%" else "$periodDiffPct%"
+
+                                Surface(color = pillBg, shape = RoundedCornerShape(999.dp)) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isHigher) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown,
+                                            contentDescription = null,
+                                            tint = pillFg,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = diffLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = pillFg
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(18.dp))
+                            WeeklyExpenseBarChart(days = dayBuckets)
+                        }
+                    }
+
+                    // D. Category Breakdown ("By Category") with Animated Donut Chart + % Values
+                    item {
+                        val catMap = remember(state.categories) { state.categories.associateBy { it.id } }
                         val palette = listOf(
-                            Color(0xFF0F5C4D), Color(0xFFD97706), Color(0xFF0284C7),
-                            Color(0xFFDC2626), Color(0xFF7C3AED), Color(0xFF059669)
+                            finColors.chartBlue,
+                            finColors.chartPurple,
+                            finColors.chartTeal,
+                            MaterialTheme.colorScheme.primary,
+                            finColors.income,
+                            finColors.expense,
                         )
-                        val slices = remember(state.transactions, state.categories, isUrdu) {
-                            state.transactions
-                                .filter { it.type == TransactionType.EXPENSE && it.timestamp in mStart until mEnd }
+                        val slices = remember(periodExpenses, catMap, isUrdu, palette) {
+                            periodExpenses
                                 .groupBy { it.categoryId }
                                 .entries
                                 .mapIndexed { idx, (cid, txs) ->
-                                    val cName = cid?.let { catMap[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } } ?: "Other"
+                                    val cName = cid?.let { catMap[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } }
+                                        ?: (if (isUrdu) "دیگر" else "Other")
                                     DonutSlice(cName, txs.sumOf { it.amountMinor }, palette[idx % palette.size])
                                 }
                                 .sortedByDescending { it.valueMinor }
                         }
+                        val totalSlice = slices.sumOf { it.valueMinor }.coerceAtLeast(1L)
 
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        GlassCard(
+                            cornerRadius = 24.dp,
+                            modifier = Modifier.testTag("analytics_by_category_card")
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(strings.categoryBreakdown, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                            Text(
+                                text = glassStr.byCategory,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     CategoryDonutChart(slices = slices.take(6))
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (slices.isEmpty()) {
-                                            Text(strings.noTransactionsYet, style = MaterialTheme.typography.bodySmall)
-                                        } else {
-                                            slices.take(6).forEach { s ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "${slices.size}",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = strings.categoryLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (slices.isEmpty()) {
+                                        Text(
+                                            text = strings.noTransactionsYet,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        slices.take(6).forEach { s ->
+                                            val pct = ((s.valueMinor * 100L) / totalSlice).toInt()
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
                                                 Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(s.color))
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(s.label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                                    }
-                                                    Text(MoneyFormat.format(s.valueMinor, currency), style = MaterialTheme.typography.labelSmall)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(s.color)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(7.dp))
+                                                    Text(
+                                                        text = s.label,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "$pct%",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = InterFontFamily,
+                                                        fontFeatureSettings = "tnum",
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
                                             }
                                         }
                                     }
@@ -221,23 +510,143 @@ fun ReportsScreen(
                         }
                     }
 
+                    // E. Spending Trend Smooth Bezier Line Chart + Interactive Point Tooltip
+                    item {
+                        val trendPoints = remember(periodExpenses, selectedPeriod, curStart, curEnd) {
+                            buildSpendingTrendPoints(periodExpenses, selectedPeriod, curStart, curEnd)
+                        }
+                        var selectedPointIdx by remember(trendPoints) {
+                            mutableIntStateOf((trendPoints.size - 1).coerceAtLeast(0))
+                        }
+
+                        GlassCard(
+                            cornerRadius = 24.dp,
+                            modifier = Modifier.testTag("analytics_spending_trend_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = glassStr.spendingTrend,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                trendPoints.getOrNull(selectedPointIdx)?.let { pt ->
+                                    Surface(
+                                        color = finColors.softBlue,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = "${pt.label}: ${MoneyFormat.format(pt.amountMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SpendingTrendBezierChart(
+                                points = trendPoints,
+                                selectedIndex = selectedPointIdx,
+                                onSelectIndex = { selectedPointIdx = it }
+                            )
+                        }
+                    }
+
+                    // F. Financial Insight Card at Bottom
+                    item {
+                        val (insightMessage, isHigher, iconBg, iconTint) = when {
+                            periodExpenseTotal == 0L && previousPeriodExpenseTotal == 0L ->
+                                InsightVisual(glassStr.insightNoData, false, finColors.softBlue, MaterialTheme.colorScheme.primary)
+                            periodDiffPct > 0 ->
+                                InsightVisual(String.format(Locale.US, glassStr.insightMore, abs(periodDiffPct)), true, finColors.expenseContainer, finColors.expense)
+                            periodDiffPct < 0 ->
+                                InsightVisual(String.format(Locale.US, glassStr.insightLess, abs(periodDiffPct)), false, finColors.incomeContainer, finColors.income)
+                            else ->
+                                InsightVisual(glassStr.insightEven, false, finColors.softBlue, MaterialTheme.colorScheme.primary)
+                        }
+
+                        GlassCard(
+                            cornerRadius = 22.dp,
+                            onClick = { onOpenTransactions?.invoke() ?: run { selectedTab = ReportsTab.BUDGETS } },
+                            modifier = Modifier.testTag("analytics_insight_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(iconBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when {
+                                            periodExpenseTotal == 0L && previousPeriodExpenseTotal == 0L -> Icons.Outlined.Insights
+                                            isHigher -> Icons.AutoMirrored.Outlined.TrendingUp
+                                            else -> Icons.AutoMirrored.Outlined.TrendingDown
+                                        },
+                                        contentDescription = glassStr.financialInsight,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = glassStr.financialInsight,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = insightMessage,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = finColors.softBlue,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = glassStr.seeAll,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (state.members.isNotEmpty()) {
                         item {
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(strings.familySpending, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    state.members.forEach { m ->
-                                        val spent = state.memberMonthlySpending[m.id] ?: 0L
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("${m.name} (${m.relationship})", style = MaterialTheme.typography.bodyMedium)
-                                            AmountText(amountMinor = spent, currencyCode = currency, style = MaterialTheme.typography.titleSmall)
-                                        }
+                            GlassCard(cornerRadius = 22.dp) {
+                                Text(strings.familySpending, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                state.members.forEach { m ->
+                                    val spent = state.memberMonthlySpending[m.id] ?: 0L
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${m.name} (${m.relationship})", style = MaterialTheme.typography.bodyMedium)
+                                        AmountText(amountMinor = spent, currencyCode = currency, style = MaterialTheme.typography.titleSmall)
                                     }
                                 }
                             }
@@ -269,7 +678,7 @@ fun ReportsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 BudgetStatusCard(status = bs, currencyCode = currency, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { onDeleteBudget(bs.budget.id) }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete")
                                 }
                             }
                         }
@@ -293,48 +702,40 @@ fun ReportsScreen(
                     }
                     if (state.goals.isEmpty()) {
                         item {
-                            EmptyStateCard(title = strings.savingsGoalsTitle, subtitle = strings.emergencyFund, icon = Icons.Filled.Savings)
+                            EmptyStateCard(title = strings.savingsGoalsTitle, subtitle = strings.emergencyFund, icon = Icons.Outlined.Savings)
                         }
                     } else {
                         items(state.goals, key = { it.id }) { goal ->
                             val pct = if (goal.targetMinor > 0) ((goal.currentMinor * 100L) / goal.targetMinor).toInt().coerceIn(0, 100) else 0
                             val rem = (goal.targetMinor - goal.currentMinor).coerceAtLeast(0L)
-                            Card(
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(goal.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            if (goal.isEmergencyFund) {
-                                                Text(strings.emergencyFund, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                            }
-                                        }
-                                        IconButton(onClick = { onDeleteGoal(goal.id) }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                            GlassCard(cornerRadius = 20.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(goal.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        if (goal.isEmergencyFund) {
+                                            Text(strings.emergencyFund, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    LinearProgressIndicator(
-                                        progress = { pct / 100f },
-                                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${MoneyFormat.format(goal.currentMinor, currency)} / ${MoneyFormat.format(goal.targetMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                        Text("$pct%", style = MaterialTheme.typography.labelMedium)
+                                    IconButton(onClick = { onDeleteGoal(goal.id) }) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete")
                                     }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${strings.remaining}: ${MoneyFormat.format(rem, currency)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        FilledTonalButton(onClick = { contributeGoalId = goal.id }) {
-                                            Text(strings.contribute)
-                                        }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                AnimatedGlassProgressBar(progress = pct / 100f)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${MoneyFormat.format(goal.currentMinor, currency)} / ${MoneyFormat.format(goal.targetMinor, currency)}", style = MaterialTheme.typography.bodySmall)
+                                    Text("$pct%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${strings.remaining}: ${MoneyFormat.format(rem, currency)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    FilledTonalButton(onClick = { contributeGoalId = goal.id }) {
+                                        Text(strings.contribute)
                                     }
                                 }
                             }
@@ -352,58 +753,57 @@ fun ReportsScreen(
                             Calendar.getInstance().apply { timeInMillis = tx.timestamp }.get(Calendar.DAY_OF_MONTH)
                         }
 
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    "${strings.calendarTitle} • ${DateFormatUtil.formatMonthLabel(state.currentMonthKey, isUrdu)}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                FlowRow(
-                                    maxItemsInEachRow = 7,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    for (day in 1..daysInMonth) {
-                                        val dayTxs = byDay[day].orEmpty()
-                                        val hasInc = dayTxs.any { it.type == TransactionType.INCOME }
-                                        val hasExp = dayTxs.any { it.type == TransactionType.EXPENSE }
-                                        val selected = selectedDayOfMonth == day
-                                        Surface(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { selectedDayOfMonth = day },
-                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        GlassCard(cornerRadius = 22.dp) {
+                            Text(
+                                "${strings.calendarTitle} • ${DateFormatUtil.formatMonthLabel(state.currentMonthKey, isUrdu)}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            FlowRow(
+                                maxItemsInEachRow = 7,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (day in 1..daysInMonth) {
+                                    val dayTxs = byDay[day].orEmpty()
+                                    val hasInc = dayTxs.any { it.type == TransactionType.INCOME }
+                                    val hasExp = dayTxs.any { it.type == TransactionType.EXPENSE }
+                                    val selected = selectedDayOfMonth == day
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { selectedDayOfMonth = day },
+                                        color = if (selected) MaterialTheme.colorScheme.primary else finColors.softBlue
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
                                         ) {
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Text("$day", style = MaterialTheme.typography.labelMedium)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    if (hasInc) Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(finColors.income))
-                                                    if (hasExp) Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(finColors.expense))
-                                                }
+                                            Text(
+                                                text = "$day",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                if (hasInc) Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(finColors.income))
+                                                if (hasExp) Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(finColors.expense))
                                             }
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(12.dp))
-                                val selectedTxs = byDay[selectedDayOfMonth].orEmpty()
-                                Text("Day $selectedDayOfMonth (${selectedTxs.size})", style = MaterialTheme.typography.titleSmall)
-                                selectedTxs.forEach { tx ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(tx.note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                        AmountText(amountMinor = tx.amountMinor, currencyCode = currency, style = MaterialTheme.typography.labelMedium)
-                                    }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            val selectedTxs = byDay[selectedDayOfMonth].orEmpty()
+                            Text("Day $selectedDayOfMonth (${selectedTxs.size})", style = MaterialTheme.typography.titleSmall)
+                            selectedTxs.forEach { tx ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(tx.note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    AmountText(amountMinor = tx.amountMinor, currencyCode = currency, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -412,24 +812,19 @@ fun ReportsScreen(
 
                 ReportsTab.NET_WORTH -> {
                     item {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                        ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
-                                Text(strings.netWorthTitle, style = MaterialTheme.typography.titleMedium)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                AmountText(
-                                    amountMinor = state.netWorthMinor,
-                                    currencyCode = currency,
-                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${strings.assets}: ${MoneyFormat.format(state.totalAssetsMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                    Text("${strings.liabilities}: ${MoneyFormat.format(state.totalLiabilitiesMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                                }
+                        GlassCard(cornerRadius = 24.dp) {
+                            Text(strings.netWorthTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            AmountText(
+                                amountMinor = state.netWorthMinor,
+                                currencyCode = currency,
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${strings.assets}: ${MoneyFormat.format(state.totalAssetsMinor, currency)}", style = MaterialTheme.typography.bodySmall, color = finColors.income)
+                                Text("${strings.liabilities}: ${MoneyFormat.format(state.totalLiabilitiesMinor, currency)}", style = MaterialTheme.typography.bodySmall, color = finColors.expense)
                             }
                         }
                     }
@@ -441,12 +836,9 @@ fun ReportsScreen(
                         }
                     }
                     items(state.assetsLiabilities, key = { it.id }) { item ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
+                        GlassCard(cornerRadius = 18.dp) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -459,7 +851,7 @@ fun ReportsScreen(
                                     color = if (item.kind == AssetLiabilityKind.ASSET) finColors.income else finColors.expense
                                 )
                                 IconButton(onClick = { onDeleteAssetLiability(item.id) }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete")
                                 }
                             }
                         }
@@ -618,5 +1010,255 @@ fun ReportsScreen(
             },
             dismissButton = { TextButton(onClick = { showAssetDialog = false }) { Text(strings.cancel) } }
         )
+    }
+}
+
+private data class InsightVisual(
+    val text: String,
+    val isHigher: Boolean,
+    val bg: Color,
+    val tint: Color,
+)
+
+@Composable
+private fun WeeklyExpenseBarChart(
+    days: List<Pair<String, Long>>,
+    modifier: Modifier = Modifier,
+) {
+    val finColors = LocalFinanceColors.current
+    val primaryBlue = MaterialTheme.colorScheme.primary
+    val chartBlue = finColors.chartBlue
+    val trackBg = finColors.softBlue.copy(alpha = 0.7f)
+    val maxVal = (days.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+    val animProgress by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "weekly_bar_anim"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(148.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val slotW = w / days.size.coerceAtLeast(1)
+            val barW = (slotW * 0.44f).coerceAtMost(24.dp.toPx())
+
+            // Faint horizontal guide lines
+            listOf(0.25f, 0.5f, 0.75f).forEach { frac ->
+                drawLine(
+                    color = trackBg.copy(alpha = 0.65f),
+                    start = Offset(0f, h * frac),
+                    end = Offset(w, h * frac),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                )
+            }
+
+            days.forEachIndexed { idx, (_, amt) ->
+                val cx = idx * slotW + slotW / 2f
+                val left = cx - barW / 2f
+                // Soft background pill track
+                drawRoundRect(
+                    color = trackBg,
+                    topLeft = Offset(left, 0f),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                )
+                if (amt > 0L) {
+                    val barH = ((amt.toFloat() / maxVal.toFloat()) * h * animProgress).coerceAtLeast(10.dp.toPx())
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(primaryBlue, chartBlue)),
+                        topLeft = Offset(left, h - barH),
+                        size = Size(barW, barH),
+                        cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            days.forEach { (label, _) ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+private fun buildSpendingTrendPoints(
+    expenses: List<TransactionEntity>,
+    period: AnalyticsPeriod,
+    curStart: Long,
+    curEnd: Long,
+): List<TrendPoint> {
+    if (period == AnalyticsPeriod.THIS_YEAR) {
+        val monthSums = LongArray(12)
+        val c = Calendar.getInstance()
+        expenses.forEach { tx ->
+            c.timeInMillis = tx.timestamp
+            val m = c.get(Calendar.MONTH).coerceIn(0, 11)
+            monthSums[m] += tx.amountMinor
+        }
+        val currentMonth = Calendar.getInstance().get(Calendar.MONTH).coerceIn(0, 11)
+        val labels = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val startM = (currentMonth - 5).coerceAtLeast(0)
+        return (startM..currentMonth).map { idx ->
+            TrendPoint(labels[idx], monthSums[idx])
+        }
+    }
+
+    // Monthly mode: split the month into 5 clean date buckets (e.g. 1-6, 7-12, 13-18, 19-24, 25+)
+    val bucketSums = LongArray(5)
+    val c = Calendar.getInstance()
+    c.timeInMillis = curStart
+    val monthFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
+    val monthName = monthFmt.format(c.time)
+    expenses.forEach { tx ->
+        c.timeInMillis = tx.timestamp
+        val day = c.get(Calendar.DAY_OF_MONTH)
+        val bucket = ((day - 1) / 6).coerceIn(0, 4)
+        bucketSums[bucket] += tx.amountMinor
+    }
+    val dayTags = listOf("1", "7", "13", "19", "25")
+    return dayTags.mapIndexed { i, d ->
+        TrendPoint("$monthName $d", bucketSums[i])
+    }
+}
+
+@Composable
+private fun SpendingTrendBezierChart(
+    points: List<TrendPoint>,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val finColors = LocalFinanceColors.current
+    val primaryBlue = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    val animProgress by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "trend_anim"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        if (points.size > 1 && size.width > 0) {
+                            val step = size.width.toFloat() / (points.size - 1)
+                            val idx = (offset.x / step).roundToInt().coerceIn(0, points.lastIndex)
+                            onSelectIndex(idx)
+                        }
+                    }
+                }
+        ) {
+            if (points.isEmpty()) return@Canvas
+            val w = size.width
+            val h = size.height
+            val padX = 12.dp.toPx()
+            val padY = 14.dp.toPx()
+            val usableW = (w - padX * 2f).coerceAtLeast(1f)
+            val usableH = (h - padY * 2f).coerceAtLeast(1f)
+            val maxVal = (points.maxOfOrNull { it.amountMinor } ?: 1L).coerceAtLeast(1L)
+
+            // Horizontal & vertical subtle guide lines
+            listOf(0.2f, 0.5f, 0.8f).forEach { frac ->
+                drawLine(
+                    color = gridColor,
+                    start = Offset(padX, h * frac),
+                    end = Offset(w - padX, h * frac),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+
+            val stepX = if (points.size > 1) usableW / (points.size - 1) else 0f
+            val coords = points.mapIndexed { idx, pt ->
+                val x = padX + idx * stepX
+                val norm = pt.amountMinor.toFloat() / maxVal.toFloat()
+                val y = h - padY - norm * usableH * animProgress
+                Offset(x, y)
+            }
+
+            coords.forEach { pt ->
+                drawLine(
+                    color = gridColor.copy(alpha = 0.55f),
+                    start = Offset(pt.x, padY),
+                    end = Offset(pt.x, h - padY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                )
+            }
+
+            if (coords.size >= 2) {
+                val strokePath = Path().apply {
+                    moveTo(coords.first().x, coords.first().y)
+                    for (i in 0 until coords.size - 1) {
+                        val p0 = coords[i]
+                        val p1 = coords[i + 1]
+                        val midX = (p0.x + p1.x) / 2f
+                        cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                    }
+                }
+                val fillPath = Path().apply {
+                    addPath(strokePath)
+                    lineTo(coords.last().x, h - padY)
+                    lineTo(coords.first().x, h - padY)
+                    close()
+                }
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        listOf(primaryBlue.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                )
+                drawPath(
+                    path = strokePath,
+                    brush = Brush.horizontalGradient(listOf(primaryBlue, finColors.chartBlue)),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            coords.forEachIndexed { idx, pt ->
+                val isSelected = idx == selectedIndex
+                if (isSelected) {
+                    drawCircle(color = primaryBlue.copy(alpha = 0.22f), radius = 10.dp.toPx(), center = pt)
+                    drawCircle(color = Color.White, radius = 5.5.dp.toPx(), center = pt)
+                    drawCircle(color = primaryBlue, radius = 3.5.dp.toPx(), center = pt)
+                } else {
+                    drawCircle(color = primaryBlue, radius = 3.dp.toPx(), center = pt)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            points.forEachIndexed { idx, pt ->
+                Text(
+                    text = pt.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
+                    color = if (idx == selectedIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable { onSelectIndex(idx) }
+                )
+            }
+        }
     }
 }

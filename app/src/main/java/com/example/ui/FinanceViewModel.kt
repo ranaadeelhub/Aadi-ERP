@@ -502,6 +502,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setHideBalances(hide) }
     }
 
+    fun setUserName(name: String) {
+        viewModelScope.launch {
+            prefsRepo.setUserName(name.trim())
+            showMessage("Profile updated")
+        }
+    }
+
     // Accounts
     fun saveAccount(
         existing: AccountEntity?,

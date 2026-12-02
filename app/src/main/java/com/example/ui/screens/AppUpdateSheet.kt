@@ -156,7 +156,7 @@ fun AppUpdateContent(
             .testTag("app_update_sheet_content"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Branded Emerald Header Card
+        // Branded Blue Glassmorphism Header Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -177,14 +177,14 @@ fun AppUpdateContent(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.family_finance_icon_1796035026463),
-                        contentDescription = strings.appTitle,
+                        contentDescription = strings.redesign.glass.brandTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(50.dp).clip(CircleShape)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.appTitle,
+                        text = strings.redesign.glass.brandTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold

@@ -125,11 +125,11 @@ fun TransactionReceiptSheet(
             }
             Spacer(Modifier.height(10.dp))
 
-            // Clean Institutional Blue/Black/White Receipt Card
+            // Clean Glassmorphism Soft-Blue Receipt Card
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                border = BorderStroke(1.dp, Color(0xFFDCE6FA)),
                 modifier = Modifier.fillMaxWidth().testTag("receipt_preview_card")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -137,7 +137,11 @@ fun TransactionReceiptSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0B132B))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(com.example.ui.theme.DeepBlue, com.example.ui.theme.PrimaryBlue)
+                                )
+                            )
                             .padding(16.dp)
                     ) {
                         Row(
@@ -146,10 +150,10 @@ fun TransactionReceiptSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("Aadi-ERP", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(strings.redesign.glass.brandTitle, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     if (isUrdu) "سرکاری لین دین کی رسید" else "OFFICIAL TRANSACTION RECEIPT",
-                                    color = Color(0xFF93C5FD),
+                                    color = Color(0xFFDCE8FF),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -161,7 +165,7 @@ fun TransactionReceiptSheet(
                                 )
                                 Text(
                                     "#TX-${tx.id}",
-                                    color = Color(0xFF93C5FD),
+                                    color = Color(0xFFDCE8FF),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily)
                                 )
                             }
@@ -170,7 +174,7 @@ fun TransactionReceiptSheet(
 
                     // Amount Highlight
                     Surface(
-                        color = Color(0xFFEFF6FF),
+                        color = Color(0xFFE7EEFF),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -180,7 +184,7 @@ fun TransactionReceiptSheet(
                             Text(
                                 typeLabel.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF475569),
+                                color = Color(0xFF647494),
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.height(4.dp))
@@ -190,13 +194,13 @@ fun TransactionReceiptSheet(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = Color(0xFF1D4ED8)
+                                color = com.example.ui.theme.PrimaryBlue
                             )
                             if (tx.transferFeeMinor > 0L) {
                                 Text(
                                     "Fee: ${MoneyFormat.format(tx.transferFeeMinor, currency)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF475569)
+                                    color = Color(0xFF647494)
                                 )
                             }
                         }

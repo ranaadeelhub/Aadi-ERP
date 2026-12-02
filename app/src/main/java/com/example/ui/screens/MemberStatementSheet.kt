@@ -141,16 +141,24 @@ fun MemberStatementDialog(
             modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                Surface(color = Color(0xFF0F5C4D), tonalElevation = 2.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(com.example.ui.theme.DeepBlue, com.example.ui.theme.PrimaryBlue)
+                            )
+                        )
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Aadi-ERP • ${strings.memberStatement}",
-                                color = Color.White.copy(alpha = 0.85f),
+                                "${strings.redesign.glass.brandTitle} • ${strings.memberStatement}",
+                                color = Color.White.copy(alpha = 0.88f),
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Text(

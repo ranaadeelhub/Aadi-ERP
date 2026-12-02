@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,17 +30,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +67,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,13 +84,12 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
 import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
-
-import androidx.compose.ui.draw.clip
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +105,7 @@ fun AccountsScreen(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
@@ -113,11 +117,14 @@ fun AccountsScreen(
 
     val activeAccounts = state.accounts.filter { !it.isArchived }
     val archivedAccounts = state.accounts.filter { it.isArchived }
+    val totalWalletBalance = remember(activeAccounts, state.accountBalances) {
+        activeAccounts.sumOf { state.accountBalances[it.id] ?: it.openingBalanceMinor }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -126,32 +133,103 @@ fun AccountsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         if (onBack != null) {
-                            IconButton(onClick = onBack, modifier = Modifier.testTag("accounts_back_button")) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                            Surface(
+                                shape = CircleShape,
+                                color = finColors.glassSurface,
+                                border = BorderStroke(1.dp, finColors.glassBorder),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("accounts_back_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
+                                }
                             }
                         }
-                        Text(strings.accountsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = glassStr.walletTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (activeAccounts.size >= 2) {
                             OutlinedButton(
                                 onClick = onOpenMoveMoney,
-                                modifier = Modifier.testTag("accounts_move_money_button")
+                                modifier = Modifier.heightIn(min = 44.dp).testTag("accounts_move_money_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.CompareArrows, contentDescription = null)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(strings.transfer, maxLines = 1)
                             }
                         }
-                        FilledTonalButton(
+                        Button(
                             onClick = { editingAccount = null; showAccountDialog = true },
-                            modifier = Modifier.testTag("add_account_button")
+                            modifier = Modifier.heightIn(min = 44.dp).testTag("add_account_button")
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(strings.addAccount, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // Total Wallet Balance Glass Card
+            item {
+                GlassCard(
+                    cornerRadius = 24.dp,
+                    contentPadding = 18.dp,
+                    modifier = Modifier.testTag("wallet_total_balance_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = glassStr.totalWalletBalance,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            AmountText(
+                                amountMinor = totalWalletBalance,
+                                currencyCode = currency,
+                                style = MaterialTheme.typography.displayMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "${activeAccounts.size} ${strings.accountsTitle}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, finColors.deepBlue))
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AccountBalanceWallet,
+                                contentDescription = glassStr.walletTitle,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
                     }
                 }
@@ -184,7 +262,11 @@ fun AccountsScreen(
             if (archivedAccounts.isNotEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(strings.archivedAccounts, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        strings.archivedAccounts,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 items(archivedAccounts, key = { it.id }) { acc ->
                     val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
@@ -220,6 +302,7 @@ fun AccountsScreen(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, finColors.glassBorder),
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -297,16 +380,13 @@ fun AccountsScreen(
                         )
                     } else {
                         val existing = editingAccount!!
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                            modifier = Modifier.fillMaxWidth().testTag("account_opening_locked_card")
+                        GlassCard(
+                            cornerRadius = 18.dp,
+                            backgroundColor = finColors.softBlue.copy(alpha = 0.72f),
+                            contentPadding = 14.dp,
+                            modifier = Modifier.testTag("account_opening_locked_card")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -321,13 +401,17 @@ fun AccountsScreen(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(MaterialTheme.colorScheme.primary, finColors.deepBlue)
+                                                    )
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 Icons.Filled.Lock,
                                                 contentDescription = strings.redesign.openingBalanceLockedBadge,
-                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                tint = Color.White,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -348,14 +432,14 @@ fun AccountsScreen(
                                         }
                                     }
                                     Surface(
-                                        color = MaterialTheme.colorScheme.secondary,
+                                        color = MaterialTheme.colorScheme.primary,
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
                                         Text(
                                             text = strings.redesign.openingBalanceLockedBadge,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSecondary,
+                                            color = Color.White,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
@@ -442,13 +526,9 @@ fun AccountsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                    ) {
+                    GlassCard(cornerRadius = 16.dp, secondary = true, contentPadding = 14.dp) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -460,7 +540,7 @@ fun AccountsScreen(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                        .background(finColors.softBlue),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -660,39 +740,58 @@ private fun AccountCard(
     onOpenHistory: () -> Unit,
     onEdit: () -> Unit,
     onToggleArchive: () -> Unit,
-    expenseColor: androidx.compose.ui.graphics.Color,
+    expenseColor: Color,
 ) {
     val strings = LocalAppStrings.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenHistory)
-            .testTag("account_card_${account.id}"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    val fin = LocalFinanceColors.current
+    val icon = when (account.type) {
+        AccountType.BANK -> Icons.Filled.AccountBalance
+        AccountType.JAZZCASH, AccountType.EASYPAISA -> Icons.Filled.Smartphone
+        AccountType.CASH -> Icons.Filled.Payments
+        else -> Icons.Filled.AccountBalanceWallet
+    }
+    GlassCard(
+        cornerRadius = 20.dp,
+        onClick = onOpenHistory,
+        modifier = Modifier.testTag("account_card_${account.id}")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(fin.softBlue),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = account.name,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(6.dp)
+                        color = fin.softBlue,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = "#${account.id}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                     if (account.scope == AccountScope.BUSINESS) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
                                 text = strings.businessScope,
@@ -727,12 +826,13 @@ private fun AccountCard(
                 onClick = onEdit,
                 modifier = Modifier.testTag("edit_account_${account.id}")
             ) {
-                Icon(Icons.Filled.Edit, contentDescription = strings.editAccount)
+                Icon(Icons.Filled.Edit, contentDescription = strings.editAccount, tint = MaterialTheme.colorScheme.primary)
             }
             IconButton(onClick = onToggleArchive) {
                 Icon(
                     imageVector = if (account.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
-                    contentDescription = if (account.isArchived) strings.unarchiveAccount else strings.archiveAccount
+                    contentDescription = if (account.isArchived) strings.unarchiveAccount else strings.archiveAccount,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

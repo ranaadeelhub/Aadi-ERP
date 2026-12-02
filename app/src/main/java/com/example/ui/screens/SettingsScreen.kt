@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,17 +16,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,14 +50,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +64,9 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.FinanceUiState
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeMode
 import com.example.updater.UpdateAvailability
 import com.example.util.DateFormatUtil
@@ -82,12 +92,17 @@ fun SettingsScreen(
     onAutoUpdateCheckChange: (Boolean) -> Unit = {},
     onPrepareAutoImportUri: ((Uri) -> Unit)? = null,
     onOpenAccounts: (() -> Unit)? = null,
+    onUpdateUserName: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
+    val fin = LocalFinanceColors.current
     val context = LocalContext.current
 
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var editedName by remember(state.prefs.userName) { mutableStateOf(state.prefs.userName) }
     var showExportChoiceDialog by remember { mutableStateOf(false) }
     var showEncryptedExportDialog by remember { mutableStateOf(false) }
     var exportPassphrase by remember { mutableStateOf("") }
@@ -122,52 +137,140 @@ fun SettingsScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().testTag("settings_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = strings.settingsTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Profile Glass Card
+            item {
+                val displayName = state.prefs.userName.ifBlank { strings.helloUser }
+                GlassCard(
+                    cornerRadius = 22.dp,
+                    modifier = Modifier.testTag("settings_profile_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Person,
+                                contentDescription = glassStr.editProfile,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = glassStr.editProfile,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("settings_profile_name")
+                            )
+                            Text(
+                                text = "${glassStr.brandTitle} • ${state.prefs.currencyCode}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (onUpdateUserName != null) {
+                            IconButton(
+                                onClick = {
+                                    editedName = state.prefs.userName
+                                    showEditNameDialog = true
+                                },
+                                modifier = Modifier.testTag("settings_edit_profile_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = glassStr.editProfile,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Localization, Theme, Currency, Business Scope
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassCard(cornerRadius = 22.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(strings.languageSetting, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            GlassPillChip(
+                                label = "English",
                                 selected = state.prefs.language == AppLanguage.EN,
                                 onClick = { onLanguageChange(AppLanguage.EN) },
-                                label = { Text("English") },
                                 modifier = Modifier.testTag("settings_lang_en")
                             )
-                            FilterChip(
+                            GlassPillChip(
+                                label = "اردو (RTL)",
                                 selected = state.prefs.language == AppLanguage.UR,
                                 onClick = { onLanguageChange(AppLanguage.UR) },
-                                label = { Text("اردو (RTL)") },
                                 modifier = Modifier.testTag("settings_lang_ur")
                             )
                         }
 
                         Text(strings.themeSetting, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = state.prefs.themeMode == ThemeMode.SYSTEM, onClick = { onThemeChange(ThemeMode.SYSTEM) }, label = { Text(strings.themeSystem) })
-                            FilterChip(selected = state.prefs.themeMode == ThemeMode.LIGHT, onClick = { onThemeChange(ThemeMode.LIGHT) }, label = { Text(strings.themeLight) })
-                            FilterChip(selected = state.prefs.themeMode == ThemeMode.DARK, onClick = { onThemeChange(ThemeMode.DARK) }, label = { Text(strings.themeDark) })
+                            GlassPillChip(
+                                label = strings.themeSystem,
+                                selected = state.prefs.themeMode == ThemeMode.SYSTEM,
+                                onClick = { onThemeChange(ThemeMode.SYSTEM) }
+                            )
+                            GlassPillChip(
+                                label = strings.themeLight,
+                                selected = state.prefs.themeMode == ThemeMode.LIGHT,
+                                onClick = { onThemeChange(ThemeMode.LIGHT) }
+                            )
+                            GlassPillChip(
+                                label = strings.themeDark,
+                                selected = state.prefs.themeMode == ThemeMode.DARK,
+                                onClick = { onThemeChange(ThemeMode.DARK) }
+                            )
                         }
 
                         Text(strings.currencySetting, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             SupportedCurrency.entries.forEach { c ->
-                                FilterChip(
+                                GlassPillChip(
+                                    label = "${c.code} (${c.symbol})",
                                     selected = state.prefs.currencyCode == c.code,
-                                    onClick = { onCurrencyChange(c.code) },
-                                    label = { Text("${c.code} (${c.symbol})") }
+                                    onClick = { onCurrencyChange(c.code) }
                                 )
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(strings.businessModeSetting, style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = state.prefs.showBusinessAccounts, onCheckedChange = onBusinessModeChange)
                         }
@@ -177,34 +280,51 @@ fun SettingsScreen(
 
             // Security & Notifications
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(strings.securityTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                GlassCard(cornerRadius = 22.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(strings.securityTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { showPinSetupDialog = true },
-                                modifier = Modifier.testTag("settings_pin_button")
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("settings_pin_button")
                             ) {
                                 Text(if (state.prefs.isPinEnabled) strings.changePin else strings.enablePinLock)
                             }
                             if (state.prefs.isPinEnabled) {
-                                OutlinedButton(onClick = onDisablePin) {
+                                OutlinedButton(
+                                    onClick = onDisablePin,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
                                     Text(strings.disablePin)
                                 }
                             }
                         }
                         if (state.prefs.isPinEnabled) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(strings.enableBiometric, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 Switch(checked = state.prefs.biometricEnabled, onCheckedChange = onBiometricChange)
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(strings.autoLockImmediate, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 Switch(checked = state.prefs.autoLockImmediate, onCheckedChange = onAutoLockChange)
                             }
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
-                            OutlinedButton(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                            OutlinedButton(
+                                onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
                                 Text(strings.notificationsPermissionHint)
                             }
                         }
@@ -214,21 +334,46 @@ fun SettingsScreen(
 
             if (onOpenAccounts != null) {
                 item {
-                    OutlinedButton(
+                    GlassCard(
+                        cornerRadius = 18.dp,
                         onClick = onOpenAccounts,
-                        modifier = Modifier.fillMaxWidth().testTag("settings_manage_accounts_button")
+                        modifier = Modifier.testTag("settings_manage_accounts_button")
                     ) {
-                        Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.redesign.manageAccounts)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = strings.redesign.manageAccounts,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = glassStr.walletTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
 
             // Local Backup & Restore — Unified Single Export & Single Import Button
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassCard(cornerRadius = 22.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -236,7 +381,7 @@ fun SettingsScreen(
                         ) {
                             Button(
                                 onClick = { showExportChoiceDialog = true },
-                                modifier = Modifier.weight(1f).testTag("settings_export_button")
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_export_button")
                             ) {
                                 Icon(Icons.Filled.CloudUpload, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -248,7 +393,7 @@ fun SettingsScreen(
                                         arrayOf("application/json", "text/csv", "text/comma-separated-values", "*/*")
                                     )
                                 },
-                                modifier = Modifier.weight(1f).testTag("settings_import_button")
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_import_button")
                             ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -261,13 +406,16 @@ fun SettingsScreen(
 
             // About Aadi-ERP & In-App Updates
             item {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.aboutAppTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                GlassCard(cornerRadius = 22.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(strings.aboutAppTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
                         Text(
-                            "${strings.appTitle} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            "${glassStr.brandTitle} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
@@ -301,7 +449,7 @@ fun SettingsScreen(
                         val avail = state.updateState.availability
                         Button(
                             onClick = onCheckForUpdates,
-                            modifier = Modifier.fillMaxWidth().testTag("settings_check_updates_button")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_check_updates_button")
                         ) {
                             val label = when (avail) {
                                 is UpdateAvailability.UpdateAvailable -> "${strings.updater.updateNow} (v${avail.release.versionName})"
@@ -314,6 +462,36 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showEditNameDialog && onUpdateUserName != null) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            title = { Text(glassStr.editProfile) },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    label = { Text(strings.yourNameOptional) },
+                    placeholder = { Text(strings.nameHint) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_profile_name_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateUserName(editedName.trim())
+                        showEditNameDialog = false
+                    },
+                    modifier = Modifier.testTag("settings_profile_save_button")
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) { Text(strings.cancel) }
+            }
+        )
     }
 
     if (showPinSetupDialog) {

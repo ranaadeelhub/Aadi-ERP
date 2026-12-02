@@ -253,6 +253,94 @@ data class AppStrings(
 )
 
 @Immutable
+data class GlassUiStrings(
+    val brandTitle: String,
+    val analyticsTitle: String,
+    val thisMonth: String,
+    val lastMonth: String,
+    val thisYear: String,
+    val expenseOverview: String,
+    val byCategory: String,
+    val spendingTrend: String,
+    val monthlyBudget: String,
+    val budgetUsedSuffix: String,
+    val tapToSetBudget: String,
+    val seeAll: String,
+    val walletTitle: String,
+    val totalWalletBalance: String,
+    val incomeShort: String,
+    val expenseShort: String,
+    val notificationsTitle: String,
+    val noNotificationsHint: String,
+    val editProfile: String,
+    val profileSaved: String,
+    val financialInsight: String,
+    val vsPreviousPeriod: String,
+    val insightMore: String,
+    val insightLess: String,
+    val insightEven: String,
+    val insightNoData: String,
+)
+
+val EnglishGlassUiStrings = GlassUiStrings(
+    brandTitle = "AADI Finance",
+    analyticsTitle = "Analytics",
+    thisMonth = "This Month",
+    lastMonth = "Last Month",
+    thisYear = "This Year",
+    expenseOverview = "Expense Overview",
+    byCategory = "By Category",
+    spendingTrend = "Spending Trend",
+    monthlyBudget = "Monthly Budget",
+    budgetUsedSuffix = "used",
+    tapToSetBudget = "Tap to set monthly household budget",
+    seeAll = "See All",
+    walletTitle = "Wallet",
+    totalWalletBalance = "Total Wallet Balance",
+    incomeShort = "Income",
+    expenseShort = "Expense",
+    notificationsTitle = "Notifications",
+    noNotificationsHint = "Your upcoming bills and version status will appear here.",
+    editProfile = "Profile",
+    profileSaved = "Profile updated",
+    financialInsight = "Financial Insight",
+    vsPreviousPeriod = "vs previous period",
+    insightMore = "You spent %d%% more than the previous period.",
+    insightLess = "You spent %d%% less than the previous period.",
+    insightEven = "Your spending is steady compared to the previous period.",
+    insightNoData = "Record expenses to unlock personalized spending insights.",
+)
+
+val UrduGlassUiStrings = GlassUiStrings(
+    brandTitle = "AADI Finance",
+    analyticsTitle = "تجزیات",
+    thisMonth = "اس ماہ",
+    lastMonth = "پچھلا ماہ",
+    thisYear = "اس سال",
+    expenseOverview = "اخراجات کا خلاصہ",
+    byCategory = "کیٹیگری کے مطابق",
+    spendingTrend = "اخراجات کا رجحان",
+    monthlyBudget = "ماہانہ بجٹ",
+    budgetUsedSuffix = "استعمال",
+    tapToSetBudget = "ماہانہ بجٹ مقرر کرنے کے لیے دبائیں",
+    seeAll = "سب دیکھیں",
+    walletTitle = "والٹ",
+    totalWalletBalance = "کل والٹ بیلنس",
+    incomeShort = "آمدنی",
+    expenseShort = "خرچ",
+    notificationsTitle = "اطلاعات",
+    noNotificationsHint = "آنے والے بل اور ایپ اپ ڈیٹس یہاں نظر آئیں گی۔",
+    editProfile = "پروفائل",
+    profileSaved = "پروفائل محفوظ ہو گیا",
+    financialInsight = "مالیاتی بصیرت",
+    vsPreviousPeriod = "پچھلے دور کے مقابلے میں",
+    insightMore = "آپ نے پچھلے دور کے مقابلے میں %d%% زیادہ خرچ کیا۔",
+    insightLess = "آپ نے پچھلے دور کے مقابلے میں %d%% کم خرچ کیا۔",
+    insightEven = "آپ کا خرچ پچھلے دور کے برابر ہے۔",
+    insightNoData = "ذاتی مالیاتی تجزیے کے لیے اخراجات درج کریں۔",
+)
+
+@Immutable
 data class RedesignStrings(
     val exportData: String,
     val importData: String,
@@ -273,6 +361,7 @@ data class RedesignStrings(
     val openingBalanceLockedSub: String,
     val receiptSummaryTitle: String,
     val manageAccounts: String,
+    val glass: GlassUiStrings = EnglishGlassUiStrings,
 )
 
 val EnglishRedesignStrings = RedesignStrings(
@@ -295,6 +384,7 @@ val EnglishRedesignStrings = RedesignStrings(
     openingBalanceLockedSub = "Original opening balance cannot be changed after creation. Use Add Balance to adjust funds.",
     receiptSummaryTitle = "Entry Saved • Receipt",
     manageAccounts = "Manage Accounts",
+    glass = EnglishGlassUiStrings,
 )
 
 val UrduRedesignStrings = RedesignStrings(
@@ -317,6 +407,7 @@ val UrduRedesignStrings = RedesignStrings(
     openingBalanceLockedSub = "کھاتہ بننے کے بعد ابتدائی بیلنس تبدیل نہیں ہو سکتا۔ رقم بڑھانے کے لیے بیلنس شامل کریں۔",
     receiptSummaryTitle = "اندراج محفوظ • رسید",
     manageAccounts = "کھاتے دیکھیں",
+    glass = UrduGlassUiStrings,
 )
 
 @Immutable

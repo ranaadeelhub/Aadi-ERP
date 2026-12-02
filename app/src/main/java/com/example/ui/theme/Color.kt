@@ -4,49 +4,44 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Light Palette - Clean Royal Blue, Pure White & Crisp Ink Black
-val BluePrimaryLight = Color(0xFF1D4ED8)
-val OnBlueLight = Color(0xFFFFFFFF)
-val BlueContainerLight = Color(0xFFDBEAFE)
-val OnBlueContainerLight = Color(0xFF0B132B)
+// Primary Palette — White + Soft Blue Glassmorphism (AADI Finance)
+val PrimaryBlue = Color(0xFF2468F5)
+val DeepBlue = Color(0xFF1452D8)
+val SoftBlue = Color(0xFFE7EEFF)
+val BackgroundLight = Color(0xFFEDF1FC)
+val LightBackground = Color(0xFFF7F9FF)
+val PrimaryTextLight = Color(0xFF101A36)
+val SecondaryTextLight = Color(0xFF647494)
 
-val InkSecondaryLight = Color(0xFF111827)
-val OnInkLight = Color(0xFFFFFFFF)
-val SlateContainerLight = Color(0xFFE2E8F0)
-val OnSlateContainerLight = Color(0xFF0F172A)
+// Glass Surfaces — Light
+val MainGlassSurfaceLight = Color(0xADFFFFFF)       // rgba(255,255,255,0.68)
+val SecondaryGlassSurfaceLight = Color(0x7AFFFFFF)  // rgba(255,255,255,0.48)
+val GlassBorderLight = Color(0xD9FFFFFF)            // rgba(255,255,255,0.85)
+val GlassHighlightLight = Color(0xF2FFFFFF)         // rgba(255,255,255,0.95)
+val SoftShadowLight = Color(0x1A415A96)             // rgba(65,90,150,0.10)
 
-val AzureTertiaryLight = Color(0xFF0284C7)
-val AzureContainerLight = Color(0xFFE0F2FE)
-val OnAzureContainerLight = Color(0xFF082F49)
+// Financial Indicator & Chart Colors
+val IncomeGreen = Color(0xFF10A878)
+val SoftGreenBackground = Color(0xFFDDF7EE)
+val ExpenseRed = Color(0xFFE6535B)
+val SoftRedBackground = Color(0xFFFDE7EA)
+val ChartBlue = Color(0xFF3478F6)
+val ChartPurple = Color(0xFF8960E8)
+val ChartTeal = Color(0xFF39BDA6)
 
-val BackgroundLight = Color(0xFFF8FAFC)
-val SurfaceLight = Color(0xFFFFFFFF)
-val SurfaceVariantLight = Color(0xFFF1F5F9)
-val OnSurfaceLight = Color(0xFF0B0F19)
-val OnSurfaceVariantLight = Color(0xFF475569)
-val OutlineLight = Color(0xFFCBD5E1)
-
-// Dark Palette - Deep Black, Crisp White & Electric Blue
-val BluePrimaryDark = Color(0xFF3B82F6)
-val OnBlueDark = Color(0xFFFFFFFF)
-val BlueContainerDark = Color(0xFF1E3A8A)
-val OnBlueContainerDark = Color(0xFFEFF6FF)
-
-val InkSecondaryDark = Color(0xFFE2E8F0)
-val OnInkDark = Color(0xFF0B0F19)
-val SlateContainerDark = Color(0xFF1E293B)
-val OnSlateContainerDark = Color(0xFFF8FAFC)
-
-val AzureTertiaryDark = Color(0xFF38BDF8)
-val AzureContainerDark = Color(0xFF0C4A6E)
-val OnAzureContainerDark = Color(0xFFE0F2FE)
-
-val BackgroundDark = Color(0xFF05070B)
-val SurfaceDark = Color(0xFF0F141D)
-val SurfaceVariantDark = Color(0xFF1A2230)
-val OnSurfaceDark = Color(0xFFF8FAFC)
-val OnSurfaceVariantDark = Color(0xFF94A3B8)
-val OutlineDark = Color(0xFF283548)
+// Dark Mode Glass Palette (Midnight Sapphire Frosted Glass)
+val PrimaryBlueDark = Color(0xFF4D88FF)
+val DeepBlueDark = Color(0xFF2468F5)
+val SoftBlueDark = Color(0xFF1A2B56)
+val BackgroundDark = Color(0xFF0A1022)
+val LightBackgroundDark = Color(0xFF111A33)
+val PrimaryTextDark = Color(0xFFF1F5FF)
+val SecondaryTextDark = Color(0xFF93A4C8)
+val MainGlassSurfaceDark = Color(0xBF15203E)
+val SecondaryGlassSurfaceDark = Color(0x8C1B284C)
+val GlassBorderDark = Color(0x36FFFFFF)
+val GlassHighlightDark = Color(0x4DFFFFFF)
+val SoftShadowDark = Color(0x40040814)
 
 @Immutable
 data class FinanceColors(
@@ -61,34 +56,79 @@ data class FinanceColors(
     val heroStart: Color,
     val heroEnd: Color,
     val goldAccent: Color,
+    val glassSurface: Color,
+    val glassSurfaceSecondary: Color,
+    val glassBorder: Color,
+    val glassHighlight: Color,
+    val softShadow: Color,
+    val bgTop: Color,
+    val bgBottom: Color,
+    val orbBluePrimary: Color,
+    val orbBlueSecondary: Color,
+    val softBlue: Color,
+    val deepBlue: Color,
+    val chartBlue: Color,
+    val chartPurple: Color,
+    val chartTeal: Color,
+    val isDark: Boolean,
 )
 
 val LightFinanceColors = FinanceColors(
-    income = Color(0xFF15803D),
-    incomeContainer = Color(0xFFDCFCE7),
-    expense = Color(0xFFDC2626),
-    expenseContainer = Color(0xFFFEE2E2),
-    transfer = Color(0xFF1D4ED8),
-    transferContainer = Color(0xFFDBEAFE),
+    income = IncomeGreen,
+    incomeContainer = SoftGreenBackground,
+    expense = ExpenseRed,
+    expenseContainer = SoftRedBackground,
+    transfer = PrimaryBlue,
+    transferContainer = SoftBlue,
     warning = Color(0xFFD97706),
     warningContainer = Color(0xFFFEF3C7),
-    heroStart = Color(0xFF0B132B),
-    heroEnd = Color(0xFF1D4ED8),
+    heroStart = DeepBlue,
+    heroEnd = PrimaryBlue,
     goldAccent = Color(0xFFF59E0B),
+    glassSurface = MainGlassSurfaceLight,
+    glassSurfaceSecondary = SecondaryGlassSurfaceLight,
+    glassBorder = GlassBorderLight,
+    glassHighlight = GlassHighlightLight,
+    softShadow = SoftShadowLight,
+    bgTop = BackgroundLight,
+    bgBottom = LightBackground,
+    orbBluePrimary = Color(0xFF96B8FF),
+    orbBlueSecondary = Color(0xFFBBD2FF),
+    softBlue = SoftBlue,
+    deepBlue = DeepBlue,
+    chartBlue = ChartBlue,
+    chartPurple = ChartPurple,
+    chartTeal = ChartTeal,
+    isDark = false,
 )
 
 val DarkFinanceColors = FinanceColors(
-    income = Color(0xFF4ADE80),
-    incomeContainer = Color(0xFF14532D),
-    expense = Color(0xFFF87171),
-    expenseContainer = Color(0xFF7F1D1D),
-    transfer = Color(0xFF60A5FA),
-    transferContainer = Color(0xFF1E3A8A),
+    income = Color(0xFF2CD49E),
+    incomeContainer = Color(0xFF103A2E),
+    expense = Color(0xFFFF6E76),
+    expenseContainer = Color(0xFF441822),
+    transfer = PrimaryBlueDark,
+    transferContainer = SoftBlueDark,
     warning = Color(0xFFFBBF24),
-    warningContainer = Color(0xFF78350F),
-    heroStart = Color(0xFF090D16),
-    heroEnd = Color(0xFF1E40AF),
+    warningContainer = Color(0xFF4A3009),
+    heroStart = Color(0xFF12275C),
+    heroEnd = PrimaryBlue,
     goldAccent = Color(0xFFFBBF24),
+    glassSurface = MainGlassSurfaceDark,
+    glassSurfaceSecondary = SecondaryGlassSurfaceDark,
+    glassBorder = GlassBorderDark,
+    glassHighlight = GlassHighlightDark,
+    softShadow = SoftShadowDark,
+    bgTop = BackgroundDark,
+    bgBottom = LightBackgroundDark,
+    orbBluePrimary = Color(0xFF2468F5),
+    orbBlueSecondary = Color(0xFF3E359B),
+    softBlue = SoftBlueDark,
+    deepBlue = DeepBlueDark,
+    chartBlue = Color(0xFF5A95FF),
+    chartPurple = Color(0xFFA07CF2),
+    chartTeal = Color(0xFF47D1BA),
+    isDark = true,
 )
 
 val LocalFinanceColors = staticCompositionLocalOf { LightFinanceColors }

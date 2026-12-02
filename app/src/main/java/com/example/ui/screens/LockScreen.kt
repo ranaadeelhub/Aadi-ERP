@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -33,6 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.i18n.LocalAppStrings
+import com.example.ui.theme.LocalFinanceColors
 
 @Composable
 fun LockScreen(
@@ -48,6 +54,8 @@ fun LockScreen(
     onBiometricSuccess: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
+    val fin = LocalFinanceColors.current
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
@@ -69,7 +77,7 @@ fun LockScreen(
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(strings.appTitle)
+            .setTitle(glassStr.brandTitle)
             .setSubtitle(strings.unlockWithBiometric)
             .setNegativeButtonText(strings.cancel)
             .build()
@@ -85,7 +93,6 @@ fun LockScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -93,20 +100,21 @@ fun LockScreen(
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(68.dp)
+                .shadow(10.dp, CircleShape, ambientColor = fin.softShadow, spotColor = fin.softShadow)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                tint = Color.White,
                 modifier = Modifier.size(30.dp)
             )
         }
         Spacer(modifier = Modifier.height(16.dp))
-        Text(strings.appTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(glassStr.brandTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(6.dp))
         Text(strings.enterPinPrompt, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.height(20.dp))
@@ -120,7 +128,7 @@ fun LockScreen(
                         .clip(CircleShape)
                         .background(
                             if (filled) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline
+                            else fin.softBlue
                         )
                 )
             }
@@ -154,6 +162,7 @@ fun LockScreen(
                         Surface(
                             modifier = Modifier
                                 .size(68.dp)
+                                .shadow(6.dp, CircleShape, ambientColor = fin.softShadow, spotColor = fin.softShadow)
                                 .clip(CircleShape)
                                 .testTag("pin_key_$key")
                                 .clickable {
@@ -171,7 +180,8 @@ fun LockScreen(
                                         }
                                     }
                                 },
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = fin.glassSurface,
+                            border = BorderStroke(1.dp, fin.glassBorder),
                             shape = CircleShape
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -189,7 +199,10 @@ fun LockScreen(
 
         if (biometricEnabled) {
             Spacer(modifier = Modifier.height(20.dp))
-            OutlinedButton(onClick = { triggerBiometric() }) {
+            OutlinedButton(
+                onClick = { triggerBiometric() },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Icon(Icons.Filled.Fingerprint, contentDescription = null)
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(strings.unlockWithBiometric)

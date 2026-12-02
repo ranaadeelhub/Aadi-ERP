@@ -11,28 +11,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -43,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +55,10 @@ import com.example.data.db.TransactionType
 import com.example.i18n.LocalAppStrings
 import com.example.ui.FinanceUiState
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassPillChip
 import com.example.ui.components.TransactionRowItem
+import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
@@ -66,9 +73,11 @@ fun TransactionsScreen(
     onEditTransaction: (TransactionEntity) -> Unit,
     onOpenReceipt: (TransactionEntity) -> Unit,
     onRestoreTransaction: (TransactionEntity) -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val fin = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
 
@@ -113,8 +122,8 @@ fun TransactionsScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -122,11 +131,47 @@ fun TransactionsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.transactionsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Row {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onBack != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = fin.glassSurface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, fin.glassBorder),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("tx_back_button")
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = strings.back,
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = strings.transactionsTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box {
-                            IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = strings.sortDateDesc)
+                            Surface(
+                                shape = CircleShape,
+                                color = fin.glassSurface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, fin.glassBorder),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = strings.sortDateDesc)
+                                }
                             }
                             DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                                 DropdownMenuItem(
@@ -143,76 +188,98 @@ fun TransactionsScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { showAuditSheet = true }) {
-                            Icon(Icons.Filled.History, contentDescription = strings.auditHistory)
+                        Surface(
+                            shape = CircleShape,
+                            color = fin.glassSurface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, fin.glassBorder),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            IconButton(onClick = { showAuditSheet = true }) {
+                                Icon(Icons.Filled.History, contentDescription = strings.auditHistory)
+                            }
                         }
                     }
                 }
             }
 
             item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    placeholder = { Text(strings.searchHint) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("tx_search_input")
-                )
+                GlassCard(cornerRadius = 18.dp, contentPadding = 4.dp) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        placeholder = { Text(strings.searchHint) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("tx_search_input")
+                    )
+                }
             }
 
             // Type & Account & Active Member Filter Chips
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        FilterChip(
+                        GlassPillChip(
+                            label = strings.filterAll,
                             selected = filterType == null && filterAccountId == null && filterMemberId == null && filterCategoryId == null,
                             onClick = {
                                 filterType = null; filterAccountId = null; filterMemberId = null; filterCategoryId = null
-                            },
-                            label = { Text(strings.filterAll) }
+                            }
                         )
                     }
                     item {
-                        FilterChip(
+                        GlassPillChip(
+                            label = strings.moneyIn,
                             selected = filterType == TransactionType.INCOME,
-                            onClick = { filterType = if (filterType == TransactionType.INCOME) null else TransactionType.INCOME },
-                            label = { Text(strings.moneyIn) }
+                            onClick = { filterType = if (filterType == TransactionType.INCOME) null else TransactionType.INCOME }
                         )
                     }
                     item {
-                        FilterChip(
+                        GlassPillChip(
+                            label = strings.moneyOut,
                             selected = filterType == TransactionType.EXPENSE,
-                            onClick = { filterType = if (filterType == TransactionType.EXPENSE) null else TransactionType.EXPENSE },
-                            label = { Text(strings.moneyOut) }
+                            onClick = { filterType = if (filterType == TransactionType.EXPENSE) null else TransactionType.EXPENSE }
                         )
                     }
                     item {
-                        FilterChip(
+                        GlassPillChip(
+                            label = strings.transfer,
                             selected = filterType == TransactionType.TRANSFER,
-                            onClick = { filterType = if (filterType == TransactionType.TRANSFER) null else TransactionType.TRANSFER },
-                            label = { Text(strings.transfer) }
+                            onClick = { filterType = if (filterType == TransactionType.TRANSFER) null else TransactionType.TRANSFER }
                         )
                     }
                     item {
-                        FilterChip(
+                        GlassPillChip(
+                            label = strings.addBalance,
                             selected = filterType == TransactionType.BALANCE_ADJUSTMENT,
-                            onClick = { filterType = if (filterType == TransactionType.BALANCE_ADJUSTMENT) null else TransactionType.BALANCE_ADJUSTMENT },
-                            label = { Text(strings.addBalance) }
+                            onClick = { filterType = if (filterType == TransactionType.BALANCE_ADJUSTMENT) null else TransactionType.BALANCE_ADJUSTMENT }
                         )
                     }
                     items(state.accounts.filter { !it.isArchived }, key = { "acc_${it.id}" }) { acc ->
-                        FilterChip(
+                        GlassPillChip(
+                            label = acc.name,
                             selected = filterAccountId == acc.id,
-                            onClick = { filterAccountId = if (filterAccountId == acc.id) null else acc.id },
-                            label = { Text(acc.name) }
+                            onClick = { filterAccountId = if (filterAccountId == acc.id) null else acc.id }
                         )
                     }
                     items(state.members, key = { "mem_${it.id}" }) { m ->
-                        FilterChip(
+                        GlassPillChip(
+                            label = m.name,
                             selected = filterMemberId == m.id,
-                            onClick = { filterMemberId = if (filterMemberId == m.id) null else m.id },
-                            label = { Text(m.name) }
+                            onClick = { filterMemberId = if (filterMemberId == m.id) null else m.id }
                         )
                     }
                 }
@@ -224,32 +291,46 @@ fun TransactionsScreen(
                 }
             } else {
                 items(filtered, key = { it.id }) { tx ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().testTag("ledger_tx_row_${tx.id}"),
-                        verticalAlignment = Alignment.CenterVertically
+                    GlassCard(
+                        cornerRadius = 18.dp,
+                        contentPadding = 10.dp,
+                        modifier = Modifier.testTag("ledger_tx_row_${tx.id}")
                     ) {
-                        TransactionRowItem(
-                            tx = tx,
-                            currencyCode = currency,
-                            isUrdu = isUrdu,
-                            account = accountMap[tx.accountId],
-                            toAccount = tx.toAccountId?.let { accountMap[it] },
-                            category = tx.categoryId?.let { catMap[it] },
-                            member = tx.memberId?.let { memberMap[it] },
-                            hasAttachment = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true,
-                            hasSplits = state.splitsByTxId[tx.id]?.isNotEmpty() == true,
-                            onClick = { onEditTransaction(tx) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { onOpenReceipt(tx) },
-                            modifier = Modifier.testTag("receipt_tx_${tx.id}")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Filled.ReceiptLong,
-                                contentDescription = strings.pdfReceipt,
-                                tint = MaterialTheme.colorScheme.primary
+                            TransactionRowItem(
+                                tx = tx,
+                                currencyCode = currency,
+                                isUrdu = isUrdu,
+                                account = accountMap[tx.accountId],
+                                toAccount = tx.toAccountId?.let { accountMap[it] },
+                                category = tx.categoryId?.let { catMap[it] },
+                                member = tx.memberId?.let { memberMap[it] },
+                                hasAttachment = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true,
+                                hasSplits = state.splitsByTxId[tx.id]?.isNotEmpty() == true,
+                                onClick = { onEditTransaction(tx) },
+                                wrapInGlassCard = false,
+                                modifier = Modifier.weight(1f)
                             )
+                            Surface(
+                                shape = CircleShape,
+                                color = fin.softBlue,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onOpenReceipt(tx) },
+                                    modifier = Modifier.testTag("receipt_tx_${tx.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ReceiptLong,
+                                        contentDescription = strings.pdfReceipt,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -280,18 +361,17 @@ fun TransactionsScreen(
                             Text(strings.deletedTransactions, style = MaterialTheme.typography.titleSmall)
                         }
                         items(state.deletedTransactions, key = { it.id }) { tx ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
+                            GlassCard(cornerRadius = 14.dp, secondary = true, contentPadding = 12.dp) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(tx.note, style = MaterialTheme.typography.titleSmall)
                                         Text(
                                             "${MoneyFormat.format(tx.amountMinor, currency)} • ${DateFormatUtil.formatDate(tx.timestamp, isUrdu)}",
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     IconButton(onClick = { onRestoreTransaction(tx) }) {
@@ -308,7 +388,11 @@ fun TransactionsScreen(
                         ) {
                             Text("${log.action}: ${log.summary}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(DateFormatUtil.formatDateTime(log.timestamp, isUrdu), style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                DateFormatUtil.formatDateTime(log.timestamp, isUrdu),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

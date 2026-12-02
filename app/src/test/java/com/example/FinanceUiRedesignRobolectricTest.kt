@@ -110,8 +110,10 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithTag("dashboard_user_name").assertIsDisplayed()
         composeRule.onNodeWithText("Adeel").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_total_balance").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_monthly_income").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_monthly_expense").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_money_in").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_money_out").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_monthly_income", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_monthly_expense", useUnmergedTree = true).assertIsDisplayed()
 
         // Toggle Hide Balance
         composeRule.onNodeWithTag("dashboard_toggle_balance_visibility").performClick()
@@ -127,10 +129,11 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithTag("quick_loans").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_transfer").assertIsDisplayed()
 
-        // Categories Grid
-        composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("dashboard_cat_savings"))
+        // Categories Strip
+        composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("dashboard_categories_row"))
         composeRule.onNodeWithTag("dashboard_cat_food").performClick()
         assertEquals(112L, clickedCatId)
+        composeRule.onNodeWithTag("dashboard_categories_row").performScrollToNode(hasTestTag("dashboard_cat_savings"))
         composeRule.onNodeWithTag("dashboard_cat_savings").performClick()
         assertTrue(clickedSavings)
     }
@@ -276,8 +279,63 @@ class FinanceUiRedesignRobolectricTest {
             }
         }
 
+        composeRule.onNodeWithTag("wallet_total_balance_card").assertIsDisplayed()
         composeRule.onNodeWithTag("edit_account_1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("account_opening_locked_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `analytics screen renders period filters expense overview by category spending trend and insight`() {
+        val now = System.currentTimeMillis()
+        val recentExpense = sampleTx.copy(id = 77L, timestamp = now)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    com.example.ui.screens.ReportsScreen(
+                        state = FinanceUiState(
+                            isReady = true,
+                            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+                            accounts = listOf(sampleAccount),
+                            accountBalances = mapOf(1L to 500_000L),
+                            categories = DefaultSeedData.allDefaultCategories,
+                            transactions = listOf(recentExpense),
+                            monthlyExpenseMinor = 125_000L,
+                            monthlyIncomeMinor = 500_000L,
+                            totalBalanceMinor = 500_000L
+                        ),
+                        onSaveBudget = { _, _, _ -> },
+                        onDeleteBudget = {},
+                        onAddGoal = { _, _, _, _, _ -> },
+                        onContributeGoal = { _, _, _, _ -> },
+                        onDeleteGoal = {},
+                        onAddAssetLiability = { _, _, _, _, _ -> },
+                        onDeleteAssetLiability = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("analytics_header_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_THIS_MONTH").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_LAST_MONTH").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_THIS_YEAR").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_expense_overview_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_by_category_card"))
+        composeRule.onNodeWithTag("analytics_by_category_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_spending_trend_card"))
+        composeRule.onNodeWithTag("analytics_spending_trend_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_insight_card"))
+        composeRule.onNodeWithTag("analytics_insight_card").assertIsDisplayed()
+
+        // Switch period filter to This Year and verify overview updates cleanly
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_period_THIS_YEAR"))
+        composeRule.onNodeWithTag("analytics_period_THIS_YEAR").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("analytics_total_expense").assertIsDisplayed()
     }
 }

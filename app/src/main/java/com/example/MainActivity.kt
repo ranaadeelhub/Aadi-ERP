@@ -3,33 +3,59 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -40,9 +66,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -56,7 +88,10 @@ import com.example.data.db.TransactionType
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
+import com.example.ui.FinanceUiState
 import com.example.ui.FinanceViewModel
+import com.example.ui.components.AadiGlassBackground
+import com.example.ui.components.GlassCard
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AppUpdateSheet
 import com.example.ui.screens.HomeDashboardScreen
@@ -72,10 +107,13 @@ import com.example.ui.screens.TransactionEntrySheet
 import com.example.ui.screens.TransactionReceiptSheet
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.FamilyFinanceTheme
+import com.example.ui.theme.LocalFinanceColors
 import com.example.updater.UpdateNotificationHelper
+import com.example.util.DateFormatUtil
+import com.example.util.MoneyFormat
 
 enum class AppTab {
-    HOME, TRANSACTIONS, REPORTS, SETTINGS
+    HOME, ANALYTICS, WALLET, SETTINGS
 }
 
 class MainActivity : FragmentActivity() {
@@ -146,44 +184,47 @@ fun FamilyFinanceApp(
             themeMode = state.prefs.themeMode,
             isUrdu = isUrdu
         ) {
-            if (!state.isReady) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            AadiGlassBackground {
+                if (!state.isReady) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    return@AadiGlassBackground
                 }
-                return@FamilyFinanceTheme
-            }
 
-            if (!state.prefs.onboardingCompleted) {
-                OnboardingScreen(
-                    currentLanguage = state.prefs.language,
-                    onLanguageChange = viewModel::setLanguage,
-                    onComplete = viewModel::completeOnboarding
-                )
-                return@FamilyFinanceTheme
-            }
+                if (!state.prefs.onboardingCompleted) {
+                    OnboardingScreen(
+                        currentLanguage = state.prefs.language,
+                        onLanguageChange = viewModel::setLanguage,
+                        onComplete = viewModel::completeOnboarding
+                    )
+                    return@AadiGlassBackground
+                }
 
-            if (!state.isUnlocked && state.prefs.isPinEnabled) {
-                LockScreen(
-                    biometricEnabled = state.prefs.biometricEnabled,
-                    onVerifyPin = viewModel::verifyAndUnlockPin,
-                    onBiometricSuccess = viewModel::unlockWithBiometricSuccess
-                )
-                return@FamilyFinanceTheme
-            }
+                if (!state.isUnlocked && state.prefs.isPinEnabled) {
+                    LockScreen(
+                        biometricEnabled = state.prefs.biometricEnabled,
+                        onVerifyPin = viewModel::verifyAndUnlockPin,
+                        onBiometricSuccess = viewModel::unlockWithBiometricSuccess
+                    )
+                    return@AadiGlassBackground
+                }
 
-            MainShell(state = state, viewModel = viewModel)
+                MainShell(state = state, viewModel = viewModel)
+            }
         }
     }
 }
 
 @Composable
 private fun MainShell(
-    state: com.example.ui.FinanceUiState,
+    state: FinanceUiState,
     viewModel: FinanceViewModel,
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var showAccountsScreen by remember { mutableStateOf(false) }
+    var showTransactionsScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -192,6 +233,7 @@ private fun MainShell(
     var activeModuleSheet by remember { mutableStateOf<ModuleSheetType?>(null) }
     var showReceiptForTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var showMoneyMoveOutSheet by remember { mutableStateOf(false) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.snackbarMessage) {
@@ -201,96 +243,113 @@ private fun MainShell(
         }
     }
 
-    if (showAccountsScreen) {
-        BackHandler { showAccountsScreen = false }
+    if (showTransactionsScreen) {
+        BackHandler { showTransactionsScreen = false }
     } else if (currentTab != AppTab.HOME) {
         BackHandler { currentTab = AppTab.HOME }
     }
 
-    val navItems: List<Triple<AppTab, String, ImageVector>> = listOf(
-        Triple(AppTab.HOME, strings.navHome, Icons.Filled.Home),
-        Triple(AppTab.TRANSACTIONS, strings.navTransactions, Icons.AutoMirrored.Filled.ReceiptLong),
-        Triple(AppTab.REPORTS, strings.navReports, Icons.Filled.BarChart),
-        Triple(AppTab.SETTINGS, strings.navSettings, Icons.Filled.Settings),
+    val navItems = listOf(
+        NavDest(AppTab.HOME, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+        NavDest(AppTab.ANALYTICS, glassStr.analyticsTitle, Icons.Filled.BarChart, Icons.Outlined.BarChart),
+        NavDest(AppTab.WALLET, glassStr.walletTitle, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+        NavDest(AppTab.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings),
     )
+
+    val openAddEntry = {
+        if (state.accounts.any { !it.isArchived }) {
+            editingTx = null
+            initialCategoryIdForEntry = null
+            initialTxType = TransactionType.EXPENSE
+            showEntrySheet = true
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar {
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = !showAccountsScreen && currentTab == tab,
-                                onClick = {
-                                    showAccountsScreen = false
-                                    if (tab == AppTab.REPORTS) initialReportsTab = ReportsTab.OVERVIEW
-                                    currentTab = tab
-                                },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.name}")
-                            )
-                        }
-                    }
-                }
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = 84.dp)
+                )
             },
             floatingActionButton = {
-                if (currentTab != AppTab.SETTINGS && !showAccountsScreen && state.accounts.any { !it.isArchived }) {
+                if (useRail && !showTransactionsScreen && currentTab != AppTab.SETTINGS && state.accounts.any { !it.isArchived }) {
                     FloatingActionButton(
-                        onClick = {
-                            editingTx = null
-                            initialCategoryIdForEntry = null
-                            initialTxType = TransactionType.EXPENSE
-                            showEntrySheet = true
-                        },
+                        onClick = openAddEntry,
                         containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = Color.White,
+                        shape = CircleShape,
                         modifier = Modifier.testTag("fab_add_transaction")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = strings.addTransaction)
                     }
                 }
+            },
+            bottomBar = {
+                if (!useRail && !showTransactionsScreen) {
+                    FrostedBottomNavBar(
+                        currentTab = currentTab,
+                        items = navItems,
+                        addContentDescription = strings.addTransaction,
+                        onSelectTab = { tab ->
+                            showTransactionsScreen = false
+                            if (tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
+                            currentTab = tab
+                        },
+                        onAddClick = openAddEntry
+                    )
+                }
             }
         ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+            ) {
                 if (useRail) {
-                    NavigationRail {
-                        navItems.forEach { (tab, label, icon) ->
+                    NavigationRail(
+                        containerColor = LocalFinanceColors.current.glassSurface
+                    ) {
+                        navItems.forEach { dest ->
+                            val selected = !showTransactionsScreen && currentTab == dest.tab
                             NavigationRailItem(
-                                selected = !showAccountsScreen && currentTab == tab,
+                                selected = selected,
                                 onClick = {
-                                    showAccountsScreen = false
-                                    if (tab == AppTab.REPORTS) initialReportsTab = ReportsTab.OVERVIEW
-                                    currentTab = tab
+                                    showTransactionsScreen = false
+                                    if (dest.tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
+                                    currentTab = dest.tab
                                 },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("rail_${tab.name}")
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, maxLines = 1) },
+                                modifier = Modifier.testTag("rail_${dest.tab.name}")
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (showAccountsScreen) {
-                        AccountsScreen(
+                    if (showTransactionsScreen) {
+                        TransactionsScreen(
                             state = state,
-                            onSaveAccount = viewModel::saveAccount,
-                            onAddBalanceAdjustment = viewModel::addBalanceAdjustment,
-                            onToggleArchive = viewModel::toggleArchiveAccount,
                             onEditTransaction = { tx ->
                                 editingTx = tx
                                 initialCategoryIdForEntry = null
                                 showEntrySheet = true
                             },
                             onOpenReceipt = { tx -> showReceiptForTx = tx },
-                            onOpenMoveMoney = { showMoneyMoveOutSheet = true },
-                            onBack = { showAccountsScreen = false }
+                            onRestoreTransaction = viewModel::restoreTransaction,
+                            onBack = { showTransactionsScreen = false }
                         )
                     } else {
                         when (currentTab) {
@@ -306,8 +365,8 @@ private fun MainShell(
                                         showEntrySheet = true
                                     }
                                 },
-                                onOpenAllTransactions = { currentTab = AppTab.TRANSACTIONS },
-                                onOpenAccounts = { showAccountsScreen = true },
+                                onOpenAllTransactions = { showTransactionsScreen = true },
+                                onOpenAccounts = { currentTab = AppTab.WALLET },
                                 onEditTransaction = { tx ->
                                     editingTx = tx
                                     initialCategoryIdForEntry = null
@@ -326,23 +385,17 @@ private fun MainShell(
                                 },
                                 onOpenSavings = {
                                     initialReportsTab = ReportsTab.GOALS
-                                    currentTab = AppTab.REPORTS
+                                    currentTab = AppTab.ANALYTICS
                                 },
                                 onOpenProfile = { activeModuleSheet = ModuleSheetType.FAMILY },
-                            )
-
-                            AppTab.TRANSACTIONS -> TransactionsScreen(
-                                state = state,
-                                onEditTransaction = { tx ->
-                                    editingTx = tx
-                                    initialCategoryIdForEntry = null
-                                    showEntrySheet = true
+                                onOpenBudgets = {
+                                    initialReportsTab = ReportsTab.BUDGETS
+                                    currentTab = AppTab.ANALYTICS
                                 },
-                                onOpenReceipt = { tx -> showReceiptForTx = tx },
-                                onRestoreTransaction = viewModel::restoreTransaction
+                                onOpenNotifications = { showNotificationsSheet = true }
                             )
 
-                            AppTab.REPORTS -> ReportsScreen(
+                            AppTab.ANALYTICS -> ReportsScreen(
                                 state = state,
                                 onSaveBudget = viewModel::saveBudget,
                                 onDeleteBudget = viewModel::deleteBudget,
@@ -351,7 +404,24 @@ private fun MainShell(
                                 onDeleteGoal = viewModel::deleteGoal,
                                 onAddAssetLiability = viewModel::addAssetLiability,
                                 onDeleteAssetLiability = viewModel::deleteAssetLiability,
-                                initialTab = initialReportsTab
+                                initialTab = initialReportsTab,
+                                onBack = { currentTab = AppTab.HOME },
+                                onOpenTransactions = { showTransactionsScreen = true }
+                            )
+
+                            AppTab.WALLET -> AccountsScreen(
+                                state = state,
+                                onSaveAccount = viewModel::saveAccount,
+                                onAddBalanceAdjustment = viewModel::addBalanceAdjustment,
+                                onToggleArchive = viewModel::toggleArchiveAccount,
+                                onEditTransaction = { tx ->
+                                    editingTx = tx
+                                    initialCategoryIdForEntry = null
+                                    showEntrySheet = true
+                                },
+                                onOpenReceipt = { tx -> showReceiptForTx = tx },
+                                onOpenMoveMoney = { showMoneyMoveOutSheet = true },
+                                onBack = null
                             )
 
                             AppTab.SETTINGS -> SettingsScreen(
@@ -371,13 +441,29 @@ private fun MainShell(
                                 onCheckForUpdates = { viewModel.openUpdateSheet(startDownloadImmediately = false) },
                                 onAutoUpdateCheckChange = viewModel::setAutoUpdateCheckEnabled,
                                 onPrepareAutoImportUri = viewModel::prepareImportFromUriAuto,
-                                onOpenAccounts = { showAccountsScreen = true }
+                                onOpenAccounts = { currentTab = AppTab.WALLET },
+                                onUpdateUserName = viewModel::setUserName
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showNotificationsSheet) {
+        NotificationsCenterSheet(
+            state = state,
+            onOpenUpdateSheet = {
+                showNotificationsSheet = false
+                viewModel.openUpdateSheet(startDownloadImmediately = false)
+            },
+            onOpenBills = {
+                showNotificationsSheet = false
+                activeModuleSheet = ModuleSheetType.BILLS
+            },
+            onDismiss = { showNotificationsSheet = false }
+        )
     }
 
     if (showEntrySheet) {
@@ -493,5 +579,238 @@ private fun MainShell(
             onInstallLaunchFailed = viewModel::reportInstallLaunchFailed,
             onDismiss = viewModel::closeUpdateSheet
         )
+    }
+}
+
+private data class NavDest(
+    val tab: AppTab,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
+
+@Composable
+private fun FrostedBottomNavBar(
+    currentTab: AppTab,
+    items: List<NavDest>,
+    addContentDescription: String,
+    onSelectTab: (AppTab) -> Unit,
+    onAddClick: () -> Unit,
+) {
+    val fin = LocalFinanceColors.current
+    val navShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(18.dp, navShape, ambientColor = fin.softShadow, spotColor = fin.softShadow, clip = false),
+            shape = navShape,
+            color = if (fin.isDark) Color(0xE6141F3D) else Color(0xEBFFFFFF),
+            border = BorderStroke(1.dp, fin.glassHighlight)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                items.take(2).forEach { dest ->
+                    FrostedNavItem(
+                        dest = dest,
+                        selected = currentTab == dest.tab,
+                        onClick = { onSelectTab(dest.tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Spacer for elevated center circular + button
+                Spacer(modifier = Modifier.width(68.dp))
+
+                items.drop(2).forEach { dest ->
+                    FrostedNavItem(
+                        dest = dest,
+                        selected = currentTab == dest.tab,
+                        onClick = { onSelectTab(dest.tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Center Floating Circular Blue + Button
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-14).dp)
+                .size(58.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))
+                )
+                .clickable(onClick = onAddClick)
+                .testTag("fab_add_transaction"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = addContentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FrostedNavItem(
+    dest: NavDest,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val tint = if (selected) activeColor else inactiveColor
+    val interaction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = 4.dp)
+            .testTag("nav_${dest.tab.name}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+            contentDescription = dest.label,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = dest.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationsCenterSheet(
+    state: FinanceUiState,
+    onOpenUpdateSheet: () -> Unit,
+    onOpenBills: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
+    val fin = LocalFinanceColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val unpaidBills = state.bills.filter { !it.isPaid }
+    val rel = state.updateState.availableRelease
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(glassStr.notificationsTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = onDismiss) { Text(strings.done) }
+            }
+
+            if (rel != null) {
+                GlassCard(onClick = onOpenUpdateSheet) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(CircleShape).background(fin.softBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.updater.updateAvailableTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("v${rel.versionName} • ${rel.publishedAtFormatted}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(onClick = onOpenUpdateSheet, shape = RoundedCornerShape(12.dp)) {
+                            Text(strings.updater.updateNow)
+                        }
+                    }
+                }
+            }
+
+            if (unpaidBills.isNotEmpty()) {
+                GlassCard(onClick = onOpenBills) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${strings.billsTitle} (${unpaidBills.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        unpaidBills.take(4).forEach { bill ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(bill.title, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${MoneyFormat.format(bill.amountMinor, state.prefs.currencyCode)} • ${DateFormatUtil.formatDate(bill.dueDateMillis, state.prefs.language.isUrdu)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = fin.expense
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (rel == null && unpaidBills.isEmpty()) {
+                GlassCard(secondary = true) {
+                    Text(
+                        text = glassStr.noNotificationsHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 }

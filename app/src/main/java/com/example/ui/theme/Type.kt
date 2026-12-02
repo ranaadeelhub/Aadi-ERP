@@ -8,11 +8,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val PlusJakartaSansFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+val InterFontFamily = FontFamily(
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold),
 )
 
 val JetBrainsMonoFamily = FontFamily(
@@ -27,27 +27,28 @@ val NotoNaskhArabicFamily = FontFamily(
 )
 
 fun buildAppTypography(isUrdu: Boolean): Typography {
-    val baseFamily = if (isUrdu) NotoNaskhArabicFamily else PlusJakartaSansFamily
+    val baseFamily = if (isUrdu) NotoNaskhArabicFamily else InterFontFamily
     val lineHeightBoost = if (isUrdu) 1.25f else 1.0f
     return Typography(
         displaySmall = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 32.sp,
-            lineHeight = (40 * lineHeightBoost).sp,
-            letterSpacing = (-0.5).sp
+            lineHeight = (38 * lineHeightBoost).sp,
+            letterSpacing = (-0.6).sp
         ),
         headlineMedium = TextStyle(
             fontFamily = baseFamily,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 24.sp,
-            lineHeight = (32 * lineHeightBoost).sp
+            lineHeight = (30 * lineHeightBoost).sp,
+            letterSpacing = (-0.3).sp
         ),
         headlineSmall = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 20.sp,
-            lineHeight = (28 * lineHeightBoost).sp
+            lineHeight = (26 * lineHeightBoost).sp
         ),
         titleLarge = TextStyle(
             fontFamily = baseFamily,
@@ -58,26 +59,26 @@ fun buildAppTypography(isUrdu: Boolean): Typography {
         titleMedium = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 16.sp,
-            lineHeight = (22 * lineHeightBoost).sp
+            fontSize = 15.sp,
+            lineHeight = (21 * lineHeightBoost).sp
         ),
         titleSmall = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
-            lineHeight = (20 * lineHeightBoost).sp
+            lineHeight = (19 * lineHeightBoost).sp
         ),
         bodyLarge = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = 16.sp,
-            lineHeight = (24 * lineHeightBoost).sp
+            fontSize = 15.sp,
+            lineHeight = (22 * lineHeightBoost).sp
         ),
         bodyMedium = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.Normal,
-            fontSize = 14.sp,
-            lineHeight = (20 * lineHeightBoost).sp
+            fontSize = 13.sp,
+            lineHeight = (19 * lineHeightBoost).sp
         ),
         bodySmall = TextStyle(
             fontFamily = baseFamily,
@@ -88,8 +89,8 @@ fun buildAppTypography(isUrdu: Boolean): Typography {
         labelLarge = TextStyle(
             fontFamily = baseFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            lineHeight = (20 * lineHeightBoost).sp
+            fontSize = 13.sp,
+            lineHeight = (18 * lineHeightBoost).sp
         ),
         labelMedium = TextStyle(
             fontFamily = baseFamily,

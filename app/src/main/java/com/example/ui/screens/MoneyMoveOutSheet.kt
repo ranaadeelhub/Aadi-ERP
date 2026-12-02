@@ -143,15 +143,15 @@ fun MoneyMoveOutSheet(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(finColors.transferContainer),
+                                .background(finColors.softBlue),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = finColors.transfer)
+                            Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(strings.moneyMoveOutTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            Text(strings.appTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.redesign.glass.brandTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
 
@@ -190,12 +190,13 @@ fun MoneyMoveOutSheet(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = finColors.softBlue,
+                            border = BorderStroke(1.dp, finColors.glassBorder)
                         ) {
                             Icon(
                                 Icons.Filled.ArrowDownward,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(6.dp).size(18.dp)
                             )
                         }
@@ -228,8 +229,9 @@ fun MoneyMoveOutSheet(
                     Spacer(Modifier.height(14.dp))
                     // Available Balance & Amount Card
                     Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = finColors.glassSurface),
+                        border = BorderStroke(1.dp, finColors.glassBorder)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
