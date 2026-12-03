@@ -112,59 +112,34 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Ensure debug keystore exists for Gradle debugConfig
-        env:
-          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-          elif [ ! -f "debug.keystore" ]; then
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 or ANDROID_DEBUG_KEYSTORE_BASE64 secret configured; generating an ephemeral debug.keystore. Configure ANDROID_KEYSTORE_BASE64 in GitHub Secrets so future APK updates install over existing installations without uninstalling."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
       - name: Run unit and Robolectric tests
         run: gradle :app:testDebugUnitTest -PappVersionName="${{ steps.release_meta.outputs.version_name }}" -PappVersionCode="${{ steps.release_meta.outputs.version_code }}"
 
-      - name: Detect release signing configuration
-        id: signing
+      - name: Validate permanent release signing secrets
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           HAS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
         run: |
-          if [ "$HAS_KEYSTORE" = "true" ] && [ "$HAS_STORE_PASS" = "true" ] && [ "$HAS_KEY_PASS" = "true" ]; then
-            echo "release_ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_ready=false" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEYSTORE" != "true" ] || [ "$HAS_STORE_PASS" != "true" ] || [ "$HAS_KEY_PASS" != "true" ]; then
+            echo "::error::Missing required GitHub Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_PASSWORD must all be configured for permanent release signing."
+            exit 1
           fi
 
-      - name: Decode release keystore
-        if: steps.signing.outputs.release_ready == 'true'
+      - name: Decode and verify permanent release keystore (aadi-release-key.jks)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-key.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "${{ runner.temp }}/aadi-release-key.jks"
+          keytool -list -keystore "${{ runner.temp }}/aadi-release-key.jks" -storepass "$STORE_PASSWORD" -alias upload
 
       - name: Build signed release APK and AAB
-        if: steps.signing.outputs.release_ready == 'true'
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
+          KEYSTORE_PATH: ${{ runner.temp }}/aadi-release-key.jks
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease :app:bundleRelease -PappVersionName="${{ steps.release_meta.outputs.version_name }}" -PappVersionCode="${{ steps.release_meta.outputs.version_code }}"
-
-      - name: Build debug-signed APK (fallback when release keystore secrets are absent)
-        if: steps.signing.outputs.release_ready != 'true'
-        run: gradle :app:assembleDebug -PappVersionName="${{ steps.release_meta.outputs.version_name }}" -PappVersionCode="${{ steps.release_meta.outputs.version_code }}"
 
       - name: Verify APK output and prepare release assets
         id: artifacts
@@ -178,21 +153,12 @@ jobs:
           rm -rf dist
           mkdir -p dist/release-assets
 
-          if [ "${{ steps.signing.outputs.release_ready }}" = "true" ]; then
-            OUTPUT_DIR="app/build/outputs/apk/release"
-            SOURCE_APK="${OUTPUT_DIR}/app-release.apk"
-            APK_NAME="aadi-erp-${RELEASE_TAG}-release.apk"
-            AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
-            AAB_NAME="aadi-erp-${RELEASE_TAG}-release.aab"
-            echo "signing_mode=Release-signed APK + AAB" >> "$GITHUB_OUTPUT"
-          else
-            OUTPUT_DIR="app/build/outputs/apk/debug"
-            SOURCE_APK="${OUTPUT_DIR}/app-debug.apk"
-            APK_NAME="aadi-erp-${RELEASE_TAG}-debug.apk"
-            AAB_SOURCE=""
-            AAB_NAME=""
-            echo "signing_mode=Debug-signed APK" >> "$GITHUB_OUTPUT"
-          fi
+          OUTPUT_DIR="app/build/outputs/apk/release"
+          SOURCE_APK="${OUTPUT_DIR}/app-release.apk"
+          APK_NAME="aadi-erp-${RELEASE_TAG}-release.apk"
+          AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+          AAB_NAME="aadi-erp-${RELEASE_TAG}-release.aab"
+          echo "signing_mode=Release-signed APK + AAB (upload)" >> "$GITHUB_OUTPUT"
 
           echo "Inspecting build output directory: ${OUTPUT_DIR}"
           if [ ! -d "$OUTPUT_DIR" ]; then
