@@ -503,22 +503,33 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // B. Total Balance Glass Card (frosted glass, eye toggle, bold balance, glowing blue wallet icon, % pill + sparkline)
+            // B. Total Balance Blue Gradient Hero Card (blue gradient + frosted glass sheen, eye toggle, bold balance, glass wallet icon, % pill + white sparkline)
             item {
                 val heroShape = RoundedCornerShape(26.dp)
                 val borderBrush = Brush.verticalGradient(
-                    listOf(finColors.glassHighlight, finColors.glassBorder.copy(alpha = 0.65f))
+                    listOf(
+                        Color.White.copy(alpha = 0.50f),
+                        Color.White.copy(alpha = 0.14f)
+                    )
                 )
-                val cardBrush = if (finColors.isDark) {
-                    Brush.linearGradient(listOf(Color(0xD91A2B56), Color(0xCC121E3E)))
-                } else {
-                    Brush.linearGradient(listOf(Color(0xD9FFFFFF), Color(0xBCE4ECFF)))
-                }
+                val cardBrush = Brush.linearGradient(
+                    colors = listOf(
+                        finColors.heroStart,
+                        finColors.heroEnd,
+                        finColors.chartBlue
+                    )
+                )
 
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(14.dp, heroShape, ambientColor = finColors.softShadow, spotColor = finColors.softShadow, clip = false)
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = heroShape,
+                            ambientColor = finColors.heroEnd.copy(alpha = 0.35f),
+                            spotColor = finColors.heroStart.copy(alpha = 0.35f),
+                            clip = false
+                        )
                         .clip(heroShape),
                     shape = heroShape,
                     color = Color.Transparent,
@@ -528,9 +539,25 @@ fun HomeDashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(cardBrush)
-                            .padding(20.dp)
                     ) {
-                        Column {
+                        // Subtle top-right frosted light sheen inside the blue gradient card
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 36.dp, y = (-36).dp)
+                                .size(170.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.22f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    CircleShape
+                                )
+                        )
+
+                        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -544,7 +571,7 @@ fun HomeDashboardScreen(
                                         text = strings.totalBalance,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = Color.White.copy(alpha = 0.88f)
                                     )
                                     IconButton(
                                         onClick = { onToggleHideBalances(!hideBalances) },
@@ -555,7 +582,7 @@ fun HomeDashboardScreen(
                                         Icon(
                                             imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                             contentDescription = if (hideBalances) strings.redesign.showBalance else strings.redesign.hideBalance,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = Color.White.copy(alpha = 0.90f),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -564,13 +591,14 @@ fun HomeDashboardScreen(
                                 Surface(
                                     onClick = onOpenAccounts,
                                     shape = RoundedCornerShape(999.dp),
-                                    color = finColors.softBlue
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                                 ) {
                                     Text(
                                         text = "${state.accounts.count { !it.isArchived }} ${strings.accountsOverview}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = Color.White,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
@@ -589,7 +617,7 @@ fun HomeDashboardScreen(
                                             text = MASKED_AMOUNT,
                                             style = MaterialTheme.typography.displaySmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = Color.White,
                                             modifier = Modifier.testTag("dashboard_total_balance")
                                         )
                                     } else {
@@ -600,7 +628,7 @@ fun HomeDashboardScreen(
                                                 fontSize = 31.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = Color.White,
                                             modifier = Modifier.testTag("dashboard_total_balance")
                                         )
                                     }
@@ -608,7 +636,7 @@ fun HomeDashboardScreen(
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                // Glowing blue wallet emblem
+                                // Frosted glass wallet emblem on blue gradient
                                 Box(
                                     modifier = Modifier.size(56.dp),
                                     contentAlignment = Alignment.Center
@@ -619,46 +647,42 @@ fun HomeDashboardScreen(
                                             .background(
                                                 Brush.radialGradient(
                                                     listOf(
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                                        Color.White.copy(alpha = 0.28f),
                                                         Color.Transparent
                                                     )
                                                 ),
                                                 CircleShape
                                             )
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .shadow(8.dp, RoundedCornerShape(16.dp), ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(MaterialTheme.colorScheme.primary, finColors.deepBlue)
-                                                )
-                                            )
-                                            .clickable { onOpenAccounts() },
-                                        contentAlignment = Alignment.Center
+                                    Surface(
+                                        onClick = onOpenAccounts,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color.White.copy(alpha = 0.20f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)),
+                                        modifier = Modifier.size(46.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AccountBalanceWallet,
-                                            contentDescription = glassStr.walletTitle,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(23.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AccountBalanceWallet,
+                                                contentDescription = glassStr.walletTitle,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // Monthly % change pill + Canvas Bezier sparkline
+                            // Monthly % change pill + white Canvas Bezier sparkline
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val isPositiveChange = monthlyChangePct >= 0
-                                val pillBg = if (isPositiveChange) finColors.incomeContainer else finColors.expenseContainer
+                                val pillBg = Color.White.copy(alpha = 0.92f)
                                 val pillFg = if (isPositiveChange) finColors.income else finColors.expense
                                 val pctLabel = if (monthlyChangePct > 0) "+$monthlyChangePct%" else "$monthlyChangePct%"
 
@@ -691,7 +715,7 @@ fun HomeDashboardScreen(
 
                                 SparklineTrendChart(
                                     points = sparklinePoints,
-                                    lineColor = MaterialTheme.colorScheme.primary,
+                                    lineColor = Color.White,
                                     modifier = Modifier
                                         .width(108.dp)
                                         .height(32.dp)

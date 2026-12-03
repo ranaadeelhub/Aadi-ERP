@@ -173,9 +173,10 @@ class FinanceUiRedesignRobolectricTest {
 
         composeRule.onNodeWithTag("settings_export_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("export_format_json").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_encrypted").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_csv").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_passphrase_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_confirm_ffbak_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("export_format_json").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("export_format_csv").assertCountEquals(0)
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
@@ -103,25 +107,19 @@ fun SettingsScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var editedName by remember(state.prefs.userName) { mutableStateOf(state.prefs.userName) }
-    var showExportChoiceDialog by remember { mutableStateOf(false) }
     var showEncryptedExportDialog by remember { mutableStateOf(false) }
-    var exportPassphrase by remember { mutableStateOf("") }
-    var importPassphrase by remember { mutableStateOf("") }
+    var exportPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var importPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var hasNotifPerm by remember { mutableStateOf(LocalNotificationHelper.hasPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasNotifPerm = granted
     }
 
-    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let { onExportUri(it, "JSON", "") }
-    }
     val exportEncLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        uri?.let { onExportUri(it, "ENCRYPTED", exportPassphrase) }
+        val pass = exportPassphrase
         exportPassphrase = ""
-    }
-    val exportCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        uri?.let { onExportUri(it, "CSV", "") }
+        uri?.let { onExportUri(it, "ENCRYPTED", pass) }
     }
 
     val importUnifiedLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -375,12 +373,17 @@ fun SettingsScreen(
                 GlassCard(cornerRadius = 22.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = strings.redesign.backupEncryptedOption,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { showExportChoiceDialog = true },
+                                onClick = { showEncryptedExportDialog = true },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_export_button")
                             ) {
                                 Icon(Icons.Filled.CloudUpload, contentDescription = null)
@@ -522,77 +525,71 @@ fun SettingsScreen(
         )
     }
 
-    if (showExportChoiceDialog) {
-        AlertDialog(
-            onDismissRequest = { showExportChoiceDialog = false },
-            title = { Text(strings.redesign.chooseExportFormat) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (showEncryptedExportDialog) {
+        Dialog(
+            onDismissRequest = {
+                exportPassphrase = ""
+                showEncryptedExportDialog = false
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, fin.glassBorder),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        strings.redesign.exportFormatSubtitle,
+                        text = strings.exportEncrypted,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = strings.redesign.backupEncryptedOption,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = {
-                            showExportChoiceDialog = false
-                            exportJsonLauncher.launch("aadi_erp_backup.json")
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("export_format_json")
+                    OutlinedTextField(
+                        value = exportPassphrase,
+                        onValueChange = { exportPassphrase = it },
+                        label = { Text(strings.passphraseLabel) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("export_passphrase_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(strings.redesign.backupJsonOption)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            showExportChoiceDialog = false
-                            showEncryptedExportDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("export_format_encrypted")
-                    ) {
-                        Text(strings.redesign.backupEncryptedOption)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            showExportChoiceDialog = false
-                            exportCsvLauncher.launch("aadi_erp_transactions.csv")
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("export_format_csv")
-                    ) {
-                        Text(strings.redesign.backupCsvOption)
+                        TextButton(
+                            onClick = {
+                                exportPassphrase = ""
+                                showEncryptedExportDialog = false
+                            }
+                        ) { Text(strings.cancel) }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = exportPassphrase.isNotBlank(),
+                            onClick = {
+                                showEncryptedExportDialog = false
+                                exportEncLauncher.launch("aadi_erp_secure.ffbak")
+                            },
+                            modifier = Modifier.testTag("export_confirm_ffbak_button")
+                        ) { Text(strings.save) }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showExportChoiceDialog = false }) { Text(strings.cancel) }
             }
-        )
-    }
-
-    if (showEncryptedExportDialog) {
-        AlertDialog(
-            onDismissRequest = { showEncryptedExportDialog = false },
-            title = { Text(strings.exportEncrypted) },
-            text = {
-                OutlinedTextField(
-                    value = exportPassphrase,
-                    onValueChange = { exportPassphrase = it },
-                    label = { Text(strings.passphraseLabel) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = exportPassphrase.isNotBlank(),
-                    onClick = {
-                        showEncryptedExportDialog = false
-                        exportEncLauncher.launch("aadi_erp_secure.ffbak")
-                    }
-                ) { Text(strings.save) }
-            },
-            dismissButton = { TextButton(onClick = { showEncryptedExportDialog = false }) { Text(strings.cancel) } }
-        )
+        }
     }
 
     state.pendingImport?.let { pending ->
