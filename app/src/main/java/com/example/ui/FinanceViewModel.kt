@@ -1085,6 +1085,11 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             is UpdateDownloadState.ReadyToInstall -> if (!canInstall) {
                 UpdateDownloadState.PermissionRequired(dl.apkFilePath, dl.verifiedSha256, dl.release)
             } else dl
+            is UpdateDownloadState.Installing -> if (!canInstall) {
+                UpdateDownloadState.PermissionRequired(dl.apkFilePath, dl.verifiedSha256, dl.release)
+            } else {
+                UpdateDownloadState.ReadyToInstall(dl.apkFilePath, dl.verifiedSha256, dl.release)
+            }
             else -> dl
         }
         updateFlow.update { it.copy(downloadState = updated) }
@@ -1098,7 +1103,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val current = refreshInstallPermissionState()
         val ready = current as? UpdateDownloadState.ReadyToInstall ?: return null
         updateFlow.update {
-            it.copy(downloadState = UpdateDownloadState.Installing(ready.apkFilePath, ready.release))
+            it.copy(
+                downloadState = UpdateDownloadState.Installing(
+                    apkFilePath = ready.apkFilePath,
+                    verifiedSha256 = ready.verifiedSha256,
+                    release = ready.release
+                )
+            )
         }
         return downloadManager.buildInstallApkIntent(ready.apkFilePath)
     }

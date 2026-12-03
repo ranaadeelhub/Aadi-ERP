@@ -279,14 +279,36 @@ class ApkDownloadAndVerifyManager(
             )
         }
 
-        val installedCerts = getInstalledAppCertificateHashes(pm, flags)
+        val installedInfo = getInstalledPackageInfo(pm, flags)
+        if (installedInfo != null) {
+            val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                archiveInfo.versionCode.toLong()
+            }
+            val installedVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                installedInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                installedInfo.versionCode.toLong()
+            }
+            if (archiveVersionCode < installedVersionCode) {
+                return UpdateDownloadState.Failed(
+                    UpdateErrorReason.INVALID_APK,
+                    "Downloaded APK version code ($archiveVersionCode) is older than installed ($installedVersionCode)."
+                )
+            }
+        }
+
+        val installedCerts = installedInfo?.let { extractCertificateHashes(it) } ?: emptySet()
         val archiveCerts = extractCertificateHashes(archiveInfo)
         if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
             val matches = archiveCerts.any { it in installedCerts }
             if (!matches) {
                 return UpdateDownloadState.Failed(
                     UpdateErrorReason.SIGNATURE_MISMATCH,
-                    "APK signing certificate does not match the installed app. Install requires matching signing key."
+                    "Signing key mismatch: this release was signed with a different key than the currently installed app. Export an encrypted .ffbak backup in Settings, uninstall once, and install this APK so all future updates install directly."
                 )
             }
         }
@@ -294,17 +316,16 @@ class ApkDownloadAndVerifyManager(
         return null
     }
 
-    private fun getInstalledAppCertificateHashes(pm: PackageManager, flags: Int): Set<String> {
+    private fun getInstalledPackageInfo(pm: PackageManager, flags: Int): PackageInfo? {
         return try {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
             } else {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(context.packageName, flags)
             }
-            extractCertificateHashes(info)
         } catch (_: Exception) {
-            emptySet()
+            null
         }
     }
 
@@ -351,7 +372,11 @@ class ApkDownloadAndVerifyManager(
         )
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
         }
     }
 

@@ -43,6 +43,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +110,17 @@ fun AppUpdateSheet(
             }.onFailure { e ->
                 onInstallLaunchFailed(e.message ?: "Unable to open Android package installer.")
             }
+        }
+    }
+
+    var autoLaunchedPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(updateState.downloadState) {
+        val dl = updateState.downloadState
+        if (dl is UpdateDownloadState.Idle || dl is UpdateDownloadState.Downloading) {
+            autoLaunchedPath = null
+        } else if (dl is UpdateDownloadState.ReadyToInstall && autoLaunchedPath != dl.apkFilePath) {
+            autoLaunchedPath = dl.apkFilePath
+            triggerInstaller()
         }
     }
 
@@ -584,7 +600,10 @@ fun AppUpdateContent(
 
                     is UpdateDownloadState.ReadyToInstall,
                     is UpdateDownloadState.Installing -> {
-                        val sha = (dl as? UpdateDownloadState.ReadyToInstall)?.verifiedSha256
+                        val sha = when (dl) {
+                            is UpdateDownloadState.ReadyToInstall -> dl.verifiedSha256
+                            is UpdateDownloadState.Installing -> dl.verifiedSha256
+                        }
                         Surface(
                             color = finColors.incomeContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(14.dp),

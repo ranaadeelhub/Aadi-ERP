@@ -18,8 +18,8 @@ android {
     targetSdk = 36
     val propVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull()
     val propVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() }
-    versionCode = propVersionCode ?: 2
-    versionName = propVersionName ?: "1.0.1"
+    versionCode = propVersionCode ?: 3
+    versionName = propVersionName ?: "1.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

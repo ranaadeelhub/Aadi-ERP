@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.WorkInfo
@@ -526,6 +527,61 @@ class InAppUpdaterRobolectricTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `installing state preserves verifiedSha256 and keeps install button active`() {
+        val release = GitHubReleaseInfo(
+            tagName = "v1.6.0",
+            versionName = "1.6.0",
+            versionCode = 10600L,
+            releaseName = "Aadi-ERP v1.6.0",
+            releaseNotes = "In-place update improvements",
+            publishedAtIso = "2026-12-03T10:00:00Z",
+            publishedAtFormatted = "03 Dec 2026",
+            htmlUrl = "https://github.com/ranaadeelhub/Aadi-ERP/releases/tag/v1.6.0",
+            apkFileName = "aadi-erp-v1.6.0-release.apk",
+            apkDownloadUrl = "https://github.com/ranaadeelhub/Aadi-ERP/releases/download/v1.6.0/aadi-erp-v1.6.0-release.apk",
+            apkSizeBytes = 12_000_000L,
+            expectedSha256 = "d".repeat(64),
+            sha256AssetUrl = null
+        )
+
+        var installClicked = false
+        val installingState = AppUpdateUiState(
+            availability = UpdateAvailability.UpdateAvailable(
+                currentVersionName = "1.0.2",
+                currentVersionCode = 3L,
+                release = release,
+                checkedAtMillis = 1700000000000L
+            ),
+            downloadState = UpdateDownloadState.Installing(
+                apkFilePath = "/tmp/aadi_erp_update_1.6.0.apk",
+                verifiedSha256 = "d".repeat(64),
+                release = release
+            ),
+            isSheetOpen = true
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    AppUpdateContent(
+                        updateState = installingState,
+                        onCheckAgain = {},
+                        onUpdateNow = {},
+                        onCancelDownload = {},
+                        onRemindLater = {},
+                        onInstallClick = { installClicked = true },
+                        onRequestUnknownSourcesClick = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("install_update_button").performScrollTo().performClick()
+        assertTrue(installClicked)
     }
 
     private data class HttpReply(val code: Int, val contentType: String, val body: ByteArray)

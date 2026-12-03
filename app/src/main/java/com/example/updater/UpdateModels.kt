@@ -86,6 +86,7 @@ sealed interface UpdateDownloadState {
 
     data class Installing(
         val apkFilePath: String,
+        val verifiedSha256: String = "",
         val release: GitHubReleaseInfo,
     ) : UpdateDownloadState
 
