@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,6 +83,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.AadiGlassBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
@@ -117,8 +119,11 @@ fun TransactionEntrySheet(
     onOpenReceipt: ((TransactionEntity) -> Unit)? = null,
     initialCategoryId: Long? = null,
     onDelete: ((TransactionEntity) -> Unit)? = null,
+    transactions: List<TransactionEntity> = emptyList(),
+    splitsByTxId: Map<Long, List<TransactionSplitEntity>> = emptyMap(),
 ) {
     val strings = LocalAppStrings.current
+    val glassStr = strings.redesign.glass
     val fin = LocalFinanceColors.current
     val activeAccounts = remember(accounts) { accounts.filter { !it.isArchived } }
     val isStandardType = remember(editingTransaction) {
@@ -318,23 +323,83 @@ fun TransactionEntrySheet(
                         }
                     }
 
-                    // Account selector
+                    // Account selector with available balances
+                    val selectedAccObj = activeAccounts.firstOrNull { it.id == selectedAccountId }
+                    val selectedAccBal = accountBalances[selectedAccountId] ?: (selectedAccObj?.openingBalanceMinor ?: 0L)
+                    val parsedAmountMinor = MoneyFormat.parseToMinor(amountText) ?: 0L
+                    val parsedFeeMinor = MoneyFormat.parseToMinor(transferFeeText) ?: 0L
+
                     GlassCard(cornerRadius = 20.dp, secondary = true, contentPadding = 14.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = if (txType == TransactionType.TRANSFER) strings.fromAccountLabel else strings.accountLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (txType == TransactionType.TRANSFER) strings.fromAccountLabel else strings.accountLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (selectedAccObj != null) {
+                                    Text(
+                                        text = "${glassStr.availableShort} ${MoneyFormat.format(selectedAccBal, currencyCode)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (selectedAccBal < 0L) fin.expense else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("tx_selected_account_balance")
+                                    )
+                                }
+                            }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 activeAccounts.forEach { acc ->
-                                    GlassPillChip(
-                                        label = acc.name,
+                                    val bal = accountBalances[acc.id] ?: acc.openingBalanceMinor
+                                    EntryAccountBalanceCard(
+                                        account = acc,
+                                        balanceText = "${glassStr.availableShort} ${MoneyFormat.format(bal, currencyCode)}",
+                                        isNegative = bal < 0L,
                                         selected = selectedAccountId == acc.id,
-                                        onClick = { selectedAccountId = acc.id }
+                                        isUrdu = isUrdu,
+                                        onClick = {
+                                            selectedAccountId = acc.id
+                                            if (txType == TransactionType.TRANSFER && selectedToAccountId == acc.id) {
+                                                selectedToAccountId = activeAccounts.firstOrNull { it.id != acc.id }?.id ?: acc.id
+                                            }
+                                            errorMessage = null
+                                        },
+                                        balanceTag = "tx_account_balance_${acc.id}",
+                                        modifier = Modifier.testTag("tx_account_card_${acc.id}")
+                                    )
+                                }
+                            }
+                            if (parsedAmountMinor > 0L && selectedAccObj != null && txType != TransactionType.BALANCE_ADJUSTMENT) {
+                                val projectedBal = when (txType) {
+                                    TransactionType.INCOME -> selectedAccBal + parsedAmountMinor
+                                    TransactionType.EXPENSE -> selectedAccBal - parsedAmountMinor
+                                    TransactionType.TRANSFER -> selectedAccBal - parsedAmountMinor - parsedFeeMinor
+                                    else -> selectedAccBal
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (txType == TransactionType.INCOME) strings.updatedBalanceLabel else strings.remainingAfterTransfer,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = MoneyFormat.format(projectedBal, currencyCode),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (projectedBal < 0L) fin.expense else fin.income
                                     )
                                 }
                             }
@@ -342,6 +407,17 @@ fun TransactionEntrySheet(
                     }
 
                     if (txType == TransactionType.TRANSFER) {
+                        val toAccountObj = activeAccounts.firstOrNull { it.id == selectedToAccountId }
+                        val priorTransferTxs = remember(transactions, selectedToAccountId, editingTransaction?.id) {
+                            transactions.filter {
+                                !it.isDeleted &&
+                                    it.id != editingTransaction?.id &&
+                                    it.type == TransactionType.TRANSFER &&
+                                    it.toAccountId == selectedToAccountId
+                            }
+                        }
+                        val priorTransferTotal = remember(priorTransferTxs) { priorTransferTxs.sumOf { it.amountMinor } }
+
                         GlassCard(cornerRadius = 20.dp, secondary = true, contentPadding = 14.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
@@ -354,12 +430,35 @@ fun TransactionEntrySheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     activeAccounts.forEach { acc ->
-                                        GlassPillChip(
-                                            label = acc.name,
+                                        val bal = accountBalances[acc.id] ?: acc.openingBalanceMinor
+                                        EntryAccountBalanceCard(
+                                            account = acc,
+                                            balanceText = "${glassStr.availableShort} ${MoneyFormat.format(bal, currencyCode)}",
+                                            isNegative = bal < 0L,
                                             selected = selectedToAccountId == acc.id,
-                                            onClick = { selectedToAccountId = acc.id }
+                                            isUrdu = isUrdu,
+                                            enabled = acc.id != selectedAccountId,
+                                            onClick = {
+                                                selectedToAccountId = acc.id
+                                                errorMessage = null
+                                            },
+                                            balanceTag = "tx_to_account_balance_${acc.id}",
+                                            modifier = Modifier.testTag("tx_to_account_card_${acc.id}")
                                         )
                                     }
+                                }
+                                if (toAccountObj != null) {
+                                    RecipientPriorHighlightCard(
+                                        title = "${glassStr.goingToLabel}: ${toAccountObj.name}",
+                                        subtitle = if (priorTransferTxs.isEmpty()) {
+                                            glassStr.firstTimeRecipientHint
+                                        } else {
+                                            "${priorTransferTxs.size} ${glassStr.entriesCountSuffix}"
+                                        },
+                                        amountLabel = glassStr.previouslySentLabel,
+                                        amountValue = MoneyFormat.format(priorTransferTotal, currencyCode),
+                                        modifier = Modifier.testTag("tx_recipient_prior_highlight")
+                                    )
                                 }
                                 OutlinedTextField(
                                     value = transferFeeText,
@@ -493,12 +592,115 @@ fun TransactionEntrySheet(
                                             GlassPillChip(
                                                 label = m.name,
                                                 selected = selectedMemberId == m.id,
-                                                onClick = { selectedMemberId = m.id }
+                                                onClick = { selectedMemberId = m.id },
+                                                modifier = Modifier.testTag("tx_member_chip_${m.id}")
                                             )
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Highlight banner showing destination / recipient & how much has gone there previously
+                    if (txType == TransactionType.EXPENSE || txType == TransactionType.INCOME) {
+                        val selectedMember = members.firstOrNull { it.id == selectedMemberId }
+                        val selectedCat = filteredCategories.firstOrNull { it.id == selectedCategoryId }
+                        val highlightSummary = remember(
+                            txType,
+                            selectedMember,
+                            selectedCat,
+                            selectedAccObj,
+                            transactions,
+                            splitsByTxId,
+                            editingTransaction?.id,
+                            isUrdu
+                        ) {
+                            when {
+                                txType == TransactionType.EXPENSE && selectedMember != null -> {
+                                    var total = 0L
+                                    var count = 0
+                                    transactions.forEach { tx ->
+                                        if (!tx.isDeleted && tx.id != editingTransaction?.id && tx.type == TransactionType.EXPENSE) {
+                                            val splits = splitsByTxId[tx.id].orEmpty()
+                                            if (splits.isNotEmpty()) {
+                                                val part = splits.filter { it.memberId == selectedMember.id }.sumOf { it.amountMinor }
+                                                if (part > 0L) {
+                                                    total += part
+                                                    count++
+                                                }
+                                            } else if (tx.memberId == selectedMember.id) {
+                                                total += tx.amountMinor
+                                                count++
+                                            }
+                                        }
+                                    }
+                                    RecipientHighlightInfo(
+                                        title = "${glassStr.goingToLabel}: ${selectedMember.name}",
+                                        amountLabel = glassStr.previouslySentLabel,
+                                        totalMinor = total,
+                                        count = count
+                                    )
+                                }
+                                txType == TransactionType.EXPENSE && selectedCat != null -> {
+                                    val matching = transactions.filter {
+                                        !it.isDeleted &&
+                                            it.id != editingTransaction?.id &&
+                                            it.type == TransactionType.EXPENSE &&
+                                            it.categoryId == selectedCat.id
+                                    }
+                                    val catLabel = if (isUrdu) selectedCat.nameUrdu else selectedCat.name
+                                    RecipientHighlightInfo(
+                                        title = "${glassStr.goingToLabel}: $catLabel",
+                                        amountLabel = glassStr.previouslySpentLabel,
+                                        totalMinor = matching.sumOf { it.amountMinor },
+                                        count = matching.size
+                                    )
+                                }
+                                txType == TransactionType.INCOME && selectedMember != null -> {
+                                    val matching = transactions.filter {
+                                        !it.isDeleted &&
+                                            it.id != editingTransaction?.id &&
+                                            it.type == TransactionType.INCOME &&
+                                            it.memberId == selectedMember.id
+                                    }
+                                    RecipientHighlightInfo(
+                                        title = "${glassStr.depositingToLabel}: ${selectedAccObj?.name ?: ""} (${selectedMember.name})",
+                                        amountLabel = glassStr.previouslyReceivedLabel,
+                                        totalMinor = matching.sumOf { it.amountMinor },
+                                        count = matching.size
+                                    )
+                                }
+                                txType == TransactionType.INCOME && selectedAccObj != null -> {
+                                    val matching = transactions.filter {
+                                        !it.isDeleted &&
+                                            it.id != editingTransaction?.id &&
+                                            it.type == TransactionType.INCOME &&
+                                            it.accountId == selectedAccObj.id
+                                    }
+                                    RecipientHighlightInfo(
+                                        title = "${glassStr.depositingToLabel}: ${selectedAccObj.name}",
+                                        amountLabel = glassStr.previouslyReceivedLabel,
+                                        totalMinor = matching.sumOf { it.amountMinor },
+                                        count = matching.size
+                                    )
+                                }
+                                else -> null
+                            }
+                        }
+
+                        highlightSummary?.let { info ->
+                            RecipientPriorHighlightCard(
+                                title = info.title,
+                                subtitle = if (info.count == 0) {
+                                    glassStr.firstTimeRecipientHint
+                                } else {
+                                    "${info.count} ${glassStr.entriesCountSuffix}"
+                                },
+                                amountLabel = info.amountLabel,
+                                amountValue = MoneyFormat.format(info.totalMinor, currencyCode),
+                                modifier = Modifier.testTag("tx_recipient_prior_highlight")
+                            )
                         }
                     }
 
@@ -695,5 +897,131 @@ fun TransactionEntrySheet(
                 TextButton(onClick = { showCustomCategoryDialog = false }) { Text(strings.cancel) }
             }
         )
+    }
+}
+
+private data class RecipientHighlightInfo(
+    val title: String,
+    val amountLabel: String,
+    val totalMinor: Long,
+    val count: Int,
+)
+
+@Composable
+private fun EntryAccountBalanceCard(
+    account: AccountEntity,
+    balanceText: String,
+    isNegative: Boolean,
+    selected: Boolean,
+    isUrdu: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    balanceTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val fin = LocalFinanceColors.current
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            else -> fin.glassSurface
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else fin.glassBorder
+        )
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Text(
+                text = account.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            )
+            Text(
+                text = if (account.bankName.isNotBlank()) account.bankName else if (isUrdu) account.type.labelUr else account.type.labelEn,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = balanceText,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    isNegative -> fin.expense
+                    else -> MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.testTag(balanceTag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecipientPriorHighlightCard(
+    title: String,
+    subtitle: String,
+    amountLabel: String,
+    amountValue: String,
+    modifier: Modifier = Modifier,
+) {
+    val fin = LocalFinanceColors.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = fin.softBlue,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = amountLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = amountValue,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
     }
 }

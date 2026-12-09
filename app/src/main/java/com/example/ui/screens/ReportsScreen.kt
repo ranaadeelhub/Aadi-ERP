@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Insights
@@ -42,18 +43,24 @@ import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,7 +114,7 @@ enum class ReportsTab {
 }
 
 enum class AnalyticsPeriod {
-    THIS_MONTH, LAST_MONTH, THIS_YEAR
+    DAILY, WEEKLY, THIS_MONTH, LAST_MONTH, THIS_YEAR, CUSTOM_DATE
 }
 
 private data class TrendPoint(
@@ -115,7 +122,7 @@ private data class TrendPoint(
     val amountMinor: Long,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(
     state: FinanceUiState,
@@ -139,6 +146,18 @@ fun ReportsScreen(
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var selectedPeriod by remember { mutableStateOf(AnalyticsPeriod.THIS_MONTH) }
 
+    var customStartMillis by remember {
+        mutableLongStateOf(
+            Calendar.getInstance().apply {
+                timeInMillis = DateFormatUtil.startOfTodayMillis()
+                add(Calendar.DAY_OF_YEAR, -6)
+            }.timeInMillis
+        )
+    }
+    var customEndMillis by remember { mutableLongStateOf(DateFormatUtil.startOfTodayMillis()) }
+    var pickingCustomStart by remember { mutableStateOf(false) }
+    var pickingCustomEnd by remember { mutableStateOf(false) }
+
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var contributeGoalId by remember { mutableStateOf<Long?>(null) }
@@ -146,9 +165,33 @@ fun ReportsScreen(
     var selectedDayOfMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.DAY_OF_MONTH)) }
 
     // Dynamic bounds for selectedPeriod and its comparison prior period
-    val periodBounds = remember(selectedPeriod, state.currentMonthKey) {
+    val periodBounds = remember(selectedPeriod, state.currentMonthKey, customStartMillis, customEndMillis) {
         val now = Calendar.getInstance()
         when (selectedPeriod) {
+            AnalyticsPeriod.DAILY -> {
+                val curStart = DateFormatUtil.startOfTodayMillis(now.timeInMillis)
+                val curEnd = Calendar.getInstance().apply {
+                    timeInMillis = curStart
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }.timeInMillis
+                val prevStart = Calendar.getInstance().apply {
+                    timeInMillis = curStart
+                    add(Calendar.DAY_OF_YEAR, -1)
+                }.timeInMillis
+                (curStart to curEnd) to (prevStart to curStart)
+            }
+            AnalyticsPeriod.WEEKLY -> {
+                val startCal = Calendar.getInstance().apply {
+                    timeInMillis = DateFormatUtil.startOfTodayMillis(now.timeInMillis)
+                    while (get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) {
+                        add(Calendar.DAY_OF_YEAR, -1)
+                    }
+                }
+                val curStart = startCal.timeInMillis
+                val curEnd = (startCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 7) }.timeInMillis
+                val prevStart = (startCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -7) }.timeInMillis
+                (curStart to curEnd) to (prevStart to curStart)
+            }
             AnalyticsPeriod.THIS_MONTH -> {
                 val (curS, curE) = DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(now.timeInMillis))
                 val prevCal = (now.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
@@ -178,6 +221,17 @@ fun ReportsScreen(
                 }.timeInMillis
                 (curStart to curEnd) to (prevStart to curStart)
             }
+            AnalyticsPeriod.CUSTOM_DATE -> {
+                val minDate = minOf(customStartMillis, customEndMillis)
+                val maxDate = maxOf(customStartMillis, customEndMillis)
+                val curStart = DateFormatUtil.startOfTodayMillis(minDate)
+                val curEnd = Calendar.getInstance().apply {
+                    timeInMillis = DateFormatUtil.startOfTodayMillis(maxDate)
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }.timeInMillis
+                val span = (curEnd - curStart).coerceAtLeast(86_400_000L)
+                (curStart to curEnd) to ((curStart - span) to curStart)
+            }
         }
     }
 
@@ -185,11 +239,18 @@ fun ReportsScreen(
     val (prevStart, prevEnd) = periodBounds.second
 
     val periodExpenses = remember(state.transactions, curStart, curEnd) {
-        state.transactions.filter { it.type == TransactionType.EXPENSE && it.timestamp in curStart until curEnd }
+        state.transactions.filter {
+            !it.isDeleted && it.type == TransactionType.EXPENSE && it.timestamp in curStart until curEnd
+        }
+    }
+    val periodIncomeTotal = remember(state.transactions, curStart, curEnd) {
+        state.transactions
+            .filter { !it.isDeleted && it.type == TransactionType.INCOME && it.timestamp in curStart until curEnd }
+            .sumOf { it.amountMinor }
     }
     val previousPeriodExpenseTotal = remember(state.transactions, prevStart, prevEnd) {
         state.transactions
-            .filter { it.type == TransactionType.EXPENSE && it.timestamp in prevStart until prevEnd }
+            .filter { !it.isDeleted && it.type == TransactionType.EXPENSE && it.timestamp in prevStart until prevEnd }
             .sumOf { it.amountMinor }
     }
     val periodExpenseTotal = remember(periodExpenses) { periodExpenses.sumOf { it.amountMinor } }
@@ -289,52 +350,117 @@ fun ReportsScreen(
 
             when (selectedTab) {
                 ReportsTab.OVERVIEW -> {
-                    // B. Time Filter Buttons: This Month, Last Month, This Year
+                    // B. Time Filter Buttons: This Month, Last Month, This Year + Daily, Weekly (Hafta), Custom Date
                     item {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val periods = listOf(
+                            val primaryPeriods = listOf(
                                 AnalyticsPeriod.THIS_MONTH to glassStr.thisMonth,
                                 AnalyticsPeriod.LAST_MONTH to glassStr.lastMonth,
                                 AnalyticsPeriod.THIS_YEAR to glassStr.thisYear,
                             )
-                            periods.forEach { (period, label) ->
-                                GlassPillChip(
-                                    label = label,
-                                    selected = selectedPeriod == period,
-                                    onClick = { selectedPeriod = period },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("analytics_period_${period.name}")
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                primaryPeriods.forEach { (period, label) ->
+                                    GlassPillChip(
+                                        label = label,
+                                        selected = selectedPeriod == period,
+                                        onClick = { selectedPeriod = period },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("analytics_period_${period.name}")
+                                    )
+                                }
+                            }
+                            val extraPeriods = listOf(
+                                AnalyticsPeriod.DAILY to glassStr.daily,
+                                AnalyticsPeriod.WEEKLY to glassStr.weekly,
+                                AnalyticsPeriod.CUSTOM_DATE to glassStr.customDate,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                extraPeriods.forEach { (period, label) ->
+                                    GlassPillChip(
+                                        label = label,
+                                        selected = selectedPeriod == period,
+                                        onClick = { selectedPeriod = period },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("analytics_period_${period.name}")
+                                    )
+                                }
+                            }
+                            if (selectedPeriod == AnalyticsPeriod.CUSTOM_DATE) {
+                                GlassCard(
+                                    cornerRadius = 18.dp,
+                                    secondary = true,
+                                    contentPadding = 12.dp,
+                                    modifier = Modifier.testTag("analytics_custom_date_range_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { pickingCustomStart = true },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("analytics_custom_from_date")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CalendarToday,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "${strings.fromDateLabel}: ${DateFormatUtil.formatDate(minOf(customStartMillis, customEndMillis), isUrdu)}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { pickingCustomEnd = true },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("analytics_custom_to_date")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CalendarToday,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "${strings.toDateLabel}: ${DateFormatUtil.formatDate(maxOf(customStartMillis, customEndMillis), isUrdu)}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // C. Expense Overview Card with Weekly Mon-Sun Bar Chart
+                    // C. Expense Overview Card with Dynamic Period Bar Chart
                     item {
-                        val dayBuckets = remember(periodExpenses) {
-                            // Mon = 0 .. Sun = 6
-                            val totals = LongArray(7)
-                            val c = Calendar.getInstance()
-                            periodExpenses.forEach { tx ->
-                                c.timeInMillis = tx.timestamp
-                                val idx = when (c.get(Calendar.DAY_OF_WEEK)) {
-                                    Calendar.MONDAY -> 0
-                                    Calendar.TUESDAY -> 1
-                                    Calendar.WEDNESDAY -> 2
-                                    Calendar.THURSDAY -> 3
-                                    Calendar.FRIDAY -> 4
-                                    Calendar.SATURDAY -> 5
-                                    else -> 6
-                                }
-                                totals[idx] += tx.amountMinor
+                        val periodSubtitle = remember(selectedPeriod, curStart, curEnd, isUrdu) {
+                            when (selectedPeriod) {
+                                AnalyticsPeriod.DAILY -> DateFormatUtil.formatDate(curStart, isUrdu)
+                                AnalyticsPeriod.WEEKLY, AnalyticsPeriod.CUSTOM_DATE ->
+                                    "${DateFormatUtil.formatDate(curStart, isUrdu)} – ${DateFormatUtil.formatDate(curEnd - 1L, isUrdu)}"
+                                else -> null
                             }
-                            listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").mapIndexed { i, day ->
-                                day to totals[i]
-                            }
+                        }
+                        val barBuckets = remember(periodExpenses, selectedPeriod, curStart, curEnd) {
+                            buildPeriodBarBuckets(periodExpenses, selectedPeriod, curStart, curEnd)
                         }
 
                         GlassCard(
@@ -346,13 +472,20 @@ fun ReportsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = glassStr.expenseOverview,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (periodSubtitle != null) {
+                                        Text(
+                                            text = periodSubtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     AmountText(
                                         amountMinor = periodExpenseTotal,
@@ -360,6 +493,17 @@ fun ReportsScreen(
                                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.testTag("analytics_total_expense")
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "${glassStr.incomeShort}: ${MoneyFormat.format(periodIncomeTotal, currency)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = finColors.income,
+                                        modifier = Modifier.testTag("analytics_total_income")
                                     )
                                 }
 
@@ -394,7 +538,7 @@ fun ReportsScreen(
                             }
 
                             Spacer(modifier = Modifier.height(18.dp))
-                            WeeklyExpenseBarChart(days = dayBuckets)
+                            WeeklyExpenseBarChart(days = barBuckets)
                         }
                     }
 
@@ -636,11 +780,25 @@ fun ReportsScreen(
 
                     if (state.members.isNotEmpty()) {
                         item {
+                            val periodMemberSpending = remember(periodExpenses, state.splitsByTxId) {
+                                val totals = mutableMapOf<Long, Long>()
+                                periodExpenses.forEach { tx ->
+                                    val splits = state.splitsByTxId[tx.id].orEmpty()
+                                    if (splits.isNotEmpty()) {
+                                        splits.forEach { sp ->
+                                            totals[sp.memberId] = (totals[sp.memberId] ?: 0L) + sp.amountMinor
+                                        }
+                                    } else if (tx.memberId != null) {
+                                        totals[tx.memberId] = (totals[tx.memberId] ?: 0L) + tx.amountMinor
+                                    }
+                                }
+                                totals
+                            }
                             GlassCard(cornerRadius = 22.dp) {
                                 Text(strings.familySpending, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Spacer(modifier = Modifier.height(10.dp))
                                 state.members.forEach { m ->
-                                    val spent = state.memberMonthlySpending[m.id] ?: 0L
+                                    val spent = periodMemberSpending[m.id] ?: 0L
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1011,6 +1169,38 @@ fun ReportsScreen(
             dismissButton = { TextButton(onClick = { showAssetDialog = false }) { Text(strings.cancel) } }
         )
     }
+
+    if (pickingCustomStart) {
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = customStartMillis)
+        DatePickerDialog(
+            onDismissRequest = { pickingCustomStart = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dpState.selectedDateMillis?.let { customStartMillis = it }
+                    pickingCustomStart = false
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingCustomStart = false }) { Text(strings.cancel) }
+            }
+        ) { DatePicker(state = dpState) }
+    }
+
+    if (pickingCustomEnd) {
+        val dpState = rememberDatePickerState(initialSelectedDateMillis = customEndMillis)
+        DatePickerDialog(
+            onDismissRequest = { pickingCustomEnd = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dpState.selectedDateMillis?.let { customEndMillis = it }
+                    pickingCustomEnd = false
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingCustomEnd = false }) { Text(strings.cancel) }
+            }
+        ) { DatePicker(state = dpState) }
+    }
 }
 
 private data class InsightVisual(
@@ -1097,15 +1287,103 @@ private fun WeeklyExpenseBarChart(
     }
 }
 
+private fun buildPeriodBarBuckets(
+    expenses: List<TransactionEntity>,
+    period: AnalyticsPeriod,
+    curStart: Long,
+    curEnd: Long,
+): List<Pair<String, Long>> {
+    val c = Calendar.getInstance()
+    if (period == AnalyticsPeriod.DAILY) {
+        val labels = listOf("12a", "4a", "8a", "12p", "4p", "8p")
+        val buckets = LongArray(6)
+        expenses.forEach { tx ->
+            c.timeInMillis = tx.timestamp
+            val idx = (c.get(Calendar.HOUR_OF_DAY) / 4).coerceIn(0, 5)
+            buckets[idx] += tx.amountMinor
+        }
+        return labels.mapIndexed { i, label -> label to buckets[i] }
+    }
+    if (period == AnalyticsPeriod.CUSTOM_DATE) {
+        val dayCount = (((curEnd - curStart) + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(1)
+        if (dayCount <= 7) {
+            val fmt = SimpleDateFormat("dd/M", Locale.ENGLISH)
+            val buckets = LongArray(dayCount)
+            expenses.forEach { tx ->
+                val idx = ((tx.timestamp - curStart) / 86_400_000L).toInt().coerceIn(0, dayCount - 1)
+                buckets[idx] += tx.amountMinor
+            }
+            return (0 until dayCount).map { d ->
+                c.timeInMillis = curStart + d * 86_400_000L
+                fmt.format(c.time) to buckets[d]
+            }
+        }
+    }
+    val totals = LongArray(7)
+    expenses.forEach { tx ->
+        c.timeInMillis = tx.timestamp
+        val idx = when (c.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.MONDAY -> 0
+            Calendar.TUESDAY -> 1
+            Calendar.WEDNESDAY -> 2
+            Calendar.THURSDAY -> 3
+            Calendar.FRIDAY -> 4
+            Calendar.SATURDAY -> 5
+            else -> 6
+        }
+        totals[idx] += tx.amountMinor
+    }
+    return listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").mapIndexed { i, day ->
+        day to totals[i]
+    }
+}
+
 private fun buildSpendingTrendPoints(
     expenses: List<TransactionEntity>,
     period: AnalyticsPeriod,
     curStart: Long,
     curEnd: Long,
 ): List<TrendPoint> {
+    val c = Calendar.getInstance()
+    if (period == AnalyticsPeriod.DAILY) {
+        val labels = listOf("12a", "4a", "8a", "12p", "4p", "8p")
+        val buckets = LongArray(6)
+        expenses.forEach { tx ->
+            c.timeInMillis = tx.timestamp
+            val idx = (c.get(Calendar.HOUR_OF_DAY) / 4).coerceIn(0, 5)
+            buckets[idx] += tx.amountMinor
+        }
+        return labels.mapIndexed { i, label -> TrendPoint(label, buckets[i]) }
+    }
+    if (period == AnalyticsPeriod.WEEKLY) {
+        val dayFmt = SimpleDateFormat("EEE", Locale.ENGLISH)
+        val buckets = LongArray(7)
+        expenses.forEach { tx ->
+            val idx = ((tx.timestamp - curStart) / 86_400_000L).toInt().coerceIn(0, 6)
+            buckets[idx] += tx.amountMinor
+        }
+        return (0 until 7).map { i ->
+            c.timeInMillis = curStart + i * 86_400_000L
+            TrendPoint(dayFmt.format(c.time), buckets[i])
+        }
+    }
+    if (period == AnalyticsPeriod.CUSTOM_DATE) {
+        val span = (curEnd - curStart).coerceAtLeast(86_400_000L)
+        val pointCount = 5
+        val stepMs = (span / pointCount).coerceAtLeast(1L)
+        val buckets = LongArray(pointCount)
+        expenses.forEach { tx ->
+            val idx = ((tx.timestamp - curStart) / stepMs).toInt().coerceIn(0, pointCount - 1)
+            buckets[idx] += tx.amountMinor
+        }
+        val fmt = SimpleDateFormat("d MMM", Locale.ENGLISH)
+        return (0 until pointCount).map { i ->
+            c.timeInMillis = curStart + i * stepMs
+            TrendPoint(fmt.format(c.time), buckets[i])
+        }
+    }
     if (period == AnalyticsPeriod.THIS_YEAR) {
         val monthSums = LongArray(12)
-        val c = Calendar.getInstance()
         expenses.forEach { tx ->
             c.timeInMillis = tx.timestamp
             val m = c.get(Calendar.MONTH).coerceIn(0, 11)
@@ -1121,7 +1399,6 @@ private fun buildSpendingTrendPoints(
 
     // Monthly mode: split the month into 5 clean date buckets (e.g. 1-6, 7-12, 13-18, 19-24, 25+)
     val bucketSums = LongArray(5)
-    val c = Calendar.getInstance()
     c.timeInMillis = curStart
     val monthFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
     val monthName = monthFmt.format(c.time)

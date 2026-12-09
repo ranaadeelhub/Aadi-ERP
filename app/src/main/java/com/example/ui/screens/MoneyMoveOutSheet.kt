@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.db.AccountEntity
 import com.example.data.db.TransactionEntity
+import com.example.data.db.TransactionType
 import com.example.data.repo.MoneyMoveOutResult
 import com.example.i18n.LocalAppStrings
 import com.example.ui.FinanceUiState
@@ -117,6 +118,18 @@ fun MoneyMoveOutSheet(
     val destAccount = activeAccounts.firstOrNull { it.id == destAccountId }
     val sourceBalance = state.accountBalances[sourceAccountId] ?: (sourceAccount?.openingBalanceMinor ?: 0L)
     val destBalance = state.accountBalances[destAccountId] ?: (destAccount?.openingBalanceMinor ?: 0L)
+    val glassStr = strings.redesign.glass
+
+    val priorToDestTxs = remember(state.transactions, destAccountId) {
+        if (destAccountId == 0L) emptyList()
+        else state.transactions.filter {
+            !it.isDeleted && it.type == TransactionType.TRANSFER && it.toAccountId == destAccountId
+        }
+    }
+    val priorToDestTotal = remember(priorToDestTxs) { priorToDestTxs.sumOf { it.amountMinor } }
+    val priorFromPairTotal = remember(priorToDestTxs, sourceAccountId) {
+        priorToDestTxs.filter { it.accountId == sourceAccountId }.sumOf { it.amountMinor }
+    }
 
     val parsedAmount = MoneyFormat.parseToMinor(amountText) ?: 0L
     val parsedFee = MoneyFormat.parseToMinor(feeText) ?: 0L
@@ -166,7 +179,8 @@ fun MoneyMoveOutSheet(
                             val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                             AccountSelectCard(
                                 account = acc,
-                                balanceText = MoneyFormat.format(bal, currency),
+                                balanceLabel = "${glassStr.availableShort} ${MoneyFormat.format(bal, currency)}",
+                                isNegative = bal < 0L,
                                 selected = sourceAccountId == acc.id,
                                 isUrdu = isUrdu,
                                 onClick = {
@@ -176,6 +190,7 @@ fun MoneyMoveOutSheet(
                                     }
                                     errorMessage = null
                                 },
+                                balanceTag = "move_out_src_balance_${acc.id}",
                                 modifier = Modifier.testTag("move_out_src_${acc.id}")
                             )
                         }
@@ -213,7 +228,8 @@ fun MoneyMoveOutSheet(
                             val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                             AccountSelectCard(
                                 account = acc,
-                                balanceText = MoneyFormat.format(bal, currency),
+                                balanceLabel = "${glassStr.availableShort} ${MoneyFormat.format(bal, currency)}",
+                                isNegative = bal < 0L,
                                 selected = destAccountId == acc.id,
                                 isUrdu = isUrdu,
                                 enabled = acc.id != sourceAccountId,
@@ -221,8 +237,73 @@ fun MoneyMoveOutSheet(
                                     destAccountId = acc.id
                                     errorMessage = null
                                 },
+                                balanceTag = "move_out_dst_balance_${acc.id}",
                                 modifier = Modifier.testTag("move_out_dst_${acc.id}")
                             )
+                        }
+                    }
+
+                    if (destAccount != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = finColors.softBlue,
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth().testTag("move_out_recipient_highlight")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${glassStr.goingToLabel}: ${destAccount.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val sub = if (priorToDestTxs.isEmpty()) {
+                                        glassStr.firstTimeRecipientHint
+                                    } else {
+                                        val baseCount = "${priorToDestTxs.size} ${glassStr.entriesCountSuffix}"
+                                        if (priorFromPairTotal > 0L && priorFromPairTotal != priorToDestTotal && sourceAccount != null) {
+                                            "$baseCount • ${sourceAccount.name}: ${MoneyFormat.format(priorFromPairTotal, currency)}"
+                                        } else {
+                                            baseCount
+                                        }
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            text = glassStr.previouslySentLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = MoneyFormat.format(priorToDestTotal, currency),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -403,6 +484,33 @@ fun MoneyMoveOutSheet(
                             }
                             ConfirmLine(strings.dateLabel, DateFormatUtil.formatDate(timestamp, isUrdu))
                             ConfirmLine(strings.mandatoryNoteLabel, reasonText.trim())
+                            if (destAccount != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = finColors.softBlue,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "${glassStr.previouslySentLabel} (${destAccount.name})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            MoneyFormat.format(priorToDestTotal, currency),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
                             HorizontalDivider()
                             ConfirmLine(
                                 "${sourceAccount?.name ?: ""} (${strings.remainingAfterTransfer})",
@@ -546,13 +654,16 @@ fun MoneyMoveOutSheet(
 @Composable
 private fun AccountSelectCard(
     account: AccountEntity,
-    balanceText: String,
+    balanceLabel: String,
+    isNegative: Boolean,
     selected: Boolean,
     isUrdu: Boolean,
     enabled: Boolean = true,
     onClick: () -> Unit,
+    balanceTag: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val finColors = LocalFinanceColors.current
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -582,9 +693,14 @@ private fun AccountSelectCard(
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = balanceText,
+                text = balanceLabel,
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                color = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    isNegative -> finColors.expense
+                    else -> MaterialTheme.colorScheme.primary
+                },
+                modifier = if (balanceTag != null) Modifier.testTag(balanceTag) else Modifier
             )
         }
     }

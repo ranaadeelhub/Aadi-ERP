@@ -513,7 +513,9 @@ private fun MainShell(
                 showReceiptForTx = receiptTx
             },
             initialCategoryId = initialCategoryIdForEntry,
-            onDelete = viewModel::deleteTransaction
+            onDelete = viewModel::deleteTransaction,
+            transactions = state.transactions,
+            splitsByTxId = state.splitsByTxId
         )
     }
 

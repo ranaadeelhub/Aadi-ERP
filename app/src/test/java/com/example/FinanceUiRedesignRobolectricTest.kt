@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.data.db.AccountEntity
@@ -322,7 +323,25 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithTag("analytics_period_THIS_MONTH").assertIsDisplayed()
         composeRule.onNodeWithTag("analytics_period_LAST_MONTH").assertIsDisplayed()
         composeRule.onNodeWithTag("analytics_period_THIS_YEAR").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_DAILY").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_WEEKLY").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_period_CUSTOM_DATE").assertIsDisplayed()
         composeRule.onNodeWithTag("analytics_expense_overview_card").assertIsDisplayed()
+
+        // Verify Daily, Weekly, and Custom Date selection
+        composeRule.onNodeWithTag("analytics_period_DAILY").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("analytics_total_expense").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_period_WEEKLY").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("analytics_total_expense").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_period_CUSTOM_DATE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("analytics_custom_date_range_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_custom_from_date").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_custom_to_date").assertIsDisplayed()
 
         composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_by_category_card"))
         composeRule.onNodeWithTag("analytics_by_category_card").assertIsDisplayed()
@@ -338,5 +357,134 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithTag("analytics_period_THIS_YEAR").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("analytics_total_expense").assertIsDisplayed()
+    }
+
+    @Test
+    fun `transaction entry shows per account available balances and prior sent highlight across modes`() {
+        val bankAccount = AccountEntity(
+            id = 2L,
+            name = "Meezan Bank",
+            type = AccountType.BANK,
+            scope = AccountScope.PERSONAL,
+            currency = "PKR",
+            openingBalanceMinor = 1_200_000L
+        )
+        val priorTransfer = TransactionEntity(
+            id = 88L,
+            type = TransactionType.TRANSFER,
+            amountMinor = 250_000L,
+            accountId = 1L,
+            toAccountId = 2L,
+            note = "Bank deposit"
+        )
+        val priorMemberExpense = TransactionEntity(
+            id = 89L,
+            type = TransactionType.EXPENSE,
+            amountMinor = 75_000L,
+            accountId = 1L,
+            categoryId = 112L,
+            memberId = 10L,
+            note = "Groceries for Ayesha"
+        )
+        val member = com.example.data.db.FamilyMemberEntity(
+            id = 10L,
+            name = "Ayesha",
+            relationship = "Spouse"
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    TransactionEntrySheet(
+                        initialType = TransactionType.TRANSFER,
+                        editingTransaction = null,
+                        existingSplits = emptyList(),
+                        existingReceiptUri = null,
+                        accounts = listOf(sampleAccount, bankAccount),
+                        categories = DefaultSeedData.allDefaultCategories,
+                        members = listOf(member),
+                        currencyCode = "PKR",
+                        isUrdu = false,
+                        onAddCustomCategory = { _, _ -> },
+                        onSave = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onDismiss = {},
+                        accountBalances = mapOf(1L to 500_000L, 2L to 1_200_000L),
+                        transactions = listOf(priorTransfer, priorMemberExpense)
+                    )
+                }
+            }
+        }
+
+        // Verify available balances on source and destination accounts in Transfer mode
+        composeRule.onNodeWithTag("tx_account_balance_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_account_balance_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_to_account_balance_2", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+
+        // Verify recipient highlight shows destination and previously sent amount (Rs. 2,500)
+        composeRule.onNodeWithTag("tx_recipient_prior_highlight").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Going to: Meezan Bank", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Rs. 2,500", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to Money Out (Expense) and select family member Ayesha -> highlight shows previously sent Rs. 750
+        composeRule.onNodeWithTag("tx_type_EXPENSE").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tx_account_balance_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_member_chip_10").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tx_recipient_prior_highlight").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Going to: Ayesha", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Rs. 750", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to Money In (Income) -> available balances & highlight card still visible
+        composeRule.onNodeWithTag("tx_type_INCOME").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tx_account_balance_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_recipient_prior_highlight").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `money move out sheet displays available balances and prior transfer highlight`() {
+        val bankAccount = AccountEntity(
+            id = 2L,
+            name = "HBL Savings",
+            type = AccountType.BANK,
+            scope = AccountScope.PERSONAL,
+            currency = "PKR",
+            openingBalanceMinor = 900_000L
+        )
+        val priorTransfer = TransactionEntity(
+            id = 91L,
+            type = TransactionType.TRANSFER,
+            amountMinor = 400_000L,
+            accountId = 1L,
+            toAccountId = 2L,
+            note = "Monthly savings"
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    com.example.ui.screens.MoneyMoveOutSheet(
+                        state = FinanceUiState(
+                            isReady = true,
+                            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+                            accounts = listOf(sampleAccount, bankAccount),
+                            accountBalances = mapOf(1L to 500_000L, 2L to 900_000L),
+                            transactions = listOf(priorTransfer)
+                        ),
+                        onExecuteTransfer = { _, _, _, _, _, _, _, _ -> },
+                        onOpenReceipt = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("move_out_src_balance_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("move_out_dst_balance_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("move_out_recipient_highlight").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Going to: HBL Savings", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Rs. 4,000", useUnmergedTree = true).assertIsDisplayed()
     }
 }
