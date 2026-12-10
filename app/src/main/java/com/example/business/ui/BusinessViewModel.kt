@@ -1,20 +1,20 @@
 package com.example.business.ui
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.business.backup.BusinessBackupManager
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessAccountType
 import com.example.business.db.BusinessAuditLogEntity
 import com.example.business.db.BusinessCategoryEntity
 import com.example.business.db.BusinessCategoryType
 import com.example.business.db.BusinessDatabase
+import com.example.business.db.BusinessLedgerEntryEntity
 import com.example.business.db.BusinessProfileEntity
 import com.example.business.db.CustomerEntity
 import com.example.business.db.CustomerPaymentEntity
 import com.example.business.db.PurchaseEntity
+import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.SaleEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
@@ -27,6 +27,7 @@ import com.example.business.repo.BusinessFinancialReports
 import com.example.business.repo.BusinessRepository
 import com.example.business.repo.CustomerStatementReport
 import com.example.business.repo.CustomerSummary
+import com.example.business.repo.PurchaseItemInput
 import com.example.business.repo.SupplierStatementReport
 import com.example.business.repo.SupplierSummary
 import com.example.business.repo.UnifiedLedgerRow
@@ -43,11 +44,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-data class PendingBusinessImport(
-    val content: String,
-    val isEncrypted: Boolean,
-)
 
 data class BusinessUiState(
     val isReady: Boolean = false,
@@ -66,6 +62,7 @@ data class BusinessUiState(
     val sales: List<SaleEntity> = emptyList(),
     val saleReturns: List<SaleReturnEntity> = emptyList(),
     val purchases: List<PurchaseEntity> = emptyList(),
+    val purchaseItemsByPurchaseId: Map<Long, List<PurchaseItemEntity>> = emptyMap(),
     val customerPayments: List<CustomerPaymentEntity> = emptyList(),
     val supplierPayments: List<SupplierPaymentEntity> = emptyList(),
     val unifiedLedger: List<UnifiedLedgerRow> = emptyList(),
@@ -77,9 +74,11 @@ data class BusinessUiState(
         periodSalesMinor = 0L,
         periodOtherIncomeMinor = 0L,
         periodTotalIncomeMinor = 0L,
+        periodPurchasesMinor = 0L,
         periodExpensesMinor = 0L,
-        periodCogsMinor = 0L,
-        periodNetProfitMinor = 0L,
+        totalInvestedSpentMinor = 0L,
+        totalMoneyReceivedMinor = 0L,
+        totalMoneyPaidMinor = 0L,
         periodCashFlowMinor = 0L,
         customerReceivablesMinor = 0L,
         supplierPayablesMinor = 0L,
@@ -89,7 +88,6 @@ data class BusinessUiState(
         totalLiquidBalanceMinor = 0L,
     ),
     val snackbarMessage: String? = null,
-    val pendingImport: PendingBusinessImport? = null,
 )
 
 private data class CoreBusinessData(
@@ -108,17 +106,23 @@ private data class DocsBusinessData(
     val supplierPayments: List<SupplierPaymentEntity>,
 )
 
+private data class LedgerMetaData(
+    val entries: List<BusinessLedgerEntryEntity>,
+    val audit: List<BusinessAuditLogEntity>,
+    val purchaseItems: List<PurchaseItemEntity>,
+    val filter: BusinessDateFilter,
+    val range: Pair<Long?, Long?>,
+)
+
 class BusinessViewModel(application: Application) : AndroidViewModel(application) {
     private val db = BusinessDatabase.getInstance(application)
     private val repo = BusinessRepository(db)
-    private val backupManager = BusinessBackupManager(db)
     private val prefsRepo = UserPreferencesRepository(application)
 
     private val isReadyFlow = MutableStateFlow(false)
     private val filterFlow = MutableStateFlow(BusinessDateFilter.MONTHLY)
     private val customRangeFlow = MutableStateFlow<Pair<Long?, Long?>>(null to null)
     private val snackbarFlow = MutableStateFlow<String?>(null)
-    private val pendingImportFlow = MutableStateFlow<PendingBusinessImport?>(null)
 
     private val coreFlow = combine(
         db.profileDao().observeProfile(),
@@ -155,18 +159,12 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     private val ledgerMetaFlow = combine(
         db.ledgerDao().observeAll(),
         db.ledgerDao().observeAuditLog(),
+        db.purchaseDao().observeAllItems(),
         filterFlow,
         customRangeFlow,
-    ) { entries, audit, filter, range ->
-        QuadLedgerMeta(entries, audit, filter, range)
+    ) { entries, audit, purchaseItems, filter, range ->
+        LedgerMetaData(entries, audit, purchaseItems, filter, range)
     }
-
-    private data class QuadLedgerMeta(
-        val entries: List<com.example.business.db.BusinessLedgerEntryEntity>,
-        val audit: List<BusinessAuditLogEntity>,
-        val filter: BusinessDateFilter,
-        val range: Pair<Long?, Long?>,
-    )
 
     val uiState: StateFlow<BusinessUiState> = combine(
         isReadyFlow,
@@ -175,15 +173,13 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         docsFlow,
         ledgerMetaFlow,
         snackbarFlow,
-        pendingImportFlow,
     ) { arr ->
         val ready = arr[0] as Boolean
         val prefs = arr[1] as UserPreferences
         val core = arr[2] as CoreBusinessData
         val docs = arr[3] as DocsBusinessData
-        val meta = arr[4] as QuadLedgerMeta
+        val meta = arr[4] as LedgerMetaData
         val snackbar = arr[5] as String?
-        val pendingImport = arr[6] as PendingBusinessImport?
 
         val (startMillis, endMillis) = BusinessAnalytics.periodBounds(
             filter = meta.filter,
@@ -192,6 +188,9 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         )
         val balances = BusinessAnalytics.computeAccountBalances(core.accounts, meta.entries)
         val unified = BusinessAnalytics.computeUnifiedLedgerRows(core.accounts, meta.entries)
+        val itemsByPurchaseId = meta.purchaseItems
+            .groupBy { it.purchaseId }
+            .mapValues { (_, list) -> list.sortedBy { it.sortOrder } }
         val customerSummaries = BusinessAnalytics.computeCustomerSummaries(
             core.customers, docs.sales, docs.saleReturns, docs.customerPayments
         )
@@ -238,6 +237,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             sales = docs.sales,
             saleReturns = docs.saleReturns,
             purchases = docs.purchases,
+            purchaseItemsByPurchaseId = itemsByPurchaseId,
             customerPayments = docs.customerPayments,
             supplierPayments = docs.supplierPayments,
             unifiedLedger = unified,
@@ -245,7 +245,6 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             reports = reports,
             dashboard = dashboard,
             snackbarMessage = snackbar,
-            pendingImport = pendingImport,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -458,36 +457,87 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun recordPurchase(
+    fun recordPurchaseWithItems(
         supplierId: Long,
         purchaseDateMillis: Long,
         invoiceNumberInput: String?,
-        description: String,
-        quantity: Double,
-        unitCostMinor: Long,
+        items: List<PurchaseItemInput>,
         additionalExpenseMinor: Long,
         paidMinor: Long,
         accountId: Long?,
         paymentMethod: String,
-        note: String = "",
+        receiptUri: String?,
+        description: String,
+        note: String,
     ) {
         viewModelScope.launch {
             runCatching {
-                repo.recordPurchase(
+                repo.recordPurchaseWithItems(
                     supplierId = supplierId,
                     purchaseDateMillis = purchaseDateMillis,
                     invoiceNumberInput = invoiceNumberInput,
-                    description = description,
-                    quantity = quantity,
-                    unitCostMinor = unitCostMinor,
+                    items = items,
                     additionalExpenseMinor = additionalExpenseMinor,
                     paidMinor = paidMinor,
                     accountId = accountId,
                     paymentMethod = paymentMethod,
+                    receiptUri = receiptUri,
+                    description = description,
                     note = note,
                 )
             }.onSuccess { pur -> showMessage("Purchase ${pur.invoiceNumber} saved") }
                 .onFailure { showMessage(it.message ?: "Could not save purchase") }
+        }
+    }
+
+    fun editPurchaseWithItems(
+        purchaseId: Long,
+        supplierId: Long,
+        purchaseDateMillis: Long,
+        items: List<PurchaseItemInput>,
+        additionalExpenseMinor: Long,
+        paidMinor: Long?,
+        accountId: Long?,
+        paymentMethod: String,
+        receiptUri: String?,
+        description: String,
+        note: String,
+        editReason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.editPurchaseWithItems(
+                    purchaseId = purchaseId,
+                    supplierId = supplierId,
+                    purchaseDateMillis = purchaseDateMillis,
+                    items = items,
+                    additionalExpenseMinor = additionalExpenseMinor,
+                    paidMinor = paidMinor,
+                    accountId = accountId,
+                    paymentMethod = paymentMethod,
+                    receiptUri = receiptUri,
+                    description = description,
+                    note = note,
+                    editReason = editReason,
+                )
+            }.onSuccess { pur -> showMessage("Purchase ${pur.invoiceNumber} updated & logged") }
+                .onFailure { showMessage(it.message ?: "Could not update purchase") }
+        }
+    }
+
+    fun deletePurchase(purchaseId: Long, reason: String) {
+        viewModelScope.launch {
+            runCatching { repo.deletePurchase(purchaseId, reason) }
+                .onSuccess { showMessage("Purchase deleted (recoverable in Audit)") }
+                .onFailure { showMessage(it.message ?: "Could not delete purchase") }
+        }
+    }
+
+    fun restoreDeletedPurchase(purchaseId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.restoreDeletedPurchase(purchaseId) }
+                .onSuccess { showMessage("Purchase restored") }
+                .onFailure { showMessage(it.message ?: "Could not restore purchase") }
         }
     }
 
@@ -550,6 +600,34 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun editExpenseOrIncome(
+        entryId: Long,
+        categoryId: Long,
+        accountId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        description: String,
+        receiptUri: String?,
+        editReason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.editLedgerEntry(
+                    entryId = entryId,
+                    newDescription = description,
+                    newAmountMinor = amountMinor,
+                    newTimestamp = timestamp,
+                    editReason = editReason,
+                    newCategoryId = categoryId,
+                    newAccountId = accountId,
+                    newReceiptUri = receiptUri,
+                    updateReceiptUri = true,
+                )
+            }.onSuccess { showMessage("Updated & audit logged") }
+                .onFailure { showMessage(it.message ?: "Could not update entry") }
+        }
+    }
+
     fun transferAccounts(
         fromAccountId: Long,
         toAccountId: Long,
@@ -597,8 +675,16 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     fun voidLedgerEntry(entryId: Long, reason: String) {
         viewModelScope.launch {
             runCatching { repo.voidLedgerEntry(entryId, reason) }
-                .onSuccess { showMessage("Entry voided cleanly (audit preserved)") }
-                .onFailure { showMessage(it.message ?: "Could not void entry") }
+                .onSuccess { showMessage("Entry deleted cleanly (recoverable in Audit)") }
+                .onFailure { showMessage(it.message ?: "Could not delete entry") }
+        }
+    }
+
+    fun restoreVoidedLedgerEntry(entryId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.restoreVoidedLedgerEntry(entryId) }
+                .onSuccess { showMessage("Entry restored") }
+                .onFailure { showMessage(it.message ?: "Could not restore entry") }
         }
     }
 
@@ -709,62 +795,6 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                 PdfReportGenerator.printPdfFile(getApplication(), file, "Business Financial Report")
             } else {
                 PdfReportGenerator.sharePdfFile(getApplication(), file, "Share Business Report")
-            }
-        }
-    }
-
-    // Isolated Business Backup & Restore
-    fun exportBusinessToUri(uri: Uri, encrypted: Boolean, passphrase: String) {
-        viewModelScope.launch {
-            runCatching {
-                val payload = withContext(Dispatchers.IO) {
-                    if (encrypted) backupManager.exportEncrypted(passphrase)
-                    else backupManager.exportBusinessJson()
-                }
-                withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(payload.toByteArray(Charsets.UTF_8))
-                    } ?: error("Cannot open destination")
-                }
-            }.onSuccess { showMessage("Business backup saved") }
-                .onFailure { showMessage("Export failed: ${it.message}") }
-        }
-    }
-
-    fun prepareBusinessImportFromUri(uri: Uri) {
-        viewModelScope.launch {
-            runCatching {
-                val content = withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Unable to read backup file")
-                }
-                val encrypted = content.trimStart().startsWith("FFBAK1:")
-                PendingBusinessImport(content = content, isEncrypted = encrypted)
-            }.onSuccess { pendingImportFlow.value = it }
-                .onFailure { showMessage("Import failed: ${it.message}") }
-        }
-    }
-
-    fun dismissPendingImport() {
-        pendingImportFlow.value = null
-    }
-
-    fun executePendingImport(replaceExisting: Boolean, passphrase: String) {
-        val pending = pendingImportFlow.value ?: return
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    if (pending.isEncrypted) {
-                        backupManager.importEncrypted(pending.content, passphrase, replaceExisting)
-                    } else {
-                        backupManager.importBusinessJson(pending.content, replaceExisting)
-                    }
-                }
-            }.onSuccess { summary ->
-                pendingImportFlow.value = null
-                showMessage("Restored: ${summary.salesRestored} sales, ${summary.purchasesRestored} purchases, ${summary.ledgerEntriesRestored} ledger rows")
-            }.onFailure { err ->
-                showMessage("Restore failed: ${err.message}")
             }
         }
     }

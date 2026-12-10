@@ -49,8 +49,11 @@ import com.example.business.db.BusinessAccountType
 import com.example.business.db.BusinessLedgerEntryEntity
 import com.example.business.db.CustomerEntity
 import com.example.business.db.SupplierEntity
+import com.example.business.repo.AccountAllocationSummary
+import com.example.business.repo.AccountHistoryItem
 import com.example.business.repo.CustomerStatementReport
 import com.example.business.repo.SupplierStatementReport
+import com.example.business.ui.components.ReceiptThumbnailBadge
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.GlassPillChip
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -229,9 +232,11 @@ fun AuditedLedgerEditDialog(
 }
 
 @Composable
-fun VoidLedgerEntryDialog(
-    entry: BusinessLedgerEntryEntity,
-    onConfirmVoid: (entryId: Long, reason: String) -> Unit,
+fun DeleteWithReasonDialog(
+    title: String,
+    itemSummary: String,
+    quickReasons: List<String>,
+    onConfirmDelete: (reason: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -240,30 +245,196 @@ fun VoidLedgerEntryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(bStr.voidEntry) },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "To protect financial integrity, Business transactions cannot be silently deleted. Enter a reason to void this entry in the audit trail.",
-                    style = MaterialTheme.typography.bodySmall
+                    text = itemSummary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Deleted records remain recoverable in the Audit tab with full history and reason.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(bStr.voidReasonPrompt) },
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = { Text("Enter reason (min 4 chars)") },
+                    modifier = Modifier.fillMaxWidth().testTag("delete_reason_input")
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickReasons.forEach { qr ->
+                        GlassPillChip(label = qr, selected = reason == qr, onClick = { reason = qr })
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 enabled = reason.trim().length >= 4,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                onClick = { onConfirmVoid(entry.id, reason) }
-            ) { Text("Confirm Void") }
+                onClick = { onConfirmDelete(reason.trim()) },
+                modifier = Modifier.testTag("confirm_delete_button")
+            ) { Text("Confirm Delete") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )
+}
+
+@Composable
+fun VoidLedgerEntryDialog(
+    entry: BusinessLedgerEntryEntity,
+    onConfirmVoid: (entryId: Long, reason: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DeleteWithReasonDialog(
+        title = LocalAppStrings.current.business.voidEntry,
+        itemSummary = entry.description,
+        quickReasons = listOf("Duplicate entry", "Wrong amount entered", "Cancelled transaction"),
+        onConfirmDelete = { reason -> onConfirmVoid(entry.id, reason) },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun AccountHistoryDialog(
+    account: BusinessAccountEntity,
+    allocation: AccountAllocationSummary?,
+    items: List<AccountHistoryItem>,
+    currencyCode: String,
+    isUrdu: Boolean,
+    onViewReceipt: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fin = LocalFinanceColors.current
+    val avail = allocation?.currentBalanceMinor ?: account.openingBalanceMinor
+    val received = allocation?.totalReceivedMinor ?: 0L
+    val paid = allocation?.totalPaidMinor ?: 0L
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .widthIn(max = 560.dp)
+                .testTag("account_history_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+                Text(account.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    if (isUrdu) "اکاؤنٹ لین دین کی مکمل تفصیل" else "Account Money Flow & History",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (isUrdu) "دستیاب" else "Available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormat.format(avail, currencyCode),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (isUrdu) "موصول" else "Received", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormat.format(received, currencyCode),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                            color = fin.income
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (isUrdu) "ادائیگی / خرچ" else "Paid / Spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            MoneyFormat.format(paid, currencyCode),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                            color = fin.expense
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider()
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    if (items.isEmpty()) {
+                        item {
+                            Text(
+                                text = if (isUrdu) "اس کھاتے میں ابھی کوئی لین دین نہیں۔" else "No cash movements recorded in this account yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        }
+                    } else {
+                        items(items, key = { it.entry.id }) { row ->
+                            val e = row.entry
+                            val amtColor = when {
+                                row.isTransfer -> fin.transfer
+                                row.signedAmountMinor >= 0L -> fin.income
+                                else -> fin.expense
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isUrdu) row.movementLabelUr else row.movementLabelEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = amtColor
+                                    )
+                                    Text(
+                                        text = row.sourceOrDestination,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = DateFormatUtil.formatDateTime(e.timestamp, isUrdu),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!e.receiptUri.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    ReceiptThumbnailBadge(
+                                        receiptUri = e.receiptUri,
+                                        onClick = { onViewReceipt(e.receiptUri) },
+                                        size = 38.dp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = MoneyFormat.format(
+                                        kotlin.math.abs(row.signedAmountMinor),
+                                        currencyCode,
+                                        showSign = true,
+                                        isPositive = row.signedAmountMinor >= 0L
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                    color = amtColor
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = onDismiss) { Text("Done") }
+                }
+            }
+        }
+    }
 }
 
 @Composable

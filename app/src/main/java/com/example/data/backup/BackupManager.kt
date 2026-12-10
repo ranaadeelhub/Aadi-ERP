@@ -8,6 +8,7 @@ import com.example.data.db.AccountType
 import com.example.data.db.AppDatabase
 import com.example.data.db.AssetLiabilityEntity
 import com.example.data.db.AssetLiabilityKind
+import com.example.data.db.AttachmentEntity
 import com.example.data.db.BillEntity
 import com.example.data.db.BudgetEntity
 import com.example.data.db.BudgetScope
@@ -42,10 +43,12 @@ data class BackupImportSummary(
 
 class BackupManager(private val db: AppDatabase) {
 
-    suspend fun exportFullJson(): String {
+    suspend fun exportFullJson(): String = exportFullJsonObject().toString(2)
+
+    suspend fun exportFullJsonObject(): JSONObject {
         val root = JSONObject()
         root.put("backupScope", "PERSONAL")
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 2)
         root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
@@ -236,7 +239,18 @@ class BackupManager(private val db: AppDatabase) {
             }
         })
 
-        return root.toString(2)
+        root.put("attachments", JSONArray().apply {
+            db.transactionDao().getAllAttachmentsOnce().forEach { att ->
+                put(JSONObject().apply {
+                    put("transactionId", att.transactionId)
+                    put("uri", att.uri)
+                    put("caption", att.caption)
+                    put("createdAt", att.createdAt)
+                })
+            }
+        })
+
+        return root
     }
 
     suspend fun exportEncrypted(passphrase: String): String {
@@ -249,11 +263,23 @@ class BackupManager(private val db: AppDatabase) {
         return importFullJson(json, replaceExisting)
     }
 
-    suspend fun importFullJson(jsonString: String, replaceExisting: Boolean): BackupImportSummary {
+    suspend fun importFullJson(
+        jsonString: String,
+        replaceExisting: Boolean,
+        uriRemap: Map<String, String> = emptyMap(),
+    ): BackupImportSummary {
         val root = JSONObject(jsonString)
+        return importFullJsonObject(root, replaceExisting, uriRemap)
+    }
+
+    suspend fun importFullJsonObject(
+        root: JSONObject,
+        replaceExisting: Boolean,
+        uriRemap: Map<String, String> = emptyMap(),
+    ): BackupImportSummary {
         val scope = root.optString("backupScope", "PERSONAL")
-        require(scope == "PERSONAL") {
-            "This file is a Business backup. Please restore it in the Business Management module."
+        require(scope == "PERSONAL" || scope == "UNIFIED_AADI_ERP") {
+            "This file is a Business backup. Please restore it via Data Transfer."
         }
         require(root.has("schemaVersion") && root.has("accounts") && root.has("transactions")) {
             "Invalid backup JSON structure"
@@ -416,6 +442,23 @@ class BackupManager(private val db: AppDatabase) {
             }
             if (splitsToInsert.isNotEmpty()) {
                 db.transactionDao().insertSplits(splitsToInsert)
+            }
+
+            val attArr = root.optJSONArray("attachments") ?: JSONArray()
+            for (i in 0 until attArr.length()) {
+                val o = attArr.getJSONObject(i)
+                val newTxId = txIdMap[o.getLong("transactionId")] ?: continue
+                val rawUri = o.optString("uri", "").trim()
+                if (rawUri.isBlank()) continue
+                val mappedUri = uriRemap[rawUri] ?: rawUri
+                db.transactionDao().insertAttachment(
+                    AttachmentEntity(
+                        transactionId = newTxId,
+                        uri = mappedUri,
+                        caption = o.optString("caption", ""),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
             }
 
             if (replaceExisting) {

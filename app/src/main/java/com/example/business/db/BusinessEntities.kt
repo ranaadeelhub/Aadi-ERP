@@ -26,6 +26,16 @@ enum class BusinessPartyType {
     CUSTOMER, SUPPLIER
 }
 
+enum class PurchaseUnit(val labelEn: String, val labelUr: String) {
+    PIECE("Piece", "پیس"),
+    BOX("Box", "ڈبہ"),
+    DOZEN("Dozen", "درجن"),
+    KG("Kg", "کلو"),
+    LITER("Liter", "لیٹر"),
+    METER("Meter", "میٹر"),
+    PACK("Pack", "پیک")
+}
+
 enum class BusinessLedgerType(val labelEn: String, val labelUr: String) {
     SALE_INVOICE("Sale Invoice", "فروخت بل"),
     SALE_RETURN("Sale Return", "فروخت واپسی"),
@@ -103,6 +113,7 @@ data class BusinessCategoryEntity(
     val name: String,
     val nameUrdu: String,
     val type: BusinessCategoryType,
+    val iconKey: String = "category",
     val isCustom: Boolean = false,
 )
 
@@ -167,9 +178,26 @@ data class PurchaseEntity(
     val paidMinor: Long = 0L,
     val status: InvoiceStatus = InvoiceStatus.UNPAID,
     val paymentMethod: String = "Cash",
+    val receiptUri: String? = null,
     val note: String = "",
     val isVoided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "purchase_items",
+    indices = [Index("businessId"), Index("purchaseId")]
+)
+data class PurchaseItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val businessId: Long = 1L,
+    val purchaseId: Long,
+    val productName: String,
+    val quantity: Double = 1.0,
+    val unit: String = PurchaseUnit.PIECE.labelEn,
+    val unitPriceMinor: Long = 0L,
+    val lineTotalMinor: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
 @Entity(
@@ -259,8 +287,11 @@ data class BusinessAuditLogEntity(
     val businessId: Long = 1L,
     val entityType: String,
     val entityId: Long,
-    val action: String, // CREATE, UPDATE, VOID, ADJUST
+    val action: String, // CREATE, EDIT, UPDATE, DELETE, VOID, RESTORE, ADJUST
     val summary: String,
+    val reason: String = "",
+    val previousValues: String = "",
+    val updatedValues: String = "",
     val previousAmountMinor: Long? = null,
     val newAmountMinor: Long? = null,
     val timestamp: Long = System.currentTimeMillis(),
@@ -268,22 +299,24 @@ data class BusinessAuditLogEntity(
 
 object BusinessDefaultSeedData {
     val expenseCategories = listOf(
-        BusinessCategoryEntity(id = 1, name = "Rent", nameUrdu = "کرایہ", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 2, name = "Electricity", nameUrdu = "بجلی کا بل", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 3, name = "Salaries", nameUrdu = "تنخواہیں", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 4, name = "Transportation", nameUrdu = "ٹرانسپورٹ / کرایہ", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 5, name = "Utilities", nameUrdu = "یوٹیلٹیز", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 6, name = "Maintenance", nameUrdu = "مرمت و دیکھ بھال", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 7, name = "Packaging", nameUrdu = "پیکجنگ", type = BusinessCategoryType.EXPENSE),
-        BusinessCategoryEntity(id = 8, name = "Other Expenses", nameUrdu = "دیگر اخراجات", type = BusinessCategoryType.EXPENSE),
+        BusinessCategoryEntity(id = 1, name = "Rent", nameUrdu = "کرایہ", type = BusinessCategoryType.EXPENSE, iconKey = "home"),
+        BusinessCategoryEntity(id = 2, name = "Electricity", nameUrdu = "بجلی کا بل", type = BusinessCategoryType.EXPENSE, iconKey = "bolt"),
+        BusinessCategoryEntity(id = 3, name = "Salaries", nameUrdu = "تنخواہیں", type = BusinessCategoryType.EXPENSE, iconKey = "salaries"),
+        BusinessCategoryEntity(id = 4, name = "Transportation", nameUrdu = "ٹرانسپورٹ / کرایہ", type = BusinessCategoryType.EXPENSE, iconKey = "transport"),
+        BusinessCategoryEntity(id = 5, name = "Utilities", nameUrdu = "یوٹیلٹیز", type = BusinessCategoryType.EXPENSE, iconKey = "utilities"),
+        BusinessCategoryEntity(id = 6, name = "Maintenance", nameUrdu = "مرمت و دیکھ بھال", type = BusinessCategoryType.EXPENSE, iconKey = "maintenance"),
+        BusinessCategoryEntity(id = 7, name = "Packaging", nameUrdu = "پیکجنگ", type = BusinessCategoryType.EXPENSE, iconKey = "packaging"),
+        BusinessCategoryEntity(id = 8, name = "Other Expenses", nameUrdu = "دیگر اخراجات", type = BusinessCategoryType.EXPENSE, iconKey = "other"),
+        BusinessCategoryEntity(id = 9, name = "Food", nameUrdu = "کھانا پینا", type = BusinessCategoryType.EXPENSE, iconKey = "food"),
+        BusinessCategoryEntity(id = 10, name = "Shopping", nameUrdu = "خریداری", type = BusinessCategoryType.EXPENSE, iconKey = "shopping"),
     )
 
     val incomeCategories = listOf(
-        BusinessCategoryEntity(id = 101, name = "Commission", nameUrdu = "کمیشن", type = BusinessCategoryType.INCOME),
-        BusinessCategoryEntity(id = 102, name = "Service Fee", nameUrdu = "سروس فیس", type = BusinessCategoryType.INCOME),
-        BusinessCategoryEntity(id = 103, name = "Scrap / Byproduct", nameUrdu = "اسکریپ / اضافی آمدنی", type = BusinessCategoryType.INCOME),
-        BusinessCategoryEntity(id = 104, name = "Rental Income", nameUrdu = "کرایہ آمدنی", type = BusinessCategoryType.INCOME),
-        BusinessCategoryEntity(id = 105, name = "Other Business Income", nameUrdu = "دیگر کاروباری آمدنی", type = BusinessCategoryType.INCOME),
+        BusinessCategoryEntity(id = 101, name = "Commission", nameUrdu = "کمیشن", type = BusinessCategoryType.INCOME, iconKey = "commission"),
+        BusinessCategoryEntity(id = 102, name = "Service Fee", nameUrdu = "سروس فیس", type = BusinessCategoryType.INCOME, iconKey = "service"),
+        BusinessCategoryEntity(id = 103, name = "Scrap / Byproduct", nameUrdu = "اسکریپ / اضافی آمدنی", type = BusinessCategoryType.INCOME, iconKey = "scrap"),
+        BusinessCategoryEntity(id = 104, name = "Rental Income", nameUrdu = "کرایہ آمدنی", type = BusinessCategoryType.INCOME, iconKey = "home"),
+        BusinessCategoryEntity(id = 105, name = "Other Business Income", nameUrdu = "دیگر کاروباری آمدنی", type = BusinessCategoryType.INCOME, iconKey = "other"),
     )
 
     val allDefaultCategories = expenseCategories + incomeCategories

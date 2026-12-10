@@ -16,6 +16,8 @@ import com.example.business.db.CustomerEntity
 import com.example.business.db.CustomerPaymentEntity
 import com.example.business.db.InvoiceStatus
 import com.example.business.db.PurchaseEntity
+import com.example.business.db.PurchaseItemEntity
+import com.example.business.db.PurchaseUnit
 import com.example.business.db.SaleEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
@@ -34,16 +36,17 @@ data class BusinessBackupSummary(
 )
 
 /**
- * Isolated Business backup & restore manager (`backupScope = "BUSINESS"`).
- * Future-ready for Google Drive automatic sync via explicit backup scope, schemaVersion,
- * and non-destructive entity ID remapping, completely decoupled from Personal Finance.
+ * Business backup serializer/deserializer supporting schema v2 (purchaseItems, receiptUri,
+ * category iconKey, enhanced audit history) and receipt URI remapping during unified restore.
  */
 class BusinessBackupManager(private val db: BusinessDatabase) {
 
-    suspend fun exportBusinessJson(): String {
+    suspend fun exportBusinessJson(): String = exportBusinessJsonObject().toString(2)
+
+    suspend fun exportBusinessJsonObject(): JSONObject {
         val root = JSONObject()
         root.put("backupScope", "BUSINESS")
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 2)
         root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
@@ -110,6 +113,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("name", cat.name)
                     put("nameUrdu", cat.nameUrdu)
                     put("type", cat.type.name)
+                    put("iconKey", cat.iconKey)
                     put("isCustom", cat.isCustom)
                 })
             }
@@ -174,9 +178,26 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("paidMinor", p.paidMinor)
                     put("status", p.status.name)
                     put("paymentMethod", p.paymentMethod)
+                    put("receiptUri", p.receiptUri ?: JSONObject.NULL)
                     put("note", p.note)
                     put("isVoided", p.isVoided)
                     put("createdAt", p.createdAt)
+                })
+            }
+        })
+
+        root.put("purchaseItems", JSONArray().apply {
+            db.purchaseDao().getAllItemsOnce().forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id)
+                    put("businessId", item.businessId)
+                    put("purchaseId", item.purchaseId)
+                    put("productName", item.productName)
+                    put("quantity", item.quantity)
+                    put("unit", item.unit)
+                    put("unitPriceMinor", item.unitPriceMinor)
+                    put("lineTotalMinor", item.lineTotalMinor)
+                    put("sortOrder", item.sortOrder)
                 })
             }
         })
@@ -260,6 +281,9 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("entityId", a.entityId)
                     put("action", a.action)
                     put("summary", a.summary)
+                    put("reason", a.reason)
+                    put("previousValues", a.previousValues)
+                    put("updatedValues", a.updatedValues)
                     put("previousAmountMinor", a.previousAmountMinor ?: JSONObject.NULL)
                     put("newAmountMinor", a.newAmountMinor ?: JSONObject.NULL)
                     put("timestamp", a.timestamp)
@@ -267,7 +291,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
             }
         })
 
-        return root.toString(2)
+        return root
     }
 
     suspend fun exportEncrypted(passphrase: String): String {
@@ -280,12 +304,24 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
         return importBusinessJson(json, replaceExisting)
     }
 
-    suspend fun importBusinessJson(jsonString: String, replaceExisting: Boolean): BusinessBackupSummary {
+    suspend fun importBusinessJson(
+        jsonString: String,
+        replaceExisting: Boolean,
+        uriRemap: Map<String, String> = emptyMap(),
+    ): BusinessBackupSummary {
         val root = JSONObject(jsonString)
+        return importBusinessJsonObject(root, replaceExisting, uriRemap)
+    }
+
+    suspend fun importBusinessJsonObject(
+        root: JSONObject,
+        replaceExisting: Boolean,
+        uriRemap: Map<String, String> = emptyMap(),
+    ): BusinessBackupSummary {
         val scope = root.optString("backupScope", "")
-        require(scope == "BUSINESS") {
+        require(scope == "BUSINESS" || scope == "UNIFIED_AADI_ERP") {
             if (scope == "PERSONAL" || root.has("familyMembers")) {
-                "This file is a Personal Finance backup. Restore it inside Personal Settings instead."
+                "This file is a Personal Finance backup. Restore it via Data Transfer."
             } else {
                 "Invalid Business backup file"
             }
@@ -415,6 +451,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                             name = name,
                             nameUrdu = o.optString("nameUrdu", name),
                             type = type,
+                            iconKey = o.optString("iconKey", "category"),
                             isCustom = o.optBoolean("isCustom", false)
                         )
                     )
@@ -483,6 +520,8 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                 val invNo = o.getString("invoiceNumber")
                 if (!replaceExisting && invNo in existingPurNos) continue
                 val mappedSupId = supMap[o.getLong("supplierId")] ?: continue
+                val rawReceipt = if (o.isNull("receiptUri")) null else o.optString("receiptUri").takeIf { it.isNotBlank() }
+                val remappedReceipt = rawReceipt?.let { uriRemap[it] ?: it }
                 val newId = db.purchaseDao().insert(
                     PurchaseEntity(
                         invoiceNumber = invNo,
@@ -497,6 +536,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                         paidMinor = o.optLong("paidMinor", 0L),
                         status = runCatching { InvoiceStatus.valueOf(o.optString("status")) }.getOrDefault(InvoiceStatus.UNPAID),
                         paymentMethod = o.optString("paymentMethod", "Cash"),
+                        receiptUri = remappedReceipt,
                         note = o.optString("note", ""),
                         isVoided = o.optBoolean("isVoided", false),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
@@ -505,6 +545,27 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                 purMap[oldId] = newId
                 existingPurNos.add(invNo)
                 purchasesCount++
+            }
+
+            val itemsArr = root.optJSONArray("purchaseItems") ?: JSONArray()
+            val itemsToInsert = mutableListOf<PurchaseItemEntity>()
+            for (i in 0 until itemsArr.length()) {
+                val o = itemsArr.getJSONObject(i)
+                val mappedPurchaseId = purMap[o.getLong("purchaseId")] ?: continue
+                itemsToInsert.add(
+                    PurchaseItemEntity(
+                        purchaseId = mappedPurchaseId,
+                        productName = o.optString("productName", "Product"),
+                        quantity = o.optDouble("quantity", 1.0),
+                        unit = o.optString("unit", PurchaseUnit.PIECE.labelEn),
+                        unitPriceMinor = o.optLong("unitPriceMinor", 0L),
+                        lineTotalMinor = o.optLong("lineTotalMinor", 0L),
+                        sortOrder = o.optInt("sortOrder", i),
+                    )
+                )
+            }
+            if (itemsToInsert.isNotEmpty()) {
+                db.purchaseDao().insertItems(itemsToInsert)
             }
 
             val ledgerMap = mutableMapOf<Long, Long>()
@@ -530,6 +591,8 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     null -> null
                 }
 
+                val rawReceipt = if (o.isNull("receiptUri")) null else o.optString("receiptUri").takeIf { it.isNotBlank() }
+                val remappedReceipt = rawReceipt?.let { uriRemap[it] ?: it }
                 val newId = db.ledgerDao().insert(
                     BusinessLedgerEntryEntity(
                         timestamp = ts,
@@ -547,7 +610,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                         debitMinor = o.optLong("debitMinor", 0L),
                         creditMinor = o.optLong("creditMinor", 0L),
                         cogsMinor = o.optLong("cogsMinor", 0L),
-                        receiptUri = if (o.isNull("receiptUri")) null else o.optString("receiptUri").takeIf { it.isNotBlank() },
+                        receiptUri = remappedReceipt,
                         reference = o.optString("reference", ""),
                         paymentMethod = o.optString("paymentMethod", ""),
                         isVoided = o.optBoolean("isVoided", false),
@@ -620,6 +683,9 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                             entityId = o.optLong("entityId", 0L),
                             action = o.optString("action", "RESTORE"),
                             summary = o.optString("summary", ""),
+                            reason = o.optString("reason", ""),
+                            previousValues = o.optString("previousValues", ""),
+                            updatedValues = o.optString("updatedValues", ""),
                             previousAmountMinor = if (o.isNull("previousAmountMinor")) null else o.optLong("previousAmountMinor"),
                             newAmountMinor = if (o.isNull("newAmountMinor")) null else o.optLong("newAmountMinor"),
                             timestamp = o.optLong("timestamp", System.currentTimeMillis())

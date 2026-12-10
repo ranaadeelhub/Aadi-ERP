@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.CustomerEntity
 import com.example.business.db.SupplierEntity
+import com.example.business.repo.BusinessAnalytics
 import com.example.business.ui.BusinessUiState
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EmptyStateCard
@@ -75,6 +77,7 @@ fun BusinessPartiesScreen(
     onToggleArchiveAccount: (BusinessAccountEntity) -> Unit,
     onTransferAccounts: () -> Unit,
     onAdjustAccountBalance: (BusinessAccountEntity) -> Unit,
+    onOpenAccountHistory: (BusinessAccountEntity) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -86,6 +89,15 @@ fun BusinessPartiesScreen(
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var searchQuery by remember { mutableStateOf("") }
     val q = searchQuery.trim()
+
+    val allocationsById = remember(state.accounts, state.unifiedLedger, state.accountBalances, state.reports) {
+        val list = state.reports?.accountAllocations ?: BusinessAnalytics.computeAccountAllocations(
+            state.accounts,
+            state.unifiedLedger.map { it.entry },
+            state.accountBalances
+        )
+        list.associateBy { it.account.id }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -328,14 +340,22 @@ fun BusinessPartiesScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text("Total Business Cash & Bank", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (isUrdu) "کل دستیاب کاروباری رقم" else "Available Across Business Accounts",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Text(
                                         MoneyFormat.format(state.dashboard.totalLiquidBalanceMinor, currency),
                                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Text("Completely isolated from Personal accounts", style = MaterialTheme.typography.labelSmall, color = fin.income)
+                                    Text(
+                                        if (isUrdu) "اندرونی منتقلی آمدنی یا خرچ میں شمار نہیں ہوتی" else "Transfers between accounts never count as income or expense",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 OutlinedButton(onClick = onTransferAccounts, modifier = Modifier.testTag("business_accounts_transfer_button")) {
                                     Icon(Icons.AutoMirrored.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -347,11 +367,16 @@ fun BusinessPartiesScreen(
                     }
 
                     items(state.accounts, key = { it.id }) { acc ->
-                        val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+                        val alloc = allocationsById[acc.id]
+                        val bal = alloc?.currentBalanceMinor ?: state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+                        val received = alloc?.totalReceivedMinor ?: 0L
+                        val paid = alloc?.totalPaidMinor ?: 0L
+
                         GlassCard(
                             cornerRadius = 18.dp,
                             contentPadding = 14.dp,
                             secondary = acc.isArchived,
+                            onClick = { onOpenAccountHistory(acc) },
                             modifier = Modifier.testTag("business_account_card_${acc.id}")
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -374,12 +399,27 @@ fun BusinessPartiesScreen(
                                     color = if (bal >= 0L) fin.income else fin.expense
                                 )
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = (if (isUrdu) "موصول: " else "Received: ") + MoneyFormat.format(received, currency) +
+                                    (if (isUrdu) " • ادائیگی/خرچ: " else " • Paid: ") + MoneyFormat.format(paid, currency),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = { onOpenAccountHistory(acc) },
+                                    modifier = Modifier.weight(1f).testTag("business_account_history_${acc.id}")
+                                ) {
+                                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isUrdu) "ہسٹری" else "History", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                                 OutlinedButton(onClick = { onAdjustAccountBalance(acc) }, modifier = Modifier.weight(1f)) {
                                     Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(bStr.quickAdjustment)
+                                    Text(bStr.quickAdjustment, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = { onAddOrEditAccount(acc) }) {
                                     Icon(Icons.Outlined.Edit, contentDescription = "Edit business account")

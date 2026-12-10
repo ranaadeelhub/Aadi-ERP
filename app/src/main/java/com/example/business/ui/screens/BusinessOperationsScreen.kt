@@ -1,5 +1,6 @@
 package com.example.business.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,16 +18,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AssignmentReturn
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -43,6 +45,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +57,8 @@ import com.example.business.db.InvoiceStatus
 import com.example.business.db.PurchaseEntity
 import com.example.business.db.SaleEntity
 import com.example.business.ui.BusinessUiState
+import com.example.business.ui.components.ReceiptThumbnailBadge
+import com.example.business.ui.components.businessCategoryIcon
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
@@ -80,6 +86,11 @@ fun BusinessOperationsScreen(
     onPayPurchase: (PurchaseEntity) -> Unit,
     onEditLedgerEntry: (BusinessLedgerEntryEntity) -> Unit,
     onVoidLedgerEntry: (BusinessLedgerEntryEntity) -> Unit,
+    onEditPurchase: (PurchaseEntity) -> Unit = {},
+    onDeletePurchase: (PurchaseEntity) -> Unit = {},
+    onRestorePurchase: (Long) -> Unit = {},
+    onRestoreLedgerEntry: (Long) -> Unit = {},
+    onViewReceipt: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -252,13 +263,17 @@ fun BusinessOperationsScreen(
 
                 BusinessOperationsTab.PURCHASES -> {
                     val list = state.purchases.filter { !it.isVoided }.filter {
+                        val itemsText = state.purchaseItemsByPurchaseId[it.id].orEmpty().joinToString(" ") { item -> item.productName }
                         q.isBlank() || it.invoiceNumber.contains(q, true) ||
-                            it.supplierNameSnapshot.contains(q, true) || it.description.contains(q, true)
+                            it.supplierNameSnapshot.contains(q, true) ||
+                            it.description.contains(q, true) ||
+                            itemsText.contains(q, true)
                     }
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.newPurchase) }
                     } else {
                         items(list, key = { it.id }) { p ->
+                            val items = state.purchaseItemsByPurchaseId[p.id].orEmpty()
                             val due = (p.totalAmountMinor - p.paidMinor).coerceAtLeast(0L)
                             val statusColor = when (p.status) {
                                 InvoiceStatus.PAID -> fin.income
@@ -266,12 +281,23 @@ fun BusinessOperationsScreen(
                                 InvoiceStatus.UNPAID -> fin.expense
                             }
                             GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp, modifier = Modifier.testTag("purchase_card_${p.id}")) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${p.invoiceNumber} • ${p.supplierNameSnapshot}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text(p.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (p.note.isNotBlank()) {
+                                            Text(p.note, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                         Text(DateFormatUtil.formatDateTime(p.purchaseDateMillis, isUrdu), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    if (!p.receiptUri.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        ReceiptThumbnailBadge(
+                                            receiptUri = p.receiptUri,
+                                            onClick = { onViewReceipt(p.receiptUri) },
+                                            size = 44.dp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             MoneyFormat.format(p.totalAmountMinor, currency),
@@ -288,19 +314,68 @@ fun BusinessOperationsScreen(
                                         }
                                     }
                                 }
+
+                                if (items.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    items.forEach { item ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "• ${item.productName} (${trimQtyShort(item.quantity)} ${item.unit} × ${MoneyFormat.minorToEditString(item.unitPriceMinor)})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = MoneyFormat.format(item.lineTotalMinor, currency),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(p.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Paid: ${MoneyFormat.format(p.paidMinor, currency)} • Payable: ${MoneyFormat.format(due, currency)}" +
-                                        (if (p.additionalExpenseMinor > 0L) " • Extra Exp: ${MoneyFormat.format(p.additionalExpenseMinor, currency)}" else ""),
+                                        (if (p.additionalExpenseMinor > 0L) " • Extra: ${MoneyFormat.format(p.additionalExpenseMinor, currency)}" else ""),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (due > 0L) fin.expense else fin.income
                                 )
-                                if (due > 0L) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(onClick = { onPayPurchase(p) }, modifier = Modifier.fillMaxWidth()) {
-                                        Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(bStr.paySupplier)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (due > 0L) {
+                                        OutlinedButton(onClick = { onPayPurchase(p) }, modifier = Modifier.weight(1f)) {
+                                            Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(bStr.paySupplier, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                    IconButton(
+                                        onClick = { onEditPurchase(p) },
+                                        modifier = Modifier.testTag("edit_purchase_${p.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = "Edit purchase")
+                                    }
+                                    IconButton(
+                                        onClick = { onDeletePurchase(p) },
+                                        modifier = Modifier.testTag("delete_purchase_${p.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete purchase", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -310,21 +385,59 @@ fun BusinessOperationsScreen(
 
                 BusinessOperationsTab.EXPENSES -> {
                     val list = state.unifiedLedger.filter { !it.entry.isVoided && it.entry.type == BusinessLedgerType.BUSINESS_EXPENSE }
-                        .filter { q.isBlank() || it.entry.description.contains(q, true) || it.accountName.contains(q, true) }
+                        .filter {
+                            val cat = it.entry.categoryId?.let { id -> categoryMap[id] }
+                            q.isBlank() || it.entry.description.contains(q, true) ||
+                                it.accountName.contains(q, true) ||
+                                (cat?.name?.contains(q, true) == true)
+                        }
+                    val totalMatchingExpenses = list.sumOf { it.entry.amountMinor }
+
+                    item {
+                        GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp, modifier = Modifier.testTag("expenses_total_card")) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = if (isUrdu) "کل کاروباری اخراجات" else bStr.totalBusinessExpenses,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${list.size} ${if (isUrdu) "اندراجات" else "entries"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = MoneyFormat.format(totalMatchingExpenses, currency),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                    color = fin.expense
+                                )
+                            }
+                        }
+                    }
+
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.quickExpense) }
                     } else {
                         items(list, key = { it.entry.id }) { row ->
                             val e = row.entry
                             val cat = e.categoryId?.let { categoryMap[it] }
+                            val icon = businessCategoryIcon(cat?.iconKey ?: "other", cat?.name ?: "")
                             LedgerEntryCard(
                                 entry = e,
                                 accountLabel = row.accountName,
                                 categoryLabel = cat?.let { if (isUrdu) it.nameUrdu else it.name } ?: "Expense",
+                                leadingIcon = icon,
                                 runningBalanceMinor = row.runningCashBalanceMinor,
                                 currency = currency,
                                 isUrdu = isUrdu,
                                 accentColor = fin.expense,
+                                onViewReceipt = onViewReceipt,
                                 onEdit = { onEditLedgerEntry(e) },
                                 onVoid = { onVoidLedgerEntry(e) }
                             )
@@ -341,14 +454,17 @@ fun BusinessOperationsScreen(
                         items(list, key = { it.entry.id }) { row ->
                             val e = row.entry
                             val cat = e.categoryId?.let { categoryMap[it] }
+                            val icon = businessCategoryIcon(cat?.iconKey ?: "commission", cat?.name ?: "")
                             LedgerEntryCard(
                                 entry = e,
                                 accountLabel = row.accountName,
                                 categoryLabel = cat?.let { if (isUrdu) it.nameUrdu else it.name } ?: "Business Income",
+                                leadingIcon = icon,
                                 runningBalanceMinor = row.runningCashBalanceMinor,
                                 currency = currency,
                                 isUrdu = isUrdu,
                                 accentColor = fin.income,
+                                onViewReceipt = onViewReceipt,
                                 onEdit = { onEditLedgerEntry(e) },
                                 onVoid = { onVoidLedgerEntry(e) }
                             )
@@ -379,10 +495,12 @@ fun BusinessOperationsScreen(
                                 entry = e,
                                 accountLabel = if (row.toAccountName != null) "${row.accountName} -> ${row.toAccountName}" else row.accountName,
                                 categoryLabel = if (isUrdu) e.type.labelUr else e.type.labelEn,
+                                leadingIcon = null,
                                 runningBalanceMinor = row.runningCashBalanceMinor,
                                 currency = currency,
                                 isUrdu = isUrdu,
                                 accentColor = typeColor,
+                                onViewReceipt = onViewReceipt,
                                 onEdit = { onEditLedgerEntry(e) },
                                 onVoid = { onVoidLedgerEntry(e) }
                             )
@@ -392,25 +510,73 @@ fun BusinessOperationsScreen(
 
                 BusinessOperationsTab.AUDIT -> {
                     val list = state.auditLog.filter {
-                        q.isBlank() || it.summary.contains(q, true) || it.action.contains(q, true) || it.entityType.contains(q, true)
+                        q.isBlank() || it.summary.contains(q, true) || it.action.contains(q, true) ||
+                            it.entityType.contains(q, true) || it.reason.contains(q, true)
                     }
                     if (list.isEmpty()) {
-                        item { EmptyStateCard(title = "No audit events yet", subtitle = "All Business creates, edits, adjustments and voids are logged here.") }
+                        item { EmptyStateCard(title = "No audit events yet", subtitle = "All Business creates, edits, adjustments and deletions with reasons are logged here.") }
                     } else {
                         items(list, key = { it.id }) { audit ->
-                            GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            val canRestorePurchase = audit.entityType == "PURCHASE" &&
+                                (audit.action == "DELETE" || audit.action == "VOID") &&
+                                state.purchases.any { it.id == audit.entityId && it.isVoided }
+                            val canRestoreLedger = audit.entityType != "PURCHASE" &&
+                                (audit.action == "DELETE" || audit.action == "VOID") &&
+                                state.unifiedLedger.any { it.entry.id == audit.entityId && it.entry.isVoided }
+
+                            GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp, modifier = Modifier.testTag("audit_card_${audit.id}")) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${audit.action} • ${audit.entityType}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        "${audit.action} • ${audit.entityType}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (audit.action == "DELETE" || audit.action == "VOID") fin.expense else MaterialTheme.colorScheme.primary
+                                    )
                                     Text(DateFormatUtil.formatDateTime(audit.timestamp, isUrdu), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(audit.summary, style = MaterialTheme.typography.bodySmall)
+                                Text(audit.summary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                if (audit.reason.isNotBlank()) {
+                                    Text(
+                                        text = "Reason: ${audit.reason}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = fin.warning
+                                    )
+                                }
+                                if (audit.previousValues.isNotBlank()) {
+                                    Text(
+                                        text = "Previous: ${audit.previousValues}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (audit.updatedValues.isNotBlank()) {
+                                    Text(
+                                        text = "Updated: ${audit.updatedValues}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 if (audit.previousAmountMinor != null || audit.newAmountMinor != null) {
                                     Text(
                                         text = "${audit.previousAmountMinor?.let { MoneyFormat.format(it, currency) } ?: "-"} -> ${audit.newAmountMinor?.let { MoneyFormat.format(it, currency) } ?: "-"}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                if (canRestorePurchase || canRestoreLedger) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (canRestorePurchase) onRestorePurchase(audit.entityId)
+                                            else onRestoreLedgerEntry(audit.entityId)
+                                        },
+                                        modifier = Modifier.testTag("audit_restore_${audit.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isUrdu) "ریکارڈ بحال کریں" else "Restore Record")
+                                    }
                                 }
                             }
                         }
@@ -426,10 +592,12 @@ private fun LedgerEntryCard(
     entry: BusinessLedgerEntryEntity,
     accountLabel: String,
     categoryLabel: String,
+    leadingIcon: ImageVector?,
     runningBalanceMinor: Long,
     currency: String,
     isUrdu: Boolean,
     accentColor: androidx.compose.ui.graphics.Color,
+    onViewReceipt: (String) -> Unit,
     onEdit: () -> Unit,
     onVoid: () -> Unit,
 ) {
@@ -440,32 +608,45 @@ private fun LedgerEntryCard(
         modifier = Modifier.testTag("ledger_entry_card_${entry.id}")
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.description,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "$categoryLabel • $accountLabel",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (entry.partyName.isNotBlank()) {
+            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                if (leadingIcon != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(leadingIcon, contentDescription = categoryLabel, tint = accentColor, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = entry.partyName,
+                        text = entry.description,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$categoryLabel • $accountLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (entry.partyName.isNotBlank()) {
+                        Text(
+                            text = entry.partyName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = DateFormatUtil.formatDateTime(entry.timestamp, isUrdu),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = DateFormatUtil.formatDateTime(entry.timestamp, isUrdu),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -479,28 +660,30 @@ private fun LedgerEntryCard(
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!entry.receiptUri.isNullOrBlank()) {
-                        Icon(Icons.Outlined.AttachFile, contentDescription = "Receipt attached", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        ReceiptThumbnailBadge(
+                            receiptUri = entry.receiptUri,
+                            onClick = { onViewReceipt(entry.receiptUri) },
+                            size = 34.dp
+                        )
                     }
                     if (!entry.isVoided) {
                         IconButton(onClick = onEdit, modifier = Modifier.size(34.dp).testTag("edit_ledger_${entry.id}")) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Edit entry", modifier = Modifier.size(17.dp))
                         }
                         IconButton(onClick = onVoid, modifier = Modifier.size(34.dp).testTag("void_ledger_${entry.id}")) {
-                            Icon(Icons.Outlined.Block, contentDescription = "Void entry", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete entry", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
             }
         }
-        if (entry.debitMinor > 0L || entry.creditMinor > 0L) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Debit: ${MoneyFormat.format(entry.debitMinor, currency)}   |   Credit: ${MoneyFormat.format(entry.creditMinor, currency)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
+}
+
+private fun trimQtyShort(qty: Double): String {
+    val longVal = qty.toLong()
+    return if (qty == longVal.toDouble()) longVal.toString() else qty.toString()
 }

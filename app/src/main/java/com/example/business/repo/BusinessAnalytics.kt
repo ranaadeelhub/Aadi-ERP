@@ -94,7 +94,6 @@ data class DailySalesRow(
     val returnsMinor: Long,
     val netSalesMinor: Long,
     val collectedMinor: Long,
-    val cogsMinor: Long,
 )
 
 data class MonthlySalesRow(
@@ -105,16 +104,34 @@ data class MonthlySalesRow(
     val returnsMinor: Long,
     val netSalesMinor: Long,
     val collectedMinor: Long,
-    val cogsMinor: Long,
 )
 
 data class ExpenseCategoryBreakdownRow(
     val categoryId: Long?,
     val nameEn: String,
     val nameUr: String,
+    val iconKey: String,
     val amountMinor: Long,
     val count: Int,
     val sharePercent: Int,
+)
+
+data class AccountAllocationSummary(
+    val account: BusinessAccountEntity,
+    val currentBalanceMinor: Long,
+    val totalReceivedMinor: Long,
+    val totalPaidMinor: Long,
+    val transfersInMinor: Long,
+    val transfersOutMinor: Long,
+)
+
+data class AccountHistoryItem(
+    val entry: BusinessLedgerEntryEntity,
+    val movementLabelEn: String,
+    val movementLabelUr: String,
+    val sourceOrDestination: String,
+    val signedAmountMinor: Long,
+    val isTransfer: Boolean,
 )
 
 data class BusinessCashFlowReport(
@@ -131,25 +148,15 @@ data class BusinessCashFlowReport(
     val internalTransfersVolumeMinor: Long,
 )
 
-data class BusinessProfitAndLossReport(
-    val grossSalesMinor: Long,
-    val salesReturnsMinor: Long,
-    val netSalesMinor: Long,
-    val otherIncomeMinor: Long,
-    val totalRevenueMinor: Long,
-    val cogsMinor: Long,
-    val grossProfitMinor: Long,
-    val operatingExpensesMinor: Long,
-    val accrualNetProfitMinor: Long,
-    val netCashFlowMinor: Long,
-    val accrualVsCashDeltaMinor: Long,
-)
-
 data class BusinessFinancialReports(
     val periodStartMillis: Long,
     val periodEndMillis: Long,
     val dailySales: List<DailySalesRow>,
     val monthlySales: List<MonthlySalesRow>,
+    val grossSalesMinor: Long,
+    val salesReturnsMinor: Long,
+    val netSalesMinor: Long,
+    val otherIncomeMinor: Long,
     val purchaseCount: Int,
     val purchaseGoodsSubtotalMinor: Long,
     val purchaseAdditionalExpensesMinor: Long,
@@ -159,12 +166,14 @@ data class BusinessFinancialReports(
     val periodPurchases: List<PurchaseEntity>,
     val expenseBreakdown: List<ExpenseCategoryBreakdownRow>,
     val totalExpensesMinor: Long,
+    val totalInvestedSpentMinor: Long,
     val receivables: List<CustomerSummary>,
     val totalReceivablesMinor: Long,
     val payables: List<SupplierSummary>,
     val totalPayablesMinor: Long,
+    val accountAllocations: List<AccountAllocationSummary>,
+    val totalAvailableBalanceMinor: Long,
     val cashFlow: BusinessCashFlowReport,
-    val profitAndLoss: BusinessProfitAndLossReport,
 )
 
 data class BusinessDashboardMetrics(
@@ -173,9 +182,11 @@ data class BusinessDashboardMetrics(
     val periodSalesMinor: Long,
     val periodOtherIncomeMinor: Long,
     val periodTotalIncomeMinor: Long,
+    val periodPurchasesMinor: Long,
     val periodExpensesMinor: Long,
-    val periodCogsMinor: Long,
-    val periodNetProfitMinor: Long,
+    val totalInvestedSpentMinor: Long,
+    val totalMoneyReceivedMinor: Long,
+    val totalMoneyPaidMinor: Long,
     val periodCashFlowMinor: Long,
     val customerReceivablesMinor: Long,
     val supplierPayablesMinor: Long,
@@ -286,6 +297,151 @@ object BusinessAnalytics {
             }
         }
         return map
+    }
+
+    fun computeAccountAllocations(
+        accounts: List<BusinessAccountEntity>,
+        ledgerEntries: List<BusinessLedgerEntryEntity>,
+        balances: Map<Long, Long> = computeAccountBalances(accounts, ledgerEntries),
+    ): List<AccountAllocationSummary> {
+        val activeEntries = ledgerEntries.filter { !it.isVoided }
+        return accounts.map { acc ->
+            var received = 0L
+            var paid = 0L
+            var xferIn = 0L
+            var xferOut = 0L
+
+            for (entry in activeEntries) {
+                when (entry.type) {
+                    BusinessLedgerType.CUSTOMER_PAYMENT,
+                    BusinessLedgerType.OTHER_INCOME -> {
+                        if (entry.accountId == acc.id) received += entry.amountMinor
+                    }
+                    BusinessLedgerType.BALANCE_ADJUSTMENT -> {
+                        if (entry.accountId == acc.id) {
+                            if (entry.amountMinor >= 0L) received += entry.amountMinor
+                            else paid += -entry.amountMinor
+                        }
+                    }
+                    BusinessLedgerType.SUPPLIER_PAYMENT,
+                    BusinessLedgerType.BUSINESS_EXPENSE -> {
+                        if (entry.accountId == acc.id) paid += entry.amountMinor
+                    }
+                    BusinessLedgerType.SALE_RETURN -> {
+                        if (entry.accountId == acc.id && entry.debitMinor > 0L) {
+                            paid += entry.debitMinor
+                        }
+                    }
+                    BusinessLedgerType.ACCOUNT_TRANSFER -> {
+                        if (entry.accountId == acc.id) xferOut += entry.amountMinor
+                        if (entry.toAccountId == acc.id) xferIn += entry.amountMinor
+                    }
+                    BusinessLedgerType.SALE_INVOICE,
+                    BusinessLedgerType.PURCHASE_INVOICE -> Unit
+                }
+            }
+
+            AccountAllocationSummary(
+                account = acc,
+                currentBalanceMinor = balances[acc.id] ?: acc.openingBalanceMinor,
+                totalReceivedMinor = received,
+                totalPaidMinor = paid,
+                transfersInMinor = xferIn,
+                transfersOutMinor = xferOut,
+            )
+        }
+    }
+
+    fun computeAccountHistory(
+        accountId: Long,
+        accounts: List<BusinessAccountEntity>,
+        categories: List<BusinessCategoryEntity>,
+        ledgerEntries: List<BusinessLedgerEntryEntity>,
+    ): List<AccountHistoryItem> {
+        val accMap = accounts.associateBy { it.id }
+        val catMap = categories.associateBy { it.id }
+        return ledgerEntries
+            .filter { !it.isVoided && (it.accountId == accountId || it.toAccountId == accountId) }
+            .sortedWith(compareByDescending<BusinessLedgerEntryEntity> { it.timestamp }.thenByDescending { it.id })
+            .mapNotNull { entry ->
+                when (entry.type) {
+                    BusinessLedgerType.CUSTOMER_PAYMENT -> AccountHistoryItem(
+                        entry = entry,
+                        movementLabelEn = "Money Received",
+                        movementLabelUr = "رقم موصول",
+                        sourceOrDestination = entry.partyName.ifBlank { entry.description },
+                        signedAmountMinor = entry.amountMinor,
+                        isTransfer = false,
+                    )
+                    BusinessLedgerType.OTHER_INCOME -> {
+                        val cat = entry.categoryId?.let { catMap[it]?.name } ?: "Business Income"
+                        AccountHistoryItem(
+                            entry = entry,
+                            movementLabelEn = "Money Received ($cat)",
+                            movementLabelUr = "آمدنی ($cat)",
+                            sourceOrDestination = entry.description,
+                            signedAmountMinor = entry.amountMinor,
+                            isTransfer = false,
+                        )
+                    }
+                    BusinessLedgerType.SUPPLIER_PAYMENT -> AccountHistoryItem(
+                        entry = entry,
+                        movementLabelEn = "Paid to Supplier",
+                        movementLabelUr = "سپلائر ادائیگی",
+                        sourceOrDestination = entry.partyName.ifBlank { entry.description },
+                        signedAmountMinor = -entry.amountMinor,
+                        isTransfer = false,
+                    )
+                    BusinessLedgerType.BUSINESS_EXPENSE -> {
+                        val cat = entry.categoryId?.let { catMap[it]?.name } ?: "Expense"
+                        AccountHistoryItem(
+                            entry = entry,
+                            movementLabelEn = "Spent ($cat)",
+                            movementLabelUr = "خرچ ($cat)",
+                            sourceOrDestination = entry.description,
+                            signedAmountMinor = -entry.amountMinor,
+                            isTransfer = false,
+                        )
+                    }
+                    BusinessLedgerType.SALE_RETURN -> {
+                        if (entry.debitMinor <= 0L) null
+                        else AccountHistoryItem(
+                            entry = entry,
+                            movementLabelEn = "Cash Refund",
+                            movementLabelUr = "نقد واپسی",
+                            sourceOrDestination = entry.partyName.ifBlank { entry.description },
+                            signedAmountMinor = -entry.debitMinor,
+                            isTransfer = false,
+                        )
+                    }
+                    BusinessLedgerType.ACCOUNT_TRANSFER -> {
+                        val isIncoming = entry.toAccountId == accountId
+                        val otherName = if (isIncoming) {
+                            accMap[entry.accountId]?.name ?: "Another Account"
+                        } else {
+                            accMap[entry.toAccountId]?.name ?: "Another Account"
+                        }
+                        AccountHistoryItem(
+                            entry = entry,
+                            movementLabelEn = if (isIncoming) "Transferred In" else "Transferred Out",
+                            movementLabelUr = if (isIncoming) "منتقلی موصول" else "منتقلی باہر",
+                            sourceOrDestination = if (isIncoming) "From $otherName" else "To $otherName",
+                            signedAmountMinor = if (isIncoming) entry.amountMinor else -entry.amountMinor,
+                            isTransfer = true,
+                        )
+                    }
+                    BusinessLedgerType.BALANCE_ADJUSTMENT -> AccountHistoryItem(
+                        entry = entry,
+                        movementLabelEn = if (entry.amountMinor >= 0L) "Balance Added" else "Withdrawn / Deducted",
+                        movementLabelUr = if (entry.amountMinor >= 0L) "بیلنس اضافہ" else "نقد نکلوایا / کٹوتی",
+                        sourceOrDestination = entry.description,
+                        signedAmountMinor = entry.amountMinor,
+                        isTransfer = false,
+                    )
+                    BusinessLedgerType.SALE_INVOICE,
+                    BusinessLedgerType.PURCHASE_INVOICE -> null
+                }
+            }
     }
 
     fun computeUnifiedLedgerRows(
@@ -632,7 +788,6 @@ object BusinessAnalytics {
         // 1. Daily Sales Report
         val dayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val dayLabelFmt = SimpleDateFormat("dd MMM yyyy", Locale.US)
-        val saleMapById = activeSales.associateBy { it.id }
 
         val salesByDay = periodSales.groupBy { dayKeyFmt.format(Date(it.saleDateMillis)) }
         val returnsByDay = periodReturns.groupBy { dayKeyFmt.format(Date(it.returnDateMillis)) }
@@ -652,7 +807,6 @@ object BusinessAnalytics {
                 returnsMinor = rets,
                 netSalesMinor = gross - rets,
                 collectedMinor = dSales.sumOf { it.paidMinor },
-                cogsMinor = dSales.sumOf { it.cogsMinor },
             )
         }
 
@@ -674,7 +828,6 @@ object BusinessAnalytics {
                 returnsMinor = rets,
                 netSalesMinor = gross - rets,
                 collectedMinor = mSales.sumOf { it.paidMinor },
-                cogsMinor = mSales.sumOf { it.cogsMinor },
             )
         }
 
@@ -699,6 +852,7 @@ object BusinessAnalytics {
                     categoryId = catId,
                     nameEn = cat?.name ?: "Other Expenses",
                     nameUr = cat?.nameUrdu ?: "دیگر اخراجات",
+                    iconKey = cat?.iconKey ?: "other",
                     amountMinor = amt,
                     count = list.size,
                     sharePercent = pct,
@@ -712,7 +866,7 @@ object BusinessAnalytics {
         val supplierSummaries = computeSupplierSummaries(suppliers, activePurchases, supplierPayments)
         val totalPayables = supplierSummaries.sumOf { it.outstandingPayableMinor.coerceAtLeast(0L) }
 
-        // 7. Cash Flow Report (Actual Money In vs Money Out in Period)
+        // 7. Cash Flow Report (Actual Money In vs Money Out in Period; internal transfers excluded)
         val customerCashIn = periodEntries
             .filter { it.type == BusinessLedgerType.CUSTOMER_PAYMENT }
             .sumOf { it.amountMinor }
@@ -753,43 +907,23 @@ object BusinessAnalytics {
             internalTransfersVolumeMinor = transferVolume,
         )
 
-        // 8. Accrual-Based Profit & Loss Report
         val grossSales = periodSales.sumOf { it.totalAmountMinor }
         val returnsTotal = periodReturns.sumOf { it.amountMinor }
         val netSales = grossSales - returnsTotal
-        val totalRevenue = netSales + otherIncomeCashIn
-        // Adjust COGS proportionally for returned sales if COGS was recorded, or keep recorded COGS on non-voided sales
-        val rawCogs = periodSales.sumOf { it.cogsMinor }
-        val returnedCogsDeduction = periodReturns.sumOf { ret ->
-            val origSale = saleMapById[ret.saleId]
-            if (origSale != null && origSale.totalAmountMinor > 0L && origSale.cogsMinor > 0L) {
-                val ratio = (ret.amountMinor.toDouble() / origSale.totalAmountMinor.toDouble()).coerceIn(0.0, 1.0)
-                (origSale.cogsMinor * ratio).toLong()
-            } else 0L
-        }
-        val netCogs = (rawCogs - returnedCogsDeduction).coerceAtLeast(0L)
-        val grossProfit = netSales - netCogs
-        val accrualNetProfit = totalRevenue - netCogs - totalExpenses
 
-        val pnlReport = BusinessProfitAndLossReport(
-            grossSalesMinor = grossSales,
-            salesReturnsMinor = returnsTotal,
-            netSalesMinor = netSales,
-            otherIncomeMinor = otherIncomeCashIn,
-            totalRevenueMinor = totalRevenue,
-            cogsMinor = netCogs,
-            grossProfitMinor = grossProfit,
-            operatingExpensesMinor = totalExpenses,
-            accrualNetProfitMinor = accrualNetProfit,
-            netCashFlowMinor = netCashFlow,
-            accrualVsCashDeltaMinor = accrualNetProfit - netCashFlow,
-        )
+        val balances = computeAccountBalances(accounts, activeEntries)
+        val accountAllocations = computeAccountAllocations(accounts, activeEntries, balances)
+        val totalAvailable = accountAllocations.filter { !it.account.isArchived }.sumOf { it.currentBalanceMinor }
 
         return BusinessFinancialReports(
             periodStartMillis = periodStartMillis,
             periodEndMillis = periodEndMillis,
             dailySales = dailyRows,
             monthlySales = monthlyRows,
+            grossSalesMinor = grossSales,
+            salesReturnsMinor = returnsTotal,
+            netSalesMinor = netSales,
+            otherIncomeMinor = otherIncomeCashIn,
             purchaseCount = periodPurchases.size,
             purchaseGoodsSubtotalMinor = purchaseSubtotal,
             purchaseAdditionalExpensesMinor = purchaseExtra,
@@ -799,12 +933,14 @@ object BusinessAnalytics {
             periodPurchases = periodPurchases,
             expenseBreakdown = expenseBreakdown,
             totalExpensesMinor = totalExpenses,
+            totalInvestedSpentMinor = purchaseTotal + totalExpenses,
             receivables = customerSummaries.filter { it.outstandingBalanceMinor != 0L }.sortedByDescending { it.outstandingBalanceMinor },
             totalReceivablesMinor = totalReceivables,
             payables = supplierSummaries.filter { it.outstandingPayableMinor != 0L }.sortedByDescending { it.outstandingPayableMinor },
             totalPayablesMinor = totalPayables,
+            accountAllocations = accountAllocations,
+            totalAvailableBalanceMinor = totalAvailable,
             cashFlow = cashFlowReport,
-            profitAndLoss = pnlReport,
         )
     }
 
@@ -833,17 +969,18 @@ object BusinessAnalytics {
             .filter { it.type != BusinessAccountType.CASH && it.type != BusinessAccountType.BANK }
             .sumOf { accountBalances[it.id] ?: 0L }
 
-        val pnl = reports.profitAndLoss
         return BusinessDashboardMetrics(
             todaySalesMinor = todayGross - todayRet,
             monthlySalesMinor = monthGross - monthRet,
-            periodSalesMinor = pnl.netSalesMinor,
-            periodOtherIncomeMinor = pnl.otherIncomeMinor,
-            periodTotalIncomeMinor = pnl.totalRevenueMinor,
-            periodExpensesMinor = pnl.operatingExpensesMinor,
-            periodCogsMinor = pnl.cogsMinor,
-            periodNetProfitMinor = pnl.accrualNetProfitMinor,
-            periodCashFlowMinor = pnl.netCashFlowMinor,
+            periodSalesMinor = reports.netSalesMinor,
+            periodOtherIncomeMinor = reports.otherIncomeMinor,
+            periodTotalIncomeMinor = reports.netSalesMinor + reports.otherIncomeMinor,
+            periodPurchasesMinor = reports.purchaseTotalMinor,
+            periodExpensesMinor = reports.totalExpensesMinor,
+            totalInvestedSpentMinor = reports.totalInvestedSpentMinor,
+            totalMoneyReceivedMinor = reports.cashFlow.totalCashInflowMinor,
+            totalMoneyPaidMinor = reports.cashFlow.totalCashOutflowMinor,
+            periodCashFlowMinor = reports.cashFlow.netCashFlowMinor,
             customerReceivablesMinor = reports.totalReceivablesMinor,
             supplierPayablesMinor = reports.totalPayablesMinor,
             cashBalanceMinor = cashBal,

@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 class BusinessConverters {
     @TypeConverter fun fromAccountType(v: BusinessAccountType): String = v.name
@@ -44,12 +46,13 @@ class BusinessConverters {
         SaleEntity::class,
         SaleReturnEntity::class,
         PurchaseEntity::class,
+        PurchaseItemEntity::class,
         CustomerPaymentEntity::class,
         SupplierPaymentEntity::class,
         BusinessLedgerEntryEntity::class,
         BusinessAuditLogEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(BusinessConverters::class)
@@ -68,6 +71,30 @@ abstract class BusinessDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: BusinessDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE business_categories ADD COLUMN iconKey TEXT NOT NULL DEFAULT 'category'")
+                db.execSQL("ALTER TABLE purchases ADD COLUMN receiptUri TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE business_audit_log ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE business_audit_log ADD COLUMN previousValues TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE business_audit_log ADD COLUMN updatedValues TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `purchase_items` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`businessId` INTEGER NOT NULL, " +
+                        "`purchaseId` INTEGER NOT NULL, " +
+                        "`productName` TEXT NOT NULL, " +
+                        "`quantity` REAL NOT NULL, " +
+                        "`unit` TEXT NOT NULL, " +
+                        "`unitPriceMinor` INTEGER NOT NULL, " +
+                        "`lineTotalMinor` INTEGER NOT NULL, " +
+                        "`sortOrder` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_purchase_items_businessId` ON `purchase_items` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_purchase_items_purchaseId` ON `purchase_items` (`purchaseId`)")
+            }
+        }
+
         fun getInstance(context: Context): BusinessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -75,6 +102,7 @@ abstract class BusinessDatabase : RoomDatabase() {
                     BusinessDatabase::class.java,
                     "business_management.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { INSTANCE = it }
             }

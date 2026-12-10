@@ -110,6 +110,8 @@ fun SettingsScreen(
     var showEncryptedExportDialog by remember { mutableStateOf(false) }
     var exportPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var importPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var showReplaceConfirmDialog by remember { mutableStateOf(false) }
+    var pendingReplacePassphrase by remember { mutableStateOf("") }
     var hasNotifPerm by remember { mutableStateOf(LocalNotificationHelper.hasPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -626,14 +628,53 @@ fun SettingsScreen(
                         TextButton(
                             enabled = !pending.isEncrypted || importPassphrase.isNotBlank(),
                             onClick = {
-                                val pass = importPassphrase
-                                importPassphrase = ""
-                                onConfirmImport(true, pass)
+                                pendingReplacePassphrase = importPassphrase
+                                showReplaceConfirmDialog = true
                             }
                         ) { Text(strings.replaceAllData) }
                     }
-                    TextButton(onClick = onDismissImport) { Text(strings.cancel) }
+                    TextButton(
+                        onClick = {
+                            importPassphrase = ""
+                            onDismissImport()
+                        }
+                    ) { Text(strings.cancel) }
                 }
+            }
+        )
+    }
+
+    if (showReplaceConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showReplaceConfirmDialog = false },
+            title = { Text(strings.replaceAllData) },
+            text = {
+                Text(
+                    if (state.prefs.language.isUrdu) {
+                        "تمام موجودہ ذاتی اور کاروباری ڈیٹا اس بیک اپ سے تبدیل ہو جائے گا۔ کیا آپ واقعی آگے بڑھنا چاہتے ہیں؟"
+                    } else {
+                        "All current Personal and Business records will be replaced by this backup archive. This cannot be undone unless you exported a backup first."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pass = pendingReplacePassphrase
+                        pendingReplacePassphrase = ""
+                        importPassphrase = ""
+                        showReplaceConfirmDialog = false
+                        onConfirmImport(true, pass)
+                    }
+                ) { Text(strings.replaceAllData) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingReplacePassphrase = ""
+                        showReplaceConfirmDialog = false
+                    }
+                ) { Text(strings.cancel) }
             }
         )
     }

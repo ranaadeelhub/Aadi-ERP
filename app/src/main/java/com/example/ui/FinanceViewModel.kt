@@ -6,8 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.business.db.BusinessDatabase
 import com.example.data.backup.BackupImportSummary
 import com.example.data.backup.BackupManager
+import com.example.data.backup.UnifiedAppBackupManager
 import com.example.data.db.AccountEntity
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
@@ -157,9 +159,11 @@ private data class PlanningBundle(
 
 class FinanceViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
+    private val businessDb = BusinessDatabase.getInstance(application)
     private val repo = FinanceRepository(db)
     private val prefsRepo = UserPreferencesRepository(application)
     private val backupManager = BackupManager(db)
+    private val unifiedBackupManager = UnifiedAppBackupManager(application, db, businessDb, prefsRepo)
     private val releaseClient = GitHubReleaseClient()
     private val downloadManager = ApkDownloadAndVerifyManager(application)
 
@@ -844,14 +848,16 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repo.deleteAssetLiability(id) }
     }
 
-    // Backup & Restore (SAF Uri I/O)
+    // Unified Backup & Restore (SAF Uri I/O -> single .ffbak covering Personal + Business + Prefs + Receipts)
     fun exportToUri(uri: Uri, mode: String, passphrase: String = "") {
         viewModelScope.launch {
             runCatching {
-                val payload = when (mode) {
-                    "JSON" -> backupManager.exportFullJson()
-                    "ENCRYPTED" -> backupManager.exportEncrypted(passphrase)
-                    else -> backupManager.exportTransactionsCsv()
+                val payload = withContext(Dispatchers.IO) {
+                    when (mode) {
+                        "JSON" -> unifiedBackupManager.exportUnifiedJson()
+                        "ENCRYPTED" -> unifiedBackupManager.exportUnifiedEncrypted(passphrase)
+                        else -> backupManager.exportTransactionsCsv()
+                    }
                 }
                 withContext(Dispatchers.IO) {
                     getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
@@ -859,7 +865,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     } ?: error("Cannot open destination file")
                 }
             }.onSuccess {
-                showMessage("Backup exported successfully")
+                showMessage("Backup exported successfully (.ffbak)")
             }.onFailure {
                 showMessage("Export failed: ${it.message}")
             }
@@ -907,18 +913,29 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
 
     fun executePendingImport(replaceExisting: Boolean, passphrase: String = "") {
         val pending = pendingImportFlow.value ?: return
-        pendingImportFlow.value = null
         viewModelScope.launch {
             runCatching {
-                val summary: BackupImportSummary = when {
-                    pending.isEncrypted -> backupManager.importEncrypted(pending.content, passphrase, replaceExisting)
-                    pending.isJson -> backupManager.importFullJson(pending.content, replaceExisting)
-                    else -> backupManager.importTransactionsCsv(pending.content, uiState.value.prefs.currencyCode)
+                withContext(Dispatchers.IO) {
+                    when {
+                        pending.isEncrypted -> {
+                            val summary = unifiedBackupManager.importUnifiedEncrypted(pending.content, passphrase, replaceExisting)
+                            "Restored: Personal (${summary.personal.transactionsImported} tx), Business (${summary.business.purchasesRestored} purchases, ${summary.business.salesRestored} sales), ${summary.receiptsRestored} receipts"
+                        }
+                        pending.isJson -> {
+                            val summary = unifiedBackupManager.importUnifiedJson(pending.content, replaceExisting)
+                            "Restored: Personal (${summary.personal.transactionsImported} tx), Business (${summary.business.purchasesRestored} purchases, ${summary.business.salesRestored} sales), ${summary.receiptsRestored} receipts"
+                        }
+                        else -> {
+                            val summary: BackupImportSummary = backupManager.importTransactionsCsv(pending.content, uiState.value.prefs.currencyCode)
+                            "Imported ${summary.transactionsImported} tx, skipped ${summary.duplicatesSkipped} duplicates"
+                        }
+                    }
                 }
-                summary
-            }.onSuccess { s ->
-                showMessage("Imported ${s.transactionsImported} tx, skipped ${s.duplicatesSkipped} duplicates")
+            }.onSuccess { msg ->
+                pendingImportFlow.value = null
+                showMessage(msg)
             }.onFailure {
+                pendingImportFlow.value = null
                 showMessage("Import failed: ${it.message}")
             }
         }

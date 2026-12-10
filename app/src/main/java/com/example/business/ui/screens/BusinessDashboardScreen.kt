@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AttachMoney
 import androidx.compose.material.icons.outlined.Edit
@@ -39,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +68,7 @@ import com.example.business.db.BusinessLedgerEntryEntity
 import com.example.business.db.BusinessLedgerType
 import com.example.business.repo.BusinessDateFilter
 import com.example.business.ui.BusinessUiState
+import com.example.business.ui.components.ReceiptThumbnailBadge
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
@@ -91,6 +92,8 @@ fun BusinessDashboardScreen(
     onOpenLedger: () -> Unit,
     onOpenParties: () -> Unit,
     onInspectEntry: (BusinessLedgerEntryEntity) -> Unit,
+    onOpenAccounts: () -> Unit = onOpenParties,
+    onViewReceipt: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -104,6 +107,7 @@ fun BusinessDashboardScreen(
     var showCustomRangePicker by remember { mutableStateOf(false) }
 
     val d = state.dashboard
+    val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
     val recentRows = remember(state.unifiedLedger) {
         state.unifiedLedger.filter { !it.entry.isVoided }.take(6)
     }
@@ -117,7 +121,7 @@ fun BusinessDashboardScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header Card
+            // Header
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().testTag("business_dashboard_header"),
@@ -147,7 +151,7 @@ fun BusinessDashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${bStr.businessModuleTitle} • ${state.prefs.currencyCode} • Offline",
+                                text = "${bStr.businessModuleTitle} • ${state.prefs.currencyCode}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -203,7 +207,7 @@ fun BusinessDashboardScreen(
                 }
             }
 
-            // Hero Blue Gradient Summary Card (Net Profit + Cash & Bank Balances)
+            // Hero Blue Gradient Card — Available Cash & Live Account Balances
             item {
                 val heroShape = RoundedCornerShape(26.dp)
                 Box(
@@ -223,13 +227,13 @@ fun BusinessDashboardScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = bStr.netProfit,
+                                    text = if (isUrdu) "دستیاب کاروباری رقم" else "Available Business Balance",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White.copy(alpha = 0.85f)
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = MoneyFormat.format(d.periodNetProfitMinor, currency, showSign = true, isPositive = d.periodNetProfitMinor >= 0),
+                                    text = MoneyFormat.format(d.totalLiquidBalanceMinor, currency),
                                     style = MaterialTheme.typography.displaySmall.copy(
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold
@@ -248,38 +252,35 @@ fun BusinessDashboardScreen(
                                     horizontalAlignment = Alignment.End
                                 ) {
                                     Text(
-                                        text = bStr.actualCashFlow,
+                                        text = if (isUrdu) "موصول / ادائیگی" else "Received / Paid",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.85f)
                                     )
                                     Text(
-                                        text = MoneyFormat.format(d.periodCashFlowMinor, currency, showSign = true, isPositive = d.periodCashFlowMinor >= 0),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                        text = "+${MoneyFormat.minorToEditString(d.totalMoneyReceivedMinor)} / -${MoneyFormat.minorToEditString(d.totalMoneyPaidMinor)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
                                         color = Color.White
                                     )
                                 }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HeroLiquidMiniStat(
-                                label = bStr.cashBalance,
-                                value = MoneyFormat.format(d.cashBalanceMinor, currency),
-                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
-                            )
-                            HeroLiquidMiniStat(
-                                label = bStr.bankBalance,
-                                value = MoneyFormat.format(d.bankBalanceMinor, currency),
-                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
-                            )
-                            HeroLiquidMiniStat(
-                                label = bStr.digitalWallets,
-                                value = MoneyFormat.format(d.digitalWalletBalanceMinor, currency),
-                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
-                            )
+                        if (activeAccounts.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                activeAccounts.forEach { acc ->
+                                    val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+                                    HeroLiquidMiniStat(
+                                        label = acc.name,
+                                        value = MoneyFormat.format(bal, currency),
+                                        modifier = Modifier
+                                            .widthIn(min = 112.dp)
+                                            .clickable(onClick = onOpenAccounts)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -318,7 +319,67 @@ fun BusinessDashboardScreen(
                 }
             }
 
-            // Required KPI Cards Grid (Today's Sales, Monthly Sales, Income, Expenses, Receivables, Payables)
+            // Money Allocation Overview Card
+            item {
+                GlassCard(
+                    cornerRadius = 20.dp,
+                    contentPadding = 14.dp,
+                    onClick = onOpenAccounts,
+                    modifier = Modifier.testTag("money_allocation_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isUrdu) "رقم کی تقسیم اور سرمایہ کاری" else "Money Allocation & Spending",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isUrdu) "تمام کھاتے دیکھیں" else "View Accounts",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isUrdu) "دستیاب رقم" else "Available Cash", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                MoneyFormat.format(d.totalLiquidBalanceMinor, currency),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                color = fin.income
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isUrdu) "خریداری و اخراجات" else "Invested / Spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                MoneyFormat.format(d.totalInvestedSpentMinor, currency),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                color = fin.warning
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(bStr.actualCashFlow, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                MoneyFormat.format(d.periodCashFlowMinor, currency, showSign = true, isPositive = d.periodCashFlowMinor >= 0),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    Text(
+                        text = if (isUrdu) "کھاتوں کے درمیان منتقلی آمدنی یا خرچ میں شامل نہیں ہوتی۔" else "Transfers between business accounts move cash only and never count as income or expense.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // KPI Cards Grid
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -439,6 +500,14 @@ fun BusinessDashboardScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!e.receiptUri.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                ReceiptThumbnailBadge(
+                                    receiptUri = e.receiptUri,
+                                    onClick = { onViewReceipt(e.receiptUri) },
+                                    size = 38.dp
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))

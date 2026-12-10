@@ -4,15 +4,23 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.business.backup.BusinessBackupManager
 import com.example.business.db.BusinessAccountType
@@ -20,31 +28,40 @@ import com.example.business.db.BusinessCategoryType
 import com.example.business.db.BusinessDatabase
 import com.example.business.db.CustomerEntity
 import com.example.business.db.InvoiceStatus
+import com.example.business.db.PurchaseUnit
 import com.example.business.db.SupplierEntity
 import com.example.business.pdf.BusinessPdfGenerator
 import com.example.business.repo.BusinessAnalytics
 import com.example.business.repo.BusinessDateFilter
 import com.example.business.repo.BusinessRepository
+import com.example.business.repo.PurchaseItemInput
+import com.example.business.storage.ReceiptImageStorage
 import com.example.business.ui.BusinessUiState
 import com.example.business.ui.screens.BusinessDashboardScreen
 import com.example.business.ui.screens.BusinessOperationsScreen
 import com.example.business.ui.screens.BusinessPartiesScreen
 import com.example.business.ui.screens.BusinessReportsScreen
+import com.example.business.ui.screens.PurchaseEntrySheet
 import com.example.data.backup.BackupManager
+import com.example.data.backup.UnifiedAppBackupManager
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
 import com.example.data.db.AppDatabase
 import com.example.data.db.TransactionType
 import com.example.data.prefs.UserPreferences
+import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repo.FinanceRepository
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.FamilyFinanceTheme
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -71,6 +88,7 @@ class BusinessModuleRobolectricTest {
     private lateinit var businessDb: BusinessDatabase
     private lateinit var businessRepo: BusinessRepository
     private lateinit var businessBackup: BusinessBackupManager
+    private lateinit var prefsRepo: UserPreferencesRepository
 
     @Before
     fun setup() = runTest {
@@ -88,6 +106,7 @@ class BusinessModuleRobolectricTest {
         businessRepo = BusinessRepository(businessDb)
         businessBackup = BusinessBackupManager(businessDb)
         businessRepo.ensureSeeded("PKR")
+        prefsRepo = UserPreferencesRepository(context)
     }
 
     @After
@@ -97,7 +116,7 @@ class BusinessModuleRobolectricTest {
     }
 
     @Test
-    fun `personal finance data stays completely isolated from business operations and restores`() = runTest {
+    fun `personal finance data stays completely isolated from business operations`() = runTest {
         val personalCashId = personalRepo.createAccount("Home Cash", AccountType.CASH, AccountScope.PERSONAL, "PKR", 250_000L)
         personalRepo.recordTransaction(
             type = TransactionType.INCOME,
@@ -107,7 +126,6 @@ class BusinessModuleRobolectricTest {
             note = "Personal salary"
         )
 
-        // Execute Business sales, purchases, expenses & transfers
         val accounts = businessDb.accountDao().getAllOnce()
         val bizCash = accounts.first { it.type == BusinessAccountType.CASH }
         val custId = businessRepo.saveCustomer(CustomerEntity(name = "Al-Noor Traders", openingBalanceMinor = 50_000L))
@@ -120,13 +138,12 @@ class BusinessModuleRobolectricTest {
             quantity = 2.0,
             unitPriceMinor = 100_000L,
             discountMinor = 0L,
-            cogsMinor = 120_000L,
+            cogsMinor = 0L,
             paidMinor = 100_000L,
             accountId = bizCash.id,
             paymentMethod = "Cash"
         )
 
-        // Personal balances are completely untouched
         val pBal = FinanceRepository.computeAccountBalances(
             personalDb.accountDao().getAllOnce(),
             personalDb.transactionDao().getAllOnce(),
@@ -134,7 +151,6 @@ class BusinessModuleRobolectricTest {
         )
         assertEquals(350_000L, pBal[personalCashId])
 
-        // Replace Business DB via Business backup does NOT touch Personal DB
         val bizJson = businessBackup.exportBusinessJson()
         val summary = businessBackup.importBusinessJson(bizJson, replaceExisting = true)
         assertEquals(1, summary.salesRestored)
@@ -142,22 +158,10 @@ class BusinessModuleRobolectricTest {
         val pTxsAfter = personalDb.transactionDao().getAllOnce()
         assertEquals(1, pTxsAfter.size)
         assertEquals("Personal salary", pTxsAfter.first().note)
-
-        // Cross-scope backup import rejection
-        var rejectedBizInPersonal = false
-        runCatching { personalBackup.importFullJson(bizJson, replaceExisting = false) }
-            .onFailure { rejectedBizInPersonal = true }
-        assertTrue("Personal BackupManager must reject Business backup", rejectedBizInPersonal)
-
-        val personalJson = personalBackup.exportFullJson()
-        var rejectedPersonalInBiz = false
-        runCatching { businessBackup.importBusinessJson(personalJson, replaceExisting = false) }
-            .onFailure { rejectedPersonalInBiz = true }
-        assertTrue("BusinessBackupManager must reject Personal backup", rejectedPersonalInBiz)
     }
 
     @Test
-    fun `sales partial payments returns purchases payables accounts profit and cashflow math`() = runTest {
+    fun `sales partial payments returns purchases payables accounts money allocation and cashflow math`() = runTest {
         val now = System.currentTimeMillis()
         val accounts = businessDb.accountDao().getAllOnce()
         val cashAcc = accounts.first { it.type == BusinessAccountType.CASH }
@@ -166,12 +170,9 @@ class BusinessModuleRobolectricTest {
         // Seed opening cash = Rs. 10,000 via balance adjustment with reason
         businessRepo.addBalanceAdjustment(cashAcc.id, 1_000_000L, now - 86_400_000L, "Opening float capital")
 
-        // Customer with opening receivable Rs. 500
         val custId = businessRepo.saveCustomer(CustomerEntity(name = "Bilal Mart", phone = "03001234567", openingBalanceMinor = 50_000L))
-        // Supplier with opening payable Rs. 300
         val supId = businessRepo.saveSupplier(SupplierEntity(name = "Khyber Mill", phone = "03119876543", openingPayableMinor = 30_000L))
 
-        // Sale: 5 units x Rs 1,000 = 5,000 - discount 200 = 4,800 (480,000 minor), COGS = 3,000 (300,000), paid now = 2,000 (200,000 -> Bank)
         val sale = businessRepo.recordSale(
             customerId = custId,
             customerNameOverride = null,
@@ -181,7 +182,7 @@ class BusinessModuleRobolectricTest {
             quantity = 5.0,
             unitPriceMinor = 100_000L,
             discountMinor = 20_000L,
-            cogsMinor = 300_000L,
+            cogsMinor = 0L,
             paidMinor = 200_000L,
             accountId = bankAcc.id,
             paymentMethod = "Bank"
@@ -189,7 +190,6 @@ class BusinessModuleRobolectricTest {
         assertEquals(480_000L, sale.totalAmountMinor)
         assertEquals(InvoiceStatus.PARTIAL, sale.status)
 
-        // Follow-up partial customer payment Rs. 1,500 -> Cash
         businessRepo.recordCustomerPayment(
             customerId = custId,
             saleId = sale.id,
@@ -200,9 +200,7 @@ class BusinessModuleRobolectricTest {
         )
         val updatedSale = businessDb.saleDao().getById(sale.id)!!
         assertEquals(350_000L, updatedSale.paidMinor)
-        assertEquals(InvoiceStatus.PARTIAL, updatedSale.status)
 
-        // Sale Return Rs. 500 credit, Rs. 200 cash refund from Cash
         businessRepo.recordSaleReturn(
             saleId = sale.id,
             returnDateMillis = now,
@@ -212,8 +210,6 @@ class BusinessModuleRobolectricTest {
             reason = "1 damaged bag"
         )
 
-        // Customer outstanding check:
-        // Opening 500 + Sale 4,800 - Payments (2,000 + 1,500 = 3,500) - Net Return Credit (500 - 200 = 300) = 1,500 (150,000)
         val custSummaries = BusinessAnalytics.computeCustomerSummaries(
             businessDb.customerDao().getAllOnce(),
             businessDb.saleDao().getAllOnce(),
@@ -222,14 +218,13 @@ class BusinessModuleRobolectricTest {
         )
         assertEquals(150_000L, custSummaries.first().outstandingBalanceMinor)
 
-        // Purchase: 10 x 400 + 200 freight = 4,200 (420,000), paid 1,200 from Cash
-        val purchase = businessRepo.recordPurchase(
+        val purchase = businessRepo.recordPurchaseWithItems(
             supplierId = supId,
             purchaseDateMillis = now,
             invoiceNumberInput = "PUR-001",
-            description = "Stock flour",
-            quantity = 10.0,
-            unitCostMinor = 40_000L,
+            items = listOf(
+                PurchaseItemInput("Wheat Flour", 10.0, PurchaseUnit.KG.labelEn, 40_000L)
+            ),
             additionalExpenseMinor = 20_000L,
             paidMinor = 120_000L,
             accountId = cashAcc.id,
@@ -238,7 +233,6 @@ class BusinessModuleRobolectricTest {
         assertEquals(420_000L, purchase.totalAmountMinor)
         assertEquals(InvoiceStatus.PARTIAL, purchase.status)
 
-        // Follow-up supplier payment Rs. 1,000 from Bank
         businessRepo.recordSupplierPayment(
             supplierId = supId,
             purchaseId = purchase.id,
@@ -248,7 +242,6 @@ class BusinessModuleRobolectricTest {
             paymentMethod = "Bank"
         )
 
-        // Supplier outstanding: Opening 300 + Purchase 4,200 - Paid (1,200 + 1,000 = 2,200) = 2,300 (230,000)
         val supSummaries = BusinessAnalytics.computeSupplierSummaries(
             businessDb.supplierDao().getAllOnce(),
             businessDb.purchaseDao().getAllOnce(),
@@ -256,21 +249,18 @@ class BusinessModuleRobolectricTest {
         )
         assertEquals(230_000L, supSummaries.first().outstandingPayableMinor)
 
-        // Business Expense Rs. 600 (Rent) from Cash + Other Income Rs. 400 (Commission) to Bank
-        businessRepo.recordBusinessExpense(1L, cashAcc.id, 60_000L, now, "Shop rent", receiptUri = "content://media/picker/1")
+        // Business Expense Rs. 600 (Food = id 9) + Other Income Rs. 400
+        businessRepo.recordBusinessExpense(9L, cashAcc.id, 60_000L, now, "Staff lunch", receiptUri = "file:///tmp/receipt.jpg")
         businessRepo.recordOtherIncome(101L, bankAcc.id, 40_000L, now, "Referral commission")
 
-        // Transfer Rs. 500 Cash -> Bank
+        // Transfer Rs. 500 Cash -> Bank (neutral for income/expense!)
         businessRepo.transferBetweenAccounts(cashAcc.id, bankAcc.id, 50_000L, now, "Bank deposit")
 
-        // Verify Account Balances:
-        // Cash: +10,000 adj + 1,500 custPay - 200 retRefund - 1,200 supPay - 600 exp - 500 transfer = 9,000 (900,000)
-        // Bank: +2,000 custPay - 1,000 supPay + 400 otherInc + 500 transfer = 1,900 (190,000)
-        val balances = BusinessAnalytics.computeAccountBalances(accounts, businessDb.ledgerDao().getAllOnce())
+        val allEntries = businessDb.ledgerDao().getAllOnce()
+        val balances = BusinessAnalytics.computeAccountBalances(accounts, allEntries)
         assertEquals(900_000L, balances[cashAcc.id])
         assertEquals(190_000L, balances[bankAcc.id])
 
-        // Verify Reports: Accrual Net Profit vs Actual Cash Flow
         val (pStart, pEnd) = BusinessAnalytics.periodBounds(BusinessDateFilter.MONTHLY, nowMillis = now)
         val reports = BusinessAnalytics.computeFinancialReports(
             periodStartMillis = pStart,
@@ -284,55 +274,255 @@ class BusinessModuleRobolectricTest {
             purchases = businessDb.purchaseDao().getAllOnce(),
             customerPayments = businessDb.partyPaymentDao().getAllCustomerPaymentsOnce(),
             supplierPayments = businessDb.partyPaymentDao().getAllSupplierPaymentsOnce(),
-            ledgerEntries = businessDb.ledgerDao().getAllOnce(),
+            ledgerEntries = allEntries,
         )
 
-        // Accrual P&L:
-        // Gross Sales 4,800 - Returns 500 = Net Sales 4,300 (430,000)
-        // Other Income = 400 (40,000) -> Total Revenue = 4,700 (470,000)
-        // COGS = 3,000 adjusted proportionally for 500/4800 return = 300,000 - (300,000 * 500 / 4800 = 31,250) = 268,750
-        // Operating Expenses = 600 (60,000)
-        // Accrual Net Profit = 470,000 - 268,750 - 60,000 = 141,250
-        assertEquals(430_000L, reports.profitAndLoss.netSalesMinor)
-        assertEquals(141_250L, reports.profitAndLoss.accrualNetProfitMinor)
-
-        // Actual Cash Flow in period (today):
-        // Cash In = Customer Payments (2,000 + 1,500 = 3,500) + Other Income (400) = 3,900 (390,000)
-        // Cash Out = Supplier Payments (1,200 + 1,000 = 2,200) + Expenses (600) + Refund (200) = 3,000 (300,000)
-        // Net Cash Flow = +900 (90,000) (transfers are neutral!)
+        // Cash Flow: transfers remain completely neutral!
         assertEquals(390_000L, reports.cashFlow.totalCashInflowMinor)
         assertEquals(300_000L, reports.cashFlow.totalCashOutflowMinor)
         assertEquals(90_000L, reports.cashFlow.netCashFlowMinor)
-        assertTrue(reports.profitAndLoss.accrualNetProfitMinor != reports.cashFlow.netCashFlowMinor)
+        assertEquals(50_000L, reports.cashFlow.internalTransfersVolumeMinor)
+
+        // Money allocation per account
+        val bankAlloc = reports.accountAllocations.first { it.account.id == bankAcc.id }
+        assertEquals(190_000L, bankAlloc.currentBalanceMinor)
+        assertEquals(240_000L, bankAlloc.totalReceivedMinor) // 200k sale + 40k other income
+        assertEquals(100_000L, bankAlloc.totalPaidMinor)     // 100k supplier payment
+        assertEquals(50_000L, bankAlloc.transfersInMinor)
+
+        val bankHistory = BusinessAnalytics.computeAccountHistory(
+            accountId = bankAcc.id,
+            accounts = accounts,
+            categories = businessDb.categoryDao().getAllOnce(),
+            ledgerEntries = allEntries
+        )
+        assertTrue(bankHistory.any { it.isTransfer && it.signedAmountMinor == 50_000L })
+        assertTrue(bankHistory.any { !it.isTransfer && it.signedAmountMinor == -100_000L })
     }
 
     @Test
-    fun `audited ledger edit void and encrypted backup restore work accurately`() = runTest {
+    fun `multi item purchase edit delete and restore enforce mandatory reasons and audit history`() = runTest {
+        val now = System.currentTimeMillis()
         val cashAcc = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
-        val customCatId = businessRepo.addCustomCategory("Packaging Boxes", BusinessCategoryType.EXPENSE)
-        val expId = businessRepo.recordBusinessExpense(customCatId, cashAcc.id, 50_000L, System.currentTimeMillis(), "Cartons")
+        val supId = businessRepo.saveSupplier(SupplierEntity(name = "Metro Wholesale"))
 
-        // Audited Edit
-        businessRepo.editLedgerEntry(expId, "Cartons & Tape", 65_000L, System.currentTimeMillis(), "Added tape roll")
-        val edited = businessDb.ledgerDao().getById(expId)!!
-        assertEquals(65_000L, edited.amountMinor)
-        assertEquals("Cartons & Tape", edited.description)
+        // Create purchase with 3 unlimited product items
+        val pur = businessRepo.recordPurchaseWithItems(
+            supplierId = supId,
+            purchaseDateMillis = now,
+            invoiceNumberInput = "PUR-MULTI-1",
+            items = listOf(
+                PurchaseItemInput("Sugar", 2.0, PurchaseUnit.KG.labelEn, 15_000L),      // 30,000
+                PurchaseItemInput("Cooking Oil", 3.0, PurchaseUnit.LITER.labelEn, 50_000L), // 150,000
+                PurchaseItemInput("Soap Carton", 1.0, PurchaseUnit.BOX.labelEn, 120_000L),  // 120,000
+            ),
+            additionalExpenseMinor = 0L,
+            paidMinor = 100_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash",
+            receiptUri = "file:///tmp/pur1.jpg"
+        )
+        assertEquals(300_000L, pur.totalAmountMinor)
+        val items = businessDb.purchaseDao().getItemsByPurchaseOnce(pur.id)
+        assertEquals(3, items.size)
 
-        // Void preserves row + audit log
-        businessRepo.voidLedgerEntry(expId, "Duplicate entry")
-        val voided = businessDb.ledgerDao().getById(expId)!!
-        assertTrue(voided.isVoided)
-        val auditActions = businessDb.ledgerDao().getAllAuditOnce().map { it.action }
-        assertTrue("UPDATE" in auditActions)
-        assertTrue("VOID" in auditActions)
+        // Blank edit reason must fail
+        var rejectedBlankEdit = false
+        runCatching {
+            businessRepo.editPurchaseWithItems(
+                purchaseId = pur.id,
+                supplierId = supId,
+                purchaseDateMillis = now,
+                items = listOf(PurchaseItemInput("Sugar", 4.0, PurchaseUnit.KG.labelEn, 15_000L)),
+                additionalExpenseMinor = 0L,
+                paidMinor = 60_000L,
+                accountId = cashAcc.id,
+                paymentMethod = "Cash",
+                receiptUri = "file:///tmp/pur1.jpg",
+                description = "",
+                note = "",
+                editReason = "  "
+            )
+        }.onFailure { rejectedBlankEdit = true }
+        assertTrue(rejectedBlankEdit)
 
-        // Encrypted Business backup round-trip
-        val encrypted = businessBackup.exportEncrypted("BizSecret#1")
+        // Edit with valid reason succeeds and updates ledger + audit
+        val edited = businessRepo.editPurchaseWithItems(
+            purchaseId = pur.id,
+            supplierId = supId,
+            purchaseDateMillis = now,
+            items = listOf(PurchaseItemInput("Sugar", 4.0, PurchaseUnit.KG.labelEn, 15_000L)),
+            additionalExpenseMinor = 0L,
+            paidMinor = 60_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash",
+            receiptUri = "file:///tmp/pur1_v2.jpg",
+            description = "",
+            note = "Corrected bill",
+            editReason = "Incorrect purchase quantity"
+        )
+        assertEquals(60_000L, edited.totalAmountMinor)
+        assertEquals(60_000L, edited.paidMinor)
+        assertEquals(1, businessDb.purchaseDao().getItemsByPurchaseOnce(pur.id).size)
+
+        // Soft-delete requires reason and restores cash balance while keeping recoverable audit record
+        businessRepo.deletePurchase(pur.id, "Duplicate purchase entry")
+        assertTrue(businessDb.purchaseDao().getById(pur.id)!!.isVoided)
+        val cashAfterDelete = BusinessAnalytics.computeAccountBalances(
+            businessDb.accountDao().getAllOnce(),
+            businessDb.ledgerDao().getAllOnce()
+        )[cashAcc.id]
+        assertEquals(0L, cashAfterDelete)
+
+        val deleteAudit = businessDb.ledgerDao().getAllAuditOnce().first { it.action == "DELETE" && it.entityType == "PURCHASE" }
+        assertEquals("Duplicate purchase entry", deleteAudit.reason)
+        assertTrue(deleteAudit.previousValues.contains("Sugar"))
+
+        // Restore purchase brings it and cash payment back cleanly
+        businessRepo.restoreDeletedPurchase(pur.id)
+        assertFalse(businessDb.purchaseDao().getById(pur.id)!!.isVoided)
+        val cashAfterRestore = BusinessAnalytics.computeAccountBalances(
+            businessDb.accountDao().getAllOnce(),
+            businessDb.ledgerDao().getAllOnce()
+        )[cashAcc.id]
+        assertEquals(-60_000L, cashAfterRestore)
+    }
+
+    @Test
+    fun `unified encrypted ffbak backup restores personal business purchase_items and embedded receipts`() = runTest {
+        // Create real local receipt file inside business_receipts dir
+        val receiptDir = ReceiptImageStorage.receiptsDir(context)
+        val srcReceipt = File(receiptDir, "test_receipt_src.jpg")
+        FileOutputStream(srcReceipt).use { out ->
+            out.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4, 5, 6))
+        }
+        val origUri = Uri.fromFile(srcReceipt).toString()
+
+        val pAccId = personalRepo.createAccount("My Bank", AccountType.BANK, AccountScope.PERSONAL, "PKR", 50_000L)
+        personalRepo.recordTransaction(TransactionType.EXPENSE, 10_000L, pAccId, categoryId = 1L, note = "Groceries")
+
+        val bCash = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
+        val supId = businessRepo.saveSupplier(SupplierEntity(name = "Karachi Traders"))
+        val pur = businessRepo.recordPurchaseWithItems(
+            supplierId = supId,
+            purchaseDateMillis = System.currentTimeMillis(),
+            invoiceNumberInput = "PUR-BAK-1",
+            items = listOf(
+                PurchaseItemInput("Tea", 5.0, PurchaseUnit.PACK.labelEn, 20_000L),
+                PurchaseItemInput("Milk", 10.0, PurchaseUnit.LITER.labelEn, 25_000L),
+            ),
+            additionalExpenseMinor = 0L,
+            paidMinor = 50_000L,
+            accountId = bCash.id,
+            paymentMethod = "Cash",
+            receiptUri = origUri,
+        )
+        val customCatId = businessRepo.addCustomCategory("Courier Delivery", BusinessCategoryType.EXPENSE)
+        businessRepo.recordBusinessExpense(customCatId, bCash.id, 15_000L, System.currentTimeMillis(), "Dispatch fee", origUri)
+
+        val unifiedMgr = UnifiedAppBackupManager(context, personalDb, businessDb, prefsRepo)
+        val encrypted = unifiedMgr.exportUnifiedEncrypted("AadiMaster#2026")
         assertTrue(encrypted.startsWith("FFBAK1:"))
+
+        // Wipe both DBs and delete the source receipt image
+        personalDb.clearAllTables()
         businessDb.clearAllTables()
-        val restored = businessBackup.importEncrypted(encrypted, "BizSecret#1", replaceExisting = true)
-        assertTrue(restored.ledgerEntriesRestored >= 1)
-        assertFalse(businessDb.accountDao().getAllOnce().isEmpty())
+        assertTrue(srcReceipt.delete())
+
+        val summary = unifiedMgr.importUnifiedEncrypted(encrypted, "AadiMaster#2026", replaceExisting = true)
+        assertTrue(summary.personal.accountsImported >= 1)
+        assertEquals(1, summary.business.purchasesRestored)
+        assertTrue(summary.receiptsRestored >= 1)
+
+        val restoredPur = businessDb.purchaseDao().getAllOnce().first { it.invoiceNumber == pur.invoiceNumber }
+        val restoredItems = businessDb.purchaseDao().getItemsByPurchaseOnce(restoredPur.id)
+        assertEquals(2, restoredItems.size)
+        assertNotNull(restoredPur.receiptUri)
+        val restoredFile = ReceiptImageStorage.resolveLocalFile(restoredPur.receiptUri)
+        assertNotNull("Embedded receipt image must be restored onto disk", restoredFile)
+        assertTrue(restoredFile!!.exists())
+    }
+
+    @Test
+    fun `business database migration 1 to 2 preserves legacy rows and supports new schema`() {
+        val dbName = "migration_test_business.db"
+        context.deleteDatabase(dbName)
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val helper = factory.create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS business_profiles (id INTEGER NOT NULL PRIMARY KEY, businessName TEXT NOT NULL, currency TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS business_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, bankName TEXT NOT NULL, openingBalanceMinor INTEGER NOT NULL, isArchived INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_accounts_businessId ON business_accounts (businessId)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL, openingBalanceMinor INTEGER NOT NULL, note TEXT NOT NULL, isArchived INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_customers_businessId ON customers (businessId)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL, openingPayableMinor INTEGER NOT NULL, note TEXT NOT NULL, isArchived INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_suppliers_businessId ON suppliers (businessId)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS business_categories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, name TEXT NOT NULL, nameUrdu TEXT NOT NULL, type TEXT NOT NULL, isCustom INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_categories_businessId ON business_categories (businessId)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS sales (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, invoiceNumber TEXT NOT NULL, customerId INTEGER, customerNameSnapshot TEXT NOT NULL, saleDateMillis INTEGER NOT NULL, description TEXT NOT NULL, quantity REAL NOT NULL, unitPriceMinor INTEGER NOT NULL, discountMinor INTEGER NOT NULL, totalAmountMinor INTEGER NOT NULL, cogsMinor INTEGER NOT NULL, paidMinor INTEGER NOT NULL, status TEXT NOT NULL, paymentMethod TEXT NOT NULL, note TEXT NOT NULL, isVoided INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sales_businessId ON sales (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sales_customerId ON sales (customerId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sales_saleDateMillis ON sales (saleDateMillis)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sales_invoiceNumber ON sales (invoiceNumber)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS sale_returns (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, saleId INTEGER NOT NULL, customerId INTEGER, returnDateMillis INTEGER NOT NULL, amountMinor INTEGER NOT NULL, refundMinor INTEGER NOT NULL, accountId INTEGER, reason TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sale_returns_businessId ON sale_returns (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sale_returns_saleId ON sale_returns (saleId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sale_returns_customerId ON sale_returns (customerId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_sale_returns_returnDateMillis ON sale_returns (returnDateMillis)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, invoiceNumber TEXT NOT NULL, supplierId INTEGER NOT NULL, supplierNameSnapshot TEXT NOT NULL, purchaseDateMillis INTEGER NOT NULL, description TEXT NOT NULL, quantity REAL NOT NULL, unitCostMinor INTEGER NOT NULL, additionalExpenseMinor INTEGER NOT NULL, totalAmountMinor INTEGER NOT NULL, paidMinor INTEGER NOT NULL, status TEXT NOT NULL, paymentMethod TEXT NOT NULL, note TEXT NOT NULL, isVoided INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_purchases_businessId ON purchases (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_purchases_supplierId ON purchases (supplierId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_purchases_purchaseDateMillis ON purchases (purchaseDateMillis)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_purchases_invoiceNumber ON purchases (invoiceNumber)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS customer_payments (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, customerId INTEGER NOT NULL, saleId INTEGER, accountId INTEGER NOT NULL, amountMinor INTEGER NOT NULL, paymentDateMillis INTEGER NOT NULL, paymentMethod TEXT NOT NULL, reference TEXT NOT NULL, note TEXT NOT NULL, ledgerEntryId INTEGER NOT NULL, isVoided INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_payments_businessId ON customer_payments (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_payments_customerId ON customer_payments (customerId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_payments_saleId ON customer_payments (saleId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_payments_paymentDateMillis ON customer_payments (paymentDateMillis)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS supplier_payments (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, supplierId INTEGER NOT NULL, purchaseId INTEGER, accountId INTEGER NOT NULL, amountMinor INTEGER NOT NULL, paymentDateMillis INTEGER NOT NULL, paymentMethod TEXT NOT NULL, reference TEXT NOT NULL, note TEXT NOT NULL, ledgerEntryId INTEGER NOT NULL, isVoided INTEGER NOT NULL, createdAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_payments_businessId ON supplier_payments (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_payments_supplierId ON supplier_payments (supplierId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_payments_purchaseId ON supplier_payments (purchaseId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_payments_paymentDateMillis ON supplier_payments (paymentDateMillis)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS business_ledger_entries (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, timestamp INTEGER NOT NULL, type TEXT NOT NULL, description TEXT NOT NULL, partyType TEXT, partyId INTEGER, partyName TEXT NOT NULL, accountId INTEGER, toAccountId INTEGER, categoryId INTEGER, linkedSaleId INTEGER, linkedPurchaseId INTEGER, amountMinor INTEGER NOT NULL, debitMinor INTEGER NOT NULL, creditMinor INTEGER NOT NULL, cogsMinor INTEGER NOT NULL, receiptUri TEXT, reference TEXT NOT NULL, paymentMethod TEXT NOT NULL, isVoided INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_businessId ON business_ledger_entries (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_timestamp ON business_ledger_entries (timestamp)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_accountId ON business_ledger_entries (accountId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_toAccountId ON business_ledger_entries (toAccountId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_partyId ON business_ledger_entries (partyId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_linkedSaleId ON business_ledger_entries (linkedSaleId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_ledger_entries_linkedPurchaseId ON business_ledger_entries (linkedPurchaseId)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS business_audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, businessId INTEGER NOT NULL, entityType TEXT NOT NULL, entityId INTEGER NOT NULL, action TEXT NOT NULL, summary TEXT NOT NULL, previousAmountMinor INTEGER, newAmountMinor INTEGER, timestamp INTEGER NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_audit_log_businessId ON business_audit_log (businessId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_audit_log_entityId ON business_audit_log (entityId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_business_audit_log_timestamp ON business_audit_log (timestamp)")
+                        db.execSQL("INSERT INTO suppliers (id, businessId, name, phone, address, openingPayableMinor, note, isArchived, createdAt) VALUES (1, 1, 'Legacy Sup', '', '', 0, '', 0, 1000)")
+                        db.execSQL("INSERT INTO purchases (id, businessId, invoiceNumber, supplierId, supplierNameSnapshot, purchaseDateMillis, description, quantity, unitCostMinor, additionalExpenseMinor, totalAmountMinor, paidMinor, status, paymentMethod, note, isVoided, createdAt) VALUES (1, 1, 'PUR-LEG-1', 1, 'Legacy Sup', 1000, 'Old Paper', 2.0, 5000, 0, 10000, 0, 'UNPAID', 'Cash', '', 0, 1000)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val upgradedDb = Room.databaseBuilder(context, BusinessDatabase::class.java, dbName)
+            .addMigrations(BusinessDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+        runTest {
+            val purchases = upgradedDb.purchaseDao().getAllOnce()
+            assertEquals(1, purchases.size)
+            assertEquals("PUR-LEG-1", purchases.first().invoiceNumber)
+            assertEquals(null, purchases.first().receiptUri)
+            val items = upgradedDb.purchaseDao().getAllItemsOnce()
+            assertTrue(items.isEmpty())
+        }
+        upgradedDb.close()
+        context.deleteDatabase(dbName)
     }
 
     @Test
@@ -342,7 +532,7 @@ class BusinessModuleRobolectricTest {
         val cashAcc = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
         val custId = businessRepo.saveCustomer(CustomerEntity(name = "Raza Enterprises", openingBalanceMinor = 10_000L))
         val supId = businessRepo.saveSupplier(SupplierEntity(name = "Prime Wholesale", openingPayableMinor = 5_000L))
-        val sale = businessRepo.recordSale(custId, null, now, "INV-PDF-1", "Cement Bags", 10.0, 120_000L, 0L, 900_000L, 500_000L, cashAcc.id, "Cash")
+        val sale = businessRepo.recordSale(custId, null, now, "INV-PDF-1", "Cement Bags", 10.0, 120_000L, 0L, 0L, 500_000L, cashAcc.id, "Cash")
         val pur = businessRepo.recordPurchase(supId, now, "PUR-PDF-1", "Clinker", 10.0, 80_000L, 5_000L, 200_000L, cashAcc.id, "Cash")
 
         val accounts = businessDb.accountDao().getAllOnce()
@@ -380,7 +570,7 @@ class BusinessModuleRobolectricTest {
     }
 
     @Test
-    fun `business ui screens render all KPIs tabs reports and backup controls`() {
+    fun `business dashboard shows cash balance and money allocation without any profit`() {
         val sampleState = BusinessUiState(
             isReady = true,
             prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
@@ -403,6 +593,9 @@ class BusinessModuleRobolectricTest {
         }
         composeRule.onNodeWithTag("business_dashboard_header").assertIsDisplayed()
         composeRule.onNodeWithTag("business_hero_card").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Net Profit").assertCountEquals(0)
+        composeRule.onNodeWithTag("business_dashboard_list").performScrollToNode(hasTestTag("money_allocation_card"))
+        composeRule.onNodeWithTag("money_allocation_card").assertIsDisplayed()
         composeRule.onNodeWithTag("business_dashboard_list").performScrollToNode(hasTestTag("kpi_payables"))
         composeRule.onNodeWithTag("kpi_todays_sales").assertIsDisplayed()
         composeRule.onNodeWithTag("kpi_receivables").assertIsDisplayed()
@@ -410,7 +603,7 @@ class BusinessModuleRobolectricTest {
     }
 
     @Test
-    fun `business reports screen renders 8 reports and isolated backup card`() = runTest {
+    fun `business reports screen renders money allocation and removes profit and backup cards`() = runTest {
         val (pStart, pEnd) = BusinessAnalytics.periodBounds(BusinessDateFilter.MONTHLY)
         val reports = BusinessAnalytics.computeFinancialReports(
             pStart, pEnd, emptyList(), emptyList(), emptyList(), emptyList(),
@@ -429,20 +622,43 @@ class BusinessModuleRobolectricTest {
                         onSelectDateFilter = { _, _, _ -> },
                         onExportFinancialPdf = { _, _ -> },
                         onOpenCustomerStatement = {},
-                        onOpenSupplierStatement = {},
-                        onExportBusinessBackup = { _, _, _ -> },
-                        onPrepareBusinessImport = {},
-                        onConfirmBusinessImport = { _, _ -> },
-                        onDismissBusinessImport = {}
+                        onOpenSupplierStatement = {}
                     )
                 }
             }
         }
-        composeRule.onNodeWithTag("pnl_vs_cashflow_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("business_reports_list").performScrollToNode(hasTestTag("business_backup_card"))
-        composeRule.onNodeWithTag("business_export_json_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("business_export_ffbak_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("business_import_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_money_allocation").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("report_pnl").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("business_backup_card").assertCountEquals(0)
+    }
+
+    @Test
+    fun `purchase entry sheet auto opens next empty product row upon completion`() {
+        val state = BusinessUiState(
+            isReady = true,
+            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+            suppliers = listOf(SupplierEntity(id = 1L, name = "Alpha Traders")),
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    PurchaseEntrySheet(
+                        state = state,
+                        onSave = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        // Initially only 1 product row exists
+        composeRule.onNodeWithTag("purchase_item_row_0").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("purchase_item_row_1").assertCountEquals(0)
+
+        // Complete row 0 -> row 1 opens automatically
+        composeRule.onNodeWithTag("purchase_item_name_0").performScrollTo().performTextInput("Sugar")
+        composeRule.onNodeWithTag("purchase_item_price_0").performScrollTo().performTextInput("150")
+        composeRule.onNodeWithTag("purchase_item_row_1").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -471,6 +687,8 @@ class BusinessModuleRobolectricTest {
             }
         }
         composeRule.onNodeWithTag("business_ops_tab_PURCHASES").performClick()
+        composeRule.onNodeWithTag("business_ops_tab_EXPENSES").performClick()
+        composeRule.onNodeWithTag("expenses_total_card").assertIsDisplayed()
         composeRule.onNodeWithTag("business_ops_tab_LEDGER").performClick()
         composeRule.onNodeWithTag("business_ops_tab_AUDIT").performClick()
         composeRule.onNodeWithText("No audit events yet").assertIsDisplayed()

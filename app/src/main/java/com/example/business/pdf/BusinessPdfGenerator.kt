@@ -485,15 +485,14 @@ object BusinessPdfGenerator {
         )
         y += 80f
 
-        val pnl = reports.profitAndLoss
         val cf = reports.cashFlow
 
         val kpiCards = listOf(
-            "Net Sales" to MoneyFormat.format(pnl.netSalesMinor, currencyCode),
-            "Accrual Net Profit" to MoneyFormat.format(pnl.accrualNetProfitMinor, currencyCode),
+            "Available Cash & Bank" to MoneyFormat.format(reports.totalAvailableBalanceMinor, currencyCode),
+            "Net Sales" to MoneyFormat.format(reports.netSalesMinor, currencyCode),
+            "Invested (Purchases + Exp)" to MoneyFormat.format(reports.totalInvestedSpentMinor, currencyCode),
             "Actual Net Cash Flow" to MoneyFormat.format(cf.netCashFlowMinor, currencyCode),
             "Total Purchases" to MoneyFormat.format(reports.purchaseTotalMinor, currencyCode),
-            "Operating Expenses" to MoneyFormat.format(reports.totalExpensesMinor, currencyCode),
             "Receivables / Payables" to "${MoneyFormat.format(reports.totalReceivablesMinor, currencyCode)} / ${MoneyFormat.format(reports.totalPayablesMinor, currencyCode)}",
         )
         y = drawMetricGrid(canvas, kpiCards, y, 2, cardFill, strokePaint, bodyFont, monoFont)
@@ -514,33 +513,29 @@ object BusinessPdfGenerator {
             y += 12f
         }
 
-        drawSectionRows(
-            "1. PROFIT & LOSS (ACCRUAL BASIS)",
-            listOf(
-                "Gross Sales" to MoneyFormat.format(pnl.grossSalesMinor, currencyCode),
-                "Less: Sales Returns" to MoneyFormat.format(pnl.salesReturnsMinor, currencyCode),
-                "Net Sales" to MoneyFormat.format(pnl.netSalesMinor, currencyCode),
-                "Other Business Income" to MoneyFormat.format(pnl.otherIncomeMinor, currencyCode),
-                "Total Revenue" to MoneyFormat.format(pnl.totalRevenueMinor, currencyCode),
-                "Less: Cost of Goods Sold (COGS)" to MoneyFormat.format(pnl.cogsMinor, currencyCode),
-                "Gross Profit" to MoneyFormat.format(pnl.grossProfitMinor, currencyCode),
-                "Less: Operating Expenses" to MoneyFormat.format(pnl.operatingExpensesMinor, currencyCode),
-                "Accrual Net Profit" to MoneyFormat.format(pnl.accrualNetProfitMinor, currencyCode),
-            )
+        val allocationRows = reports.accountAllocations
+            .filter { !it.account.isArchived }
+            .map { alloc ->
+                "${alloc.account.name} (In: ${MoneyFormat.minorToEditString(alloc.totalReceivedMinor)} | Out: ${MoneyFormat.minorToEditString(alloc.totalPaidMinor)})" to
+                    MoneyFormat.format(alloc.currentBalanceMinor, currencyCode)
+            } + listOf(
+            "Total Available Business Balance" to MoneyFormat.format(reports.totalAvailableBalanceMinor, currencyCode),
+            "Total Invested / Spent (Period)" to MoneyFormat.format(reports.totalInvestedSpentMinor, currencyCode),
         )
+        drawSectionRows("1. MONEY ALLOCATION & ACCOUNT BALANCES", allocationRows)
 
         drawSectionRows(
             "2. ACTUAL CASH FLOW STATEMENT",
             listOf(
                 "Customer Payments Collected" to MoneyFormat.format(cf.customerPaymentsReceivedMinor, currencyCode),
-                "Other Business Income Cash In" to MoneyFormat.format(cf.otherIncomeReceivedMinor, currencyCode),
-                "Total Cash Inflows" to MoneyFormat.format(cf.totalCashInflowMinor, currencyCode),
+                "Other Business Income Received" to MoneyFormat.format(cf.otherIncomeReceivedMinor, currencyCode),
+                "Total Money Received" to MoneyFormat.format(cf.totalCashInflowMinor, currencyCode),
                 "Supplier Payments Paid" to MoneyFormat.format(cf.supplierPaymentsPaidMinor, currencyCode),
                 "Operating Expenses Paid" to MoneyFormat.format(cf.operatingExpensesPaidMinor, currencyCode),
                 "Sales Return Cash Refunds" to MoneyFormat.format(cf.saleReturnRefundsMinor, currencyCode),
-                "Total Cash Outflows" to MoneyFormat.format(cf.totalCashOutflowMinor, currencyCode),
-                "Actual Net Cash Flow" to MoneyFormat.format(cf.netCashFlowMinor, currencyCode),
-                "Accrual Profit vs Cash Flow Difference" to MoneyFormat.format(pnl.accrualVsCashDeltaMinor, currencyCode),
+                "Total Money Paid" to MoneyFormat.format(cf.totalCashOutflowMinor, currencyCode),
+                "Net Cash Movement" to MoneyFormat.format(cf.netCashFlowMinor, currencyCode),
+                "Internal Account Transfers (Neutral)" to MoneyFormat.format(cf.internalTransfersVolumeMinor, currencyCode),
             )
         )
 
@@ -549,7 +544,6 @@ object BusinessPdfGenerator {
             listOf(
                 "Total Purchases (${reports.purchaseCount})" to MoneyFormat.format(reports.purchaseTotalMinor, currencyCode),
                 "Goods Subtotal" to MoneyFormat.format(reports.purchaseGoodsSubtotalMinor, currencyCode),
-                "Additional Purchase Expenses" to MoneyFormat.format(reports.purchaseAdditionalExpensesMinor, currencyCode),
                 "Paid to Suppliers on Period Purchases" to MoneyFormat.format(reports.purchasePaidMinor, currencyCode),
                 "Remaining Payable on Period Purchases" to MoneyFormat.format(reports.purchaseRemainingPayableMinor, currencyCode),
             ) + reports.expenseBreakdown.map {

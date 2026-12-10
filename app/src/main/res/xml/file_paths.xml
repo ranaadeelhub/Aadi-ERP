@@ -6,4 +6,10 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <cache-path
+        name="camera_tmp"
+        path="camera_tmp/" />
+    <files-path
+        name="business_receipts"
+        path="business_receipts/" />
 </paths>

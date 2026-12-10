@@ -89,6 +89,9 @@ interface BusinessCategoryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(categories: List<BusinessCategoryEntity>)
+
+    @Update
+    suspend fun update(category: BusinessCategoryEntity)
 }
 
 @Dao
@@ -134,6 +137,21 @@ interface PurchaseDao {
 
     @Update
     suspend fun update(purchase: PurchaseEntity)
+
+    @Query("SELECT * FROM purchase_items WHERE businessId = :businessId ORDER BY purchaseId DESC, sortOrder ASC, id ASC")
+    fun observeAllItems(businessId: Long = 1L): Flow<List<PurchaseItemEntity>>
+
+    @Query("SELECT * FROM purchase_items WHERE businessId = :businessId ORDER BY purchaseId ASC, sortOrder ASC, id ASC")
+    suspend fun getAllItemsOnce(businessId: Long = 1L): List<PurchaseItemEntity>
+
+    @Query("SELECT * FROM purchase_items WHERE purchaseId = :purchaseId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getItemsByPurchaseOnce(purchaseId: Long): List<PurchaseItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItems(items: List<PurchaseItemEntity>)
+
+    @Query("DELETE FROM purchase_items WHERE purchaseId = :purchaseId")
+    suspend fun deleteItemsByPurchase(purchaseId: Long)
 }
 
 @Dao

@@ -1,8 +1,5 @@
 package com.example.business.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,45 +10,41 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.business.db.CustomerEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.repo.BusinessDateFilter
 import com.example.business.ui.BusinessUiState
+import com.example.business.ui.components.businessCategoryIcon
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.AnimatedGlassProgressBar
 import com.example.ui.components.GlassCard
@@ -63,7 +56,7 @@ import com.example.util.MoneyFormat
 
 enum class BusinessReportSection(val labelEn: String, val labelUr: String) {
     ALL("All Reports", "تمام رپورٹس"),
-    PNL("Profit & Loss", "نفع و نقصان"),
+    ALLOCATION("Money Allocation", "رقم کی تقسیم"),
     CASH_FLOW("Cash Flow", "کیش فلو"),
     DAILY_SALES("Daily Sales", "روزانہ فروخت"),
     MONTHLY_SALES("Monthly Sales", "ماہانہ فروخت"),
@@ -73,6 +66,7 @@ enum class BusinessReportSection(val labelEn: String, val labelUr: String) {
     PAYABLES("Payables", "واجب الادا"),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BusinessReportsScreen(
     state: BusinessUiState,
@@ -80,10 +74,6 @@ fun BusinessReportsScreen(
     onExportFinancialPdf: (String, Boolean) -> Unit,
     onOpenCustomerStatement: (CustomerEntity) -> Unit,
     onOpenSupplierStatement: (SupplierEntity) -> Unit,
-    onExportBusinessBackup: (Uri, Boolean, String) -> Unit,
-    onPrepareBusinessImport: (Uri) -> Unit,
-    onConfirmBusinessImport: (Boolean, String) -> Unit,
-    onDismissBusinessImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -93,21 +83,7 @@ fun BusinessReportsScreen(
     val isUrdu = state.prefs.language.isUrdu
 
     var selectedReport by remember { mutableStateOf(BusinessReportSection.ALL) }
-    var showEncExportDialog by remember { mutableStateOf(false) }
-    var exportPassphrase by rememberSaveable { mutableStateOf("") }
-    var importPassphrase by rememberSaveable { mutableStateOf("") }
-
-    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let { onExportBusinessBackup(it, false, "") }
-    }
-    val exportEncLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val pass = exportPassphrase
-        exportPassphrase = ""
-        uri?.let { onExportBusinessBackup(it, true, pass) }
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { onPrepareBusinessImport(it) }
-    }
+    var showCustomRangePicker by remember { mutableStateOf(false) }
 
     val reports = state.reports
     val periodLabel = remember(state.dateFilter, state.customStartMillis, state.customEndMillis, isUrdu) {
@@ -160,7 +136,7 @@ fun BusinessReportsScreen(
                 }
             }
 
-            // Period filter strip
+            // Period filter strip (Daily, Weekly, Monthly, Yearly, Custom Date)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -171,11 +147,18 @@ fun BusinessReportsScreen(
                         BusinessDateFilter.WEEKLY to bStr.filterWeekly,
                         BusinessDateFilter.MONTHLY to bStr.filterMonthly,
                         BusinessDateFilter.YEARLY to bStr.filterYearly,
+                        BusinessDateFilter.CUSTOM_DATE to bStr.filterCustom,
                     ).forEach { (f, lbl) ->
                         GlassPillChip(
                             label = lbl,
                             selected = state.dateFilter == f,
-                            onClick = { onSelectDateFilter(f, null, null) }
+                            onClick = {
+                                if (f == BusinessDateFilter.CUSTOM_DATE) {
+                                    showCustomRangePicker = true
+                                } else {
+                                    onSelectDateFilter(f, null, null)
+                                }
+                            }
                         )
                     }
                 }
@@ -199,59 +182,49 @@ fun BusinessReportsScreen(
             }
 
             if (reports != null) {
-                val pnl = reports.profitAndLoss
                 val cf = reports.cashFlow
 
-                // Cash Flow vs Accrual Profit Distinction Card
-                if (selectedReport == BusinessReportSection.ALL || selectedReport == BusinessReportSection.PNL || selectedReport == BusinessReportSection.CASH_FLOW) {
+                // 1. Money Allocation & Account Balances Report
+                if (selectedReport == BusinessReportSection.ALL || selectedReport == BusinessReportSection.ALLOCATION) {
                     item {
-                        GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp, modifier = Modifier.testTag("pnl_vs_cashflow_card")) {
-                            Text("Accrual Profit vs Actual Cash Flow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp, modifier = Modifier.testTag("report_money_allocation")) {
+                            Text(
+                                if (isUrdu) "رقم کی تقسیم اور کھاتوں کا بیلنس" else "Money Allocation & Account Balances",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(bStr.accrualVsCashNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(bStr.netProfit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        MoneyFormat.format(pnl.accrualNetProfitMinor, currency, showSign = true, isPositive = pnl.accrualNetProfitMinor >= 0),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                                        color = if (pnl.accrualNetProfitMinor >= 0L) fin.income else fin.expense
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(bStr.actualCashFlow, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        MoneyFormat.format(cf.netCashFlowMinor, currency, showSign = true, isPositive = cf.netCashFlowMinor >= 0),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                                        color = if (cf.netCashFlowMinor >= 0L) MaterialTheme.colorScheme.primary else fin.expense
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 1. Profit & Loss Report
-                if (selectedReport == BusinessReportSection.ALL || selectedReport == BusinessReportSection.PNL) {
-                    item {
-                        GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp, modifier = Modifier.testTag("report_pnl")) {
-                            Text("Profit & Loss Statement (Accrual)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(8.dp))
-                            ReportLine("Gross Sales", MoneyFormat.format(pnl.grossSalesMinor, currency))
-                            ReportLine("Less: Sales Returns", MoneyFormat.format(pnl.salesReturnsMinor, currency), fin.expense)
-                            ReportLine("Net Sales", MoneyFormat.format(pnl.netSalesMinor, currency), MaterialTheme.colorScheme.primary)
-                            ReportLine("Other Business Income", MoneyFormat.format(pnl.otherIncomeMinor, currency), fin.income)
-                            ReportLine("Less: Cost of Goods Sold (COGS)", MoneyFormat.format(pnl.cogsMinor, currency), fin.warning)
-                            ReportLine("Gross Profit", MoneyFormat.format(pnl.grossProfitMinor, currency), fin.income)
-                            ReportLine("Less: Operating Expenses", MoneyFormat.format(pnl.operatingExpensesMinor, currency), fin.expense)
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                             ReportLine(
-                                "Accrual Net Profit",
-                                MoneyFormat.format(pnl.accrualNetProfitMinor, currency, showSign = true, isPositive = pnl.accrualNetProfitMinor >= 0),
-                                if (pnl.accrualNetProfitMinor >= 0L) fin.income else fin.expense,
+                                if (isUrdu) "دستیاب کل بیلنس" else "Total Available Balance",
+                                MoneyFormat.format(reports.totalAvailableBalanceMinor, currency),
+                                MaterialTheme.colorScheme.primary,
                                 bold = true
                             )
+                            ReportLine(
+                                if (isUrdu) "خریداری و اخراجات (کل خرچ)" else "Invested & Spent (Purchases + Expenses)",
+                                MoneyFormat.format(reports.totalInvestedSpentMinor, currency),
+                                fin.warning
+                            )
+                            if (reports.accountAllocations.isNotEmpty()) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                reports.accountAllocations.filter { !it.account.isArchived }.forEach { alloc ->
+                                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        ReportLine(
+                                            alloc.account.name,
+                                            MoneyFormat.format(alloc.currentBalanceMinor, currency),
+                                            if (alloc.currentBalanceMinor >= 0L) fin.income else fin.expense,
+                                            bold = true
+                                        )
+                                        Text(
+                                            text = "Received: ${MoneyFormat.format(alloc.totalReceivedMinor, currency)} • Paid: ${MoneyFormat.format(alloc.totalPaidMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -272,7 +245,7 @@ fun BusinessReportsScreen(
                             ReportLine("Total Cash Outflows", MoneyFormat.format(cf.totalCashOutflowMinor, currency), fin.expense, bold = true)
                             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                             ReportLine(
-                                "Net Actual Cash Flow",
+                                "Net Cash Flow",
                                 MoneyFormat.format(cf.netCashFlowMinor, currency, showSign = true, isPositive = cf.netCashFlowMinor >= 0),
                                 MaterialTheme.colorScheme.primary,
                                 bold = true
@@ -337,22 +310,50 @@ fun BusinessReportsScreen(
                     }
                 }
 
-                // 6. Expense Report
+                // 6. Expense Report with Category Icons
                 if (selectedReport == BusinessReportSection.ALL || selectedReport == BusinessReportSection.EXPENSES) {
                     item {
                         GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp, modifier = Modifier.testTag("report_expenses")) {
-                            Text("Expense Report by Category", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Expense Report by Category", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    MoneyFormat.format(reports.totalExpensesMinor, currency),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                    color = fin.expense
+                                )
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             if (reports.expenseBreakdown.isEmpty()) {
                                 Text("No operating expenses recorded in this period.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             } else {
                                 reports.expenseBreakdown.forEach { row ->
                                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                        ReportLine(
-                                            "${if (isUrdu) row.nameUr else row.nameEn} (${row.sharePercent}%)",
-                                            MoneyFormat.format(row.amountMinor, currency),
-                                            fin.expense
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = businessCategoryIcon(row.iconKey, row.nameEn),
+                                                contentDescription = null,
+                                                tint = fin.expense,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "${if (isUrdu) row.nameUr else row.nameEn} (${row.sharePercent}%)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = MoneyFormat.format(row.amountMinor, currency),
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = fin.expense
+                                            )
+                                        }
                                         AnimatedGlassProgressBar(progress = row.sharePercent / 100f, height = 6.dp)
                                     }
                                 }
@@ -427,128 +428,35 @@ fun BusinessReportsScreen(
                     }
                 }
             }
-
-            // Isolated Business Backup & Restore Card (Separate from Personal Finance + Drive-ready scope)
-            item {
-                GlassCard(cornerRadius = 22.dp, contentPadding = 16.dp, modifier = Modifier.testTag("business_backup_card")) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(bStr.businessBackupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "Exports only Business data (Sales, Purchases, Customers, Suppliers, Ledger & Audit) with scope=BUSINESS for safe offline restore or future Google Drive sync.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { exportJsonLauncher.launch("aadi_erp_business_backup.json") },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("business_export_json_button")
-                            ) {
-                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("JSON", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { showEncExportDialog = true },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("business_export_ffbak_button")
-                            ) {
-                                Text(".ffbak", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("business_import_button")
-                            ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Restore", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
-    if (showEncExportDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                exportPassphrase = ""
-                showEncExportDialog = false
-            },
-            title = { Text(bStr.exportBusinessEncrypted) },
-            text = {
-                OutlinedTextField(
-                    value = exportPassphrase,
-                    onValueChange = { exportPassphrase = it },
-                    label = { Text(strings.passphraseLabel) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
+    if (showCustomRangePicker) {
+        val pickerState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = state.customStartMillis,
+            initialSelectedEndDateMillis = state.customEndMillis,
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCustomRangePicker = false },
             confirmButton = {
-                Button(
-                    enabled = exportPassphrase.isNotBlank(),
+                TextButton(
+                    enabled = pickerState.selectedStartDateMillis != null && pickerState.selectedEndDateMillis != null,
                     onClick = {
-                        showEncExportDialog = false
-                        exportEncLauncher.launch("aadi_erp_business_secure.ffbak")
+                        onSelectDateFilter(
+                            BusinessDateFilter.CUSTOM_DATE,
+                            pickerState.selectedStartDateMillis,
+                            pickerState.selectedEndDateMillis
+                        )
+                        showCustomRangePicker = false
                     }
                 ) { Text(strings.save) }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    exportPassphrase = ""
-                    showEncExportDialog = false
-                }) { Text(strings.cancel) }
+                TextButton(onClick = { showCustomRangePicker = false }) { Text(strings.cancel) }
             }
-        )
-    }
-
-    state.pendingImport?.let { pending ->
-        AlertDialog(
-            onDismissRequest = onDismissBusinessImport,
-            title = { Text(bStr.importBusinessBackup) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Personal Finance records will NOT be touched. Choose whether to merge into or replace Business records.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (pending.isEncrypted) {
-                        OutlinedTextField(
-                            value = importPassphrase,
-                            onValueChange = { importPassphrase = it },
-                            label = { Text(strings.passphraseLabel) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !pending.isEncrypted || importPassphrase.isNotBlank(),
-                    onClick = {
-                        val p = importPassphrase
-                        importPassphrase = ""
-                        onConfirmBusinessImport(false, p)
-                    }
-                ) { Text(strings.mergeSkipDuplicates) }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        enabled = !pending.isEncrypted || importPassphrase.isNotBlank(),
-                        onClick = {
-                            val p = importPassphrase
-                            importPassphrase = ""
-                            onConfirmBusinessImport(true, p)
-                        }
-                    ) { Text(strings.replaceAllData) }
-                    TextButton(onClick = onDismissBusinessImport) { Text(strings.cancel) }
-                }
-            }
-        )
+        ) {
+            DateRangePicker(state = pickerState, modifier = Modifier.height(420.dp))
+        }
     }
 }
 

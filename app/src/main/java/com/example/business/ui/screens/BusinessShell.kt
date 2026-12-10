@@ -63,11 +63,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessLedgerEntryEntity
+import com.example.business.db.BusinessLedgerType
 import com.example.business.db.CustomerEntity
 import com.example.business.db.PurchaseEntity
 import com.example.business.db.SaleEntity
 import com.example.business.db.SupplierEntity
+import com.example.business.repo.BusinessAnalytics
 import com.example.business.ui.BusinessViewModel
+import com.example.business.ui.components.FullScreenReceiptDialog
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.LocalFinanceColors
 
@@ -100,10 +103,14 @@ fun BusinessShell(
     var saleForReturn by remember { mutableStateOf<SaleEntity?>(null) }
     var showCustomerPayment by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
     var showPurchaseSheet by remember { mutableStateOf(false) }
+    var editingPurchase by remember { mutableStateOf<PurchaseEntity?>(null) }
+    var deletingPurchase by remember { mutableStateOf<PurchaseEntity?>(null) }
     var showSupplierPayment by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
     var showExpenseSheet by remember { mutableStateOf<Boolean?>(null) } // true=expense, false=otherIncome
+    var editingExpenseIncomeEntry by remember { mutableStateOf<BusinessLedgerEntryEntity?>(null) }
     var showTransferSheet by remember { mutableStateOf(false) }
     var adjustAccount by remember { mutableStateOf<Long?>(null) }
+    var historyAccount by remember { mutableStateOf<BusinessAccountEntity?>(null) }
 
     var editingCustomer by remember { mutableStateOf<Pair<Boolean, CustomerEntity?>?>(null) }
     var editingSupplier by remember { mutableStateOf<Pair<Boolean, SupplierEntity?>?>(null) }
@@ -112,6 +119,7 @@ fun BusinessShell(
     var voidingLedgerEntry by remember { mutableStateOf<BusinessLedgerEntryEntity?>(null) }
     var statementCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var statementSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
+    var fullScreenReceiptUri by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.snackbarMessage) {
@@ -138,6 +146,22 @@ fun BusinessShell(
         BizNavDest(BusinessTab.PARTIES, bStr.navParties, Icons.Filled.Group, Icons.Outlined.Group),
         BizNavDest(BusinessTab.REPORTS, bStr.navReports, Icons.Filled.Assessment, Icons.Outlined.Assessment),
     )
+
+    fun handleInspectOrEditLedgerEntry(entry: BusinessLedgerEntryEntity) {
+        when (entry.type) {
+            BusinessLedgerType.BUSINESS_EXPENSE,
+            BusinessLedgerType.OTHER_INCOME -> editingExpenseIncomeEntry = entry
+            BusinessLedgerType.PURCHASE_INVOICE -> {
+                val pur = entry.linkedPurchaseId?.let { id -> state.purchases.firstOrNull { it.id == id } }
+                if (pur != null && !pur.isVoided) {
+                    editingPurchase = pur
+                } else {
+                    editingLedgerEntry = entry
+                }
+            }
+            else -> editingLedgerEntry = entry
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -227,7 +251,12 @@ fun BusinessShell(
                                 partiesInitialTab = BusinessPartiesTab.CUSTOMERS
                                 currentTab = BusinessTab.PARTIES
                             },
-                            onInspectEntry = { entry -> editingLedgerEntry = entry }
+                            onOpenAccounts = {
+                                partiesInitialTab = BusinessPartiesTab.ACCOUNTS
+                                currentTab = BusinessTab.PARTIES
+                            },
+                            onInspectEntry = ::handleInspectOrEditLedgerEntry,
+                            onViewReceipt = { fullScreenReceiptUri = it }
                         )
 
                         BusinessTab.OPERATIONS -> BusinessOperationsScreen(
@@ -241,8 +270,13 @@ fun BusinessShell(
                             onSaleReturn = { sale -> saleForReturn = sale },
                             onExportSalePdf = viewModel::exportAndShareSaleInvoicePdf,
                             onPayPurchase = { pur -> showSupplierPayment = pur.supplierId to pur.id },
-                            onEditLedgerEntry = { entry -> editingLedgerEntry = entry },
-                            onVoidLedgerEntry = { entry -> voidingLedgerEntry = entry }
+                            onEditLedgerEntry = ::handleInspectOrEditLedgerEntry,
+                            onVoidLedgerEntry = { entry -> voidingLedgerEntry = entry },
+                            onEditPurchase = { pur -> editingPurchase = pur },
+                            onDeletePurchase = { pur -> deletingPurchase = pur },
+                            onRestorePurchase = viewModel::restoreDeletedPurchase,
+                            onRestoreLedgerEntry = viewModel::restoreVoidedLedgerEntry,
+                            onViewReceipt = { fullScreenReceiptUri = it }
                         )
 
                         BusinessTab.PARTIES -> BusinessPartiesScreen(
@@ -257,7 +291,8 @@ fun BusinessShell(
                             onAddOrEditAccount = { a -> editingAccount = true to a },
                             onToggleArchiveAccount = viewModel::toggleArchiveAccount,
                             onTransferAccounts = { showTransferSheet = true },
-                            onAdjustAccountBalance = { a -> adjustAccount = a.id }
+                            onAdjustAccountBalance = { a -> adjustAccount = a.id },
+                            onOpenAccountHistory = { acc -> historyAccount = acc }
                         )
 
                         BusinessTab.REPORTS -> BusinessReportsScreen(
@@ -265,11 +300,7 @@ fun BusinessShell(
                             onSelectDateFilter = viewModel::setDateFilter,
                             onExportFinancialPdf = viewModel::exportAndShareFinancialReportPdf,
                             onOpenCustomerStatement = { c -> statementCustomer = c },
-                            onOpenSupplierStatement = { s -> statementSupplier = s },
-                            onExportBusinessBackup = viewModel::exportBusinessToUri,
-                            onPrepareBusinessImport = viewModel::prepareBusinessImportFromUri,
-                            onConfirmBusinessImport = viewModel::executePendingImport,
-                            onDismissBusinessImport = viewModel::dismissPendingImport
+                            onOpenSupplierStatement = { s -> statementSupplier = s }
                         )
                     }
                 }
@@ -317,11 +348,69 @@ fun BusinessShell(
     if (showPurchaseSheet) {
         PurchaseEntrySheet(
             state = state,
-            onSave = { supId, dt, inv, desc, qty, cost, extra, paid, accId, method, note ->
-                viewModel.recordPurchase(supId, dt, inv, desc, qty, cost, extra, paid, accId, method, note)
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onSave = { supId, dt, inv, items, extra, paid, accId, method, receiptUri, desc, note, _ ->
+                viewModel.recordPurchaseWithItems(
+                    supplierId = supId,
+                    purchaseDateMillis = dt,
+                    invoiceNumberInput = inv,
+                    items = items,
+                    additionalExpenseMinor = extra,
+                    paidMinor = paid,
+                    accountId = accId,
+                    paymentMethod = method,
+                    receiptUri = receiptUri,
+                    description = desc,
+                    note = note
+                )
                 showPurchaseSheet = false
             },
             onDismiss = { showPurchaseSheet = false }
+        )
+    }
+
+    editingPurchase?.let { pur ->
+        val existingItems = state.purchaseItemsByPurchaseId[pur.id].orEmpty()
+        PurchaseEntrySheet(
+            state = state,
+            editingPurchase = pur,
+            editingItems = existingItems,
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onSave = { supId, dt, _, items, extra, paid, accId, method, receiptUri, desc, note, editReason ->
+                viewModel.editPurchaseWithItems(
+                    purchaseId = pur.id,
+                    supplierId = supId,
+                    purchaseDateMillis = dt,
+                    items = items,
+                    additionalExpenseMinor = extra,
+                    paidMinor = paid,
+                    accountId = accId,
+                    paymentMethod = method,
+                    receiptUri = receiptUri,
+                    description = desc,
+                    note = note,
+                    editReason = editReason
+                )
+                editingPurchase = null
+            },
+            onDismiss = { editingPurchase = null }
+        )
+    }
+
+    deletingPurchase?.let { pur ->
+        DeleteWithReasonDialog(
+            title = if (state.prefs.language.isUrdu) "خریداری حذف کریں" else "Delete Purchase",
+            itemSummary = "${pur.invoiceNumber} • ${pur.supplierNameSnapshot}",
+            quickReasons = if (state.prefs.language.isUrdu) {
+                listOf("خریداری کی غلط مقدار", "خریداری کی غلط قیمت", "ڈپلیکیٹ اندراج", "خریداری منسوخ")
+            } else {
+                listOf("Incorrect purchase quantity", "Wrong purchase price entered", "Duplicate purchase entry", "Purchase cancelled")
+            },
+            onConfirmDelete = { reason ->
+                viewModel.deletePurchase(pur.id, reason)
+                deletingPurchase = null
+            },
+            onDismiss = { deletingPurchase = null }
         )
     }
 
@@ -342,13 +431,39 @@ fun BusinessShell(
         BusinessExpenseIncomeSheet(
             isExpense = isExpense,
             state = state,
+            onViewReceipt = { fullScreenReceiptUri = it },
             onAddCustomCategory = viewModel::addCustomCategory,
-            onSave = { catId, accId, amt, ts, desc, uri ->
+            onSave = { catId, accId, amt, ts, desc, uri, _ ->
                 if (isExpense) viewModel.recordExpense(catId, accId, amt, ts, desc, uri)
                 else viewModel.recordOtherIncome(catId, accId, amt, ts, desc, uri)
                 showExpenseSheet = null
             },
             onDismiss = { showExpenseSheet = null }
+        )
+    }
+
+    editingExpenseIncomeEntry?.let { entry ->
+        val isExpense = entry.type == BusinessLedgerType.BUSINESS_EXPENSE
+        BusinessExpenseIncomeSheet(
+            isExpense = isExpense,
+            state = state,
+            editingEntry = entry,
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onAddCustomCategory = viewModel::addCustomCategory,
+            onSave = { catId, accId, amt, ts, desc, uri, editReason ->
+                viewModel.editExpenseOrIncome(
+                    entryId = entry.id,
+                    categoryId = catId,
+                    accountId = accId,
+                    amountMinor = amt,
+                    timestamp = ts,
+                    description = desc,
+                    receiptUri = uri,
+                    editReason = editReason
+                )
+                editingExpenseIncomeEntry = null
+            },
+            onDismiss = { editingExpenseIncomeEntry = null }
         )
     }
 
@@ -372,6 +487,25 @@ fun BusinessShell(
                 adjustAccount = null
             },
             onDismiss = { adjustAccount = null }
+        )
+    }
+
+    historyAccount?.let { acc ->
+        val allocation = state.reports?.accountAllocations?.firstOrNull { it.account.id == acc.id }
+        val items = BusinessAnalytics.computeAccountHistory(
+            accountId = acc.id,
+            accounts = state.accounts,
+            categories = state.categories,
+            ledgerEntries = state.unifiedLedger.map { it.entry }
+        )
+        AccountHistoryDialog(
+            account = acc,
+            allocation = allocation,
+            items = items,
+            currencyCode = state.prefs.currencyCode,
+            isUrdu = state.prefs.language.isUrdu,
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onDismiss = { historyAccount = null }
         )
     }
 
@@ -456,6 +590,14 @@ fun BusinessShell(
                 onDismiss = { statementSupplier = null }
             )
         }
+    }
+
+    fullScreenReceiptUri?.let { uri ->
+        FullScreenReceiptDialog(
+            receiptUri = uri,
+            isUrdu = state.prefs.language.isUrdu,
+            onDismiss = { fullScreenReceiptUri = null }
+        )
     }
 }
 
