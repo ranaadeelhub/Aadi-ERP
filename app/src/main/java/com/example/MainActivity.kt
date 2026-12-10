@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Home
@@ -83,8 +85,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.business.ui.BusinessViewModel
+import com.example.business.ui.screens.BusinessShell
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
+import com.example.data.prefs.AppSection
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
@@ -210,9 +215,119 @@ fun FamilyFinanceApp(
                     return@AadiGlassBackground
                 }
 
-                MainShell(state = state, viewModel = viewModel)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                ) {
+                    AppSectionSwitcherBar(
+                        activeSection = state.prefs.activeAppSection,
+                        onSelectSection = viewModel::setActiveAppSection
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        when (state.prefs.activeAppSection) {
+                            AppSection.PERSONAL -> MainShell(state = state, viewModel = viewModel)
+                            AppSection.BUSINESS -> {
+                                val businessViewModel: BusinessViewModel = viewModel()
+                                BusinessShell(viewModel = businessViewModel)
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun AppSectionSwitcherBar(
+    activeSection: AppSection,
+    onSelectSection: (AppSection) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val bStr = strings.business
+    val fin = LocalFinanceColors.current
+    val barShape = RoundedCornerShape(999.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = barShape,
+            color = fin.glassSurface,
+            border = BorderStroke(1.dp, fin.glassBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(barShape)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SectionSwitchPill(
+                    label = bStr.sectionPersonal,
+                    icon = Icons.Filled.Person,
+                    selected = activeSection == AppSection.PERSONAL,
+                    onClick = { onSelectSection(AppSection.PERSONAL) },
+                    modifier = Modifier.weight(1f).testTag("section_switcher_PERSONAL")
+                )
+                SectionSwitchPill(
+                    label = bStr.sectionBusiness,
+                    icon = Icons.Filled.Storefront,
+                    selected = activeSection == AppSection.BUSINESS,
+                    onClick = { onSelectSection(AppSection.BUSINESS) },
+                    modifier = Modifier.weight(1f).testTag("section_switcher_BUSINESS")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionSwitchPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fin = LocalFinanceColors.current
+    val shape = RoundedCornerShape(999.dp)
+    val bgMod = if (selected) {
+        Modifier
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)))
+    } else {
+        Modifier.clip(shape)
+    }
+    Row(
+        modifier = modifier
+            .then(bgMod)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -309,7 +424,6 @@ private fun MainShell(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(bottom = innerPadding.calculateBottomPadding())
             ) {
                 if (useRail) {

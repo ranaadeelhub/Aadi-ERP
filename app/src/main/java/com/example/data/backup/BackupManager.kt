@@ -1,6 +1,7 @@
 package com.example.data.backup
 
 import androidx.room.withTransaction
+import com.example.BuildConfig
 import com.example.data.db.AccountEntity
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
@@ -43,7 +44,9 @@ class BackupManager(private val db: AppDatabase) {
 
     suspend fun exportFullJson(): String {
         val root = JSONObject()
+        root.put("backupScope", "PERSONAL")
         root.put("schemaVersion", 1)
+        root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
         root.put("accounts", JSONArray().apply {
@@ -248,6 +251,10 @@ class BackupManager(private val db: AppDatabase) {
 
     suspend fun importFullJson(jsonString: String, replaceExisting: Boolean): BackupImportSummary {
         val root = JSONObject(jsonString)
+        val scope = root.optString("backupScope", "PERSONAL")
+        require(scope == "PERSONAL") {
+            "This file is a Business backup. Please restore it in the Business Management module."
+        }
         require(root.has("schemaVersion") && root.has("accounts") && root.has("transactions")) {
             "Invalid backup JSON structure"
         }

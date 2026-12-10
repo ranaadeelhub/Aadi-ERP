@@ -1,0 +1,191 @@
+package com.example.business.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BusinessProfileDao {
+    @Query("SELECT * FROM business_profiles WHERE id = 1 LIMIT 1")
+    fun observeProfile(): Flow<BusinessProfileEntity?>
+
+    @Query("SELECT * FROM business_profiles WHERE id = 1 LIMIT 1")
+    suspend fun getProfileOnce(): BusinessProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: BusinessProfileEntity)
+}
+
+@Dao
+interface BusinessAccountDao {
+    @Query("SELECT * FROM business_accounts WHERE businessId = :businessId ORDER BY isArchived ASC, id ASC")
+    fun observeAll(businessId: Long = 1L): Flow<List<BusinessAccountEntity>>
+
+    @Query("SELECT * FROM business_accounts WHERE businessId = :businessId ORDER BY id ASC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<BusinessAccountEntity>
+
+    @Query("SELECT * FROM business_accounts WHERE id = :id")
+    suspend fun getById(id: Long): BusinessAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(account: BusinessAccountEntity): Long
+
+    @Update
+    suspend fun update(account: BusinessAccountEntity)
+
+    @Query("UPDATE business_accounts SET isArchived = :archived WHERE id = :id")
+    suspend fun setArchived(id: Long, archived: Boolean)
+}
+
+@Dao
+interface CustomerDao {
+    @Query("SELECT * FROM customers WHERE businessId = :businessId ORDER BY isArchived ASC, name COLLATE NOCASE ASC")
+    fun observeAll(businessId: Long = 1L): Flow<List<CustomerEntity>>
+
+    @Query("SELECT * FROM customers WHERE businessId = :businessId ORDER BY id ASC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<CustomerEntity>
+
+    @Query("SELECT * FROM customers WHERE id = :id")
+    suspend fun getById(id: Long): CustomerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(customer: CustomerEntity): Long
+
+    @Update
+    suspend fun update(customer: CustomerEntity)
+}
+
+@Dao
+interface SupplierDao {
+    @Query("SELECT * FROM suppliers WHERE businessId = :businessId ORDER BY isArchived ASC, name COLLATE NOCASE ASC")
+    fun observeAll(businessId: Long = 1L): Flow<List<SupplierEntity>>
+
+    @Query("SELECT * FROM suppliers WHERE businessId = :businessId ORDER BY id ASC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<SupplierEntity>
+
+    @Query("SELECT * FROM suppliers WHERE id = :id")
+    suspend fun getById(id: Long): SupplierEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(supplier: SupplierEntity): Long
+
+    @Update
+    suspend fun update(supplier: SupplierEntity)
+}
+
+@Dao
+interface BusinessCategoryDao {
+    @Query("SELECT * FROM business_categories WHERE businessId = :businessId ORDER BY isCustom ASC, id ASC")
+    fun observeAll(businessId: Long = 1L): Flow<List<BusinessCategoryEntity>>
+
+    @Query("SELECT * FROM business_categories WHERE businessId = :businessId ORDER BY id ASC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<BusinessCategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(category: BusinessCategoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(categories: List<BusinessCategoryEntity>)
+}
+
+@Dao
+interface SaleDao {
+    @Query("SELECT * FROM sales WHERE businessId = :businessId ORDER BY saleDateMillis DESC, id DESC")
+    fun observeAll(businessId: Long = 1L): Flow<List<SaleEntity>>
+
+    @Query("SELECT * FROM sales WHERE businessId = :businessId ORDER BY saleDateMillis DESC, id DESC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<SaleEntity>
+
+    @Query("SELECT * FROM sales WHERE id = :id")
+    suspend fun getById(id: Long): SaleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(sale: SaleEntity): Long
+
+    @Update
+    suspend fun update(sale: SaleEntity)
+
+    @Query("SELECT * FROM sale_returns WHERE businessId = :businessId ORDER BY returnDateMillis DESC, id DESC")
+    fun observeReturns(businessId: Long = 1L): Flow<List<SaleReturnEntity>>
+
+    @Query("SELECT * FROM sale_returns WHERE businessId = :businessId ORDER BY returnDateMillis DESC, id DESC")
+    suspend fun getAllReturnsOnce(businessId: Long = 1L): List<SaleReturnEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReturn(ret: SaleReturnEntity): Long
+}
+
+@Dao
+interface PurchaseDao {
+    @Query("SELECT * FROM purchases WHERE businessId = :businessId ORDER BY purchaseDateMillis DESC, id DESC")
+    fun observeAll(businessId: Long = 1L): Flow<List<PurchaseEntity>>
+
+    @Query("SELECT * FROM purchases WHERE businessId = :businessId ORDER BY purchaseDateMillis DESC, id DESC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<PurchaseEntity>
+
+    @Query("SELECT * FROM purchases WHERE id = :id")
+    suspend fun getById(id: Long): PurchaseEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(purchase: PurchaseEntity): Long
+
+    @Update
+    suspend fun update(purchase: PurchaseEntity)
+}
+
+@Dao
+interface PartyPaymentDao {
+    @Query("SELECT * FROM customer_payments WHERE businessId = :businessId ORDER BY paymentDateMillis DESC, id DESC")
+    fun observeCustomerPayments(businessId: Long = 1L): Flow<List<CustomerPaymentEntity>>
+
+    @Query("SELECT * FROM customer_payments WHERE businessId = :businessId ORDER BY paymentDateMillis DESC, id DESC")
+    suspend fun getAllCustomerPaymentsOnce(businessId: Long = 1L): List<CustomerPaymentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCustomerPayment(payment: CustomerPaymentEntity): Long
+
+    @Query("UPDATE customer_payments SET isVoided = 1 WHERE id = :id")
+    suspend fun voidCustomerPayment(id: Long)
+
+    @Query("SELECT * FROM supplier_payments WHERE businessId = :businessId ORDER BY paymentDateMillis DESC, id DESC")
+    fun observeSupplierPayments(businessId: Long = 1L): Flow<List<SupplierPaymentEntity>>
+
+    @Query("SELECT * FROM supplier_payments WHERE businessId = :businessId ORDER BY paymentDateMillis DESC, id DESC")
+    suspend fun getAllSupplierPaymentsOnce(businessId: Long = 1L): List<SupplierPaymentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSupplierPayment(payment: SupplierPaymentEntity): Long
+
+    @Query("UPDATE supplier_payments SET isVoided = 1 WHERE id = :id")
+    suspend fun voidSupplierPayment(id: Long)
+}
+
+@Dao
+interface BusinessLedgerDao {
+    @Query("SELECT * FROM business_ledger_entries WHERE businessId = :businessId ORDER BY timestamp DESC, id DESC")
+    fun observeAll(businessId: Long = 1L): Flow<List<BusinessLedgerEntryEntity>>
+
+    @Query("SELECT * FROM business_ledger_entries WHERE businessId = :businessId ORDER BY timestamp DESC, id DESC")
+    suspend fun getAllOnce(businessId: Long = 1L): List<BusinessLedgerEntryEntity>
+
+    @Query("SELECT * FROM business_ledger_entries WHERE id = :id")
+    suspend fun getById(id: Long): BusinessLedgerEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: BusinessLedgerEntryEntity): Long
+
+    @Update
+    suspend fun update(entry: BusinessLedgerEntryEntity)
+
+    @Query("SELECT * FROM business_audit_log WHERE businessId = :businessId ORDER BY timestamp DESC, id DESC LIMIT 300")
+    fun observeAuditLog(businessId: Long = 1L): Flow<List<BusinessAuditLogEntity>>
+
+    @Query("SELECT * FROM business_audit_log WHERE businessId = :businessId ORDER BY timestamp DESC, id DESC")
+    suspend fun getAllAuditOnce(businessId: Long = 1L): List<BusinessAuditLogEntity>
+
+    @Insert
+    suspend fun insertAudit(audit: BusinessAuditLogEntity): Long
+}

@@ -15,8 +15,13 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "family_finance_prefs")
 
+enum class AppSection {
+    PERSONAL, BUSINESS
+}
+
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
+    val activeAppSection: AppSection = AppSection.PERSONAL,
     val language: AppLanguage = AppLanguage.EN,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val currencyCode: String = "PKR",
@@ -39,6 +44,7 @@ data class UserPreferences(
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val ACTIVE_APP_SECTION = stringPreferencesKey("active_app_section")
         val LANGUAGE = stringPreferencesKey("language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CURRENCY = stringPreferencesKey("currency_code")
@@ -60,6 +66,9 @@ class UserPreferencesRepository(private val context: Context) {
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         UserPreferences(
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            activeAppSection = runCatching {
+                AppSection.valueOf(prefs[Keys.ACTIVE_APP_SECTION] ?: AppSection.PERSONAL.name)
+            }.getOrDefault(AppSection.PERSONAL),
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE] ?: "en"),
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
@@ -87,6 +96,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.CURRENCY] = currency
             prefs[Keys.USER_NAME] = userName.trim()
         }
+    }
+
+    suspend fun setActiveAppSection(section: AppSection) {
+        context.dataStore.edit { it[Keys.ACTIVE_APP_SECTION] = section.name }
     }
 
     suspend fun setLanguage(language: AppLanguage) {

@@ -1,0 +1,771 @@
+package com.example.business.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.business.backup.BusinessBackupManager
+import com.example.business.db.BusinessAccountEntity
+import com.example.business.db.BusinessAccountType
+import com.example.business.db.BusinessAuditLogEntity
+import com.example.business.db.BusinessCategoryEntity
+import com.example.business.db.BusinessCategoryType
+import com.example.business.db.BusinessDatabase
+import com.example.business.db.BusinessProfileEntity
+import com.example.business.db.CustomerEntity
+import com.example.business.db.CustomerPaymentEntity
+import com.example.business.db.PurchaseEntity
+import com.example.business.db.SaleEntity
+import com.example.business.db.SaleReturnEntity
+import com.example.business.db.SupplierEntity
+import com.example.business.db.SupplierPaymentEntity
+import com.example.business.pdf.BusinessPdfGenerator
+import com.example.business.repo.BusinessAnalytics
+import com.example.business.repo.BusinessDashboardMetrics
+import com.example.business.repo.BusinessDateFilter
+import com.example.business.repo.BusinessFinancialReports
+import com.example.business.repo.BusinessRepository
+import com.example.business.repo.CustomerStatementReport
+import com.example.business.repo.CustomerSummary
+import com.example.business.repo.SupplierStatementReport
+import com.example.business.repo.SupplierSummary
+import com.example.business.repo.UnifiedLedgerRow
+import com.example.data.prefs.UserPreferences
+import com.example.data.prefs.UserPreferencesRepository
+import com.example.pdf.PdfReportGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class PendingBusinessImport(
+    val content: String,
+    val isEncrypted: Boolean,
+)
+
+data class BusinessUiState(
+    val isReady: Boolean = false,
+    val prefs: UserPreferences = UserPreferences(),
+    val profile: BusinessProfileEntity = BusinessProfileEntity(),
+    val dateFilter: BusinessDateFilter = BusinessDateFilter.MONTHLY,
+    val customStartMillis: Long? = null,
+    val customEndMillis: Long? = null,
+    val accounts: List<BusinessAccountEntity> = emptyList(),
+    val accountBalances: Map<Long, Long> = emptyMap(),
+    val customers: List<CustomerEntity> = emptyList(),
+    val customerSummaries: List<CustomerSummary> = emptyList(),
+    val suppliers: List<SupplierEntity> = emptyList(),
+    val supplierSummaries: List<SupplierSummary> = emptyList(),
+    val categories: List<BusinessCategoryEntity> = emptyList(),
+    val sales: List<SaleEntity> = emptyList(),
+    val saleReturns: List<SaleReturnEntity> = emptyList(),
+    val purchases: List<PurchaseEntity> = emptyList(),
+    val customerPayments: List<CustomerPaymentEntity> = emptyList(),
+    val supplierPayments: List<SupplierPaymentEntity> = emptyList(),
+    val unifiedLedger: List<UnifiedLedgerRow> = emptyList(),
+    val auditLog: List<BusinessAuditLogEntity> = emptyList(),
+    val reports: BusinessFinancialReports? = null,
+    val dashboard: BusinessDashboardMetrics = BusinessDashboardMetrics(
+        todaySalesMinor = 0L,
+        monthlySalesMinor = 0L,
+        periodSalesMinor = 0L,
+        periodOtherIncomeMinor = 0L,
+        periodTotalIncomeMinor = 0L,
+        periodExpensesMinor = 0L,
+        periodCogsMinor = 0L,
+        periodNetProfitMinor = 0L,
+        periodCashFlowMinor = 0L,
+        customerReceivablesMinor = 0L,
+        supplierPayablesMinor = 0L,
+        cashBalanceMinor = 0L,
+        bankBalanceMinor = 0L,
+        digitalWalletBalanceMinor = 0L,
+        totalLiquidBalanceMinor = 0L,
+    ),
+    val snackbarMessage: String? = null,
+    val pendingImport: PendingBusinessImport? = null,
+)
+
+private data class CoreBusinessData(
+    val profile: BusinessProfileEntity,
+    val accounts: List<BusinessAccountEntity>,
+    val customers: List<CustomerEntity>,
+    val suppliers: List<SupplierEntity>,
+    val categories: List<BusinessCategoryEntity>,
+)
+
+private data class DocsBusinessData(
+    val sales: List<SaleEntity>,
+    val saleReturns: List<SaleReturnEntity>,
+    val purchases: List<PurchaseEntity>,
+    val customerPayments: List<CustomerPaymentEntity>,
+    val supplierPayments: List<SupplierPaymentEntity>,
+)
+
+class BusinessViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = BusinessDatabase.getInstance(application)
+    private val repo = BusinessRepository(db)
+    private val backupManager = BusinessBackupManager(db)
+    private val prefsRepo = UserPreferencesRepository(application)
+
+    private val isReadyFlow = MutableStateFlow(false)
+    private val filterFlow = MutableStateFlow(BusinessDateFilter.MONTHLY)
+    private val customRangeFlow = MutableStateFlow<Pair<Long?, Long?>>(null to null)
+    private val snackbarFlow = MutableStateFlow<String?>(null)
+    private val pendingImportFlow = MutableStateFlow<PendingBusinessImport?>(null)
+
+    private val coreFlow = combine(
+        db.profileDao().observeProfile(),
+        db.accountDao().observeAll(),
+        db.customerDao().observeAll(),
+        db.supplierDao().observeAll(),
+        db.categoryDao().observeAll(),
+    ) { profile, accounts, customers, suppliers, categories ->
+        CoreBusinessData(
+            profile = profile ?: BusinessProfileEntity(),
+            accounts = accounts,
+            customers = customers,
+            suppliers = suppliers,
+            categories = categories,
+        )
+    }
+
+    private val docsFlow = combine(
+        db.saleDao().observeAll(),
+        db.saleDao().observeReturns(),
+        db.purchaseDao().observeAll(),
+        db.partyPaymentDao().observeCustomerPayments(),
+        db.partyPaymentDao().observeSupplierPayments(),
+    ) { sales, returns, purchases, custPays, supPays ->
+        DocsBusinessData(
+            sales = sales,
+            saleReturns = returns,
+            purchases = purchases,
+            customerPayments = custPays,
+            supplierPayments = supPays,
+        )
+    }
+
+    private val ledgerMetaFlow = combine(
+        db.ledgerDao().observeAll(),
+        db.ledgerDao().observeAuditLog(),
+        filterFlow,
+        customRangeFlow,
+    ) { entries, audit, filter, range ->
+        QuadLedgerMeta(entries, audit, filter, range)
+    }
+
+    private data class QuadLedgerMeta(
+        val entries: List<com.example.business.db.BusinessLedgerEntryEntity>,
+        val audit: List<BusinessAuditLogEntity>,
+        val filter: BusinessDateFilter,
+        val range: Pair<Long?, Long?>,
+    )
+
+    val uiState: StateFlow<BusinessUiState> = combine(
+        isReadyFlow,
+        prefsRepo.preferencesFlow,
+        coreFlow,
+        docsFlow,
+        ledgerMetaFlow,
+        snackbarFlow,
+        pendingImportFlow,
+    ) { arr ->
+        val ready = arr[0] as Boolean
+        val prefs = arr[1] as UserPreferences
+        val core = arr[2] as CoreBusinessData
+        val docs = arr[3] as DocsBusinessData
+        val meta = arr[4] as QuadLedgerMeta
+        val snackbar = arr[5] as String?
+        val pendingImport = arr[6] as PendingBusinessImport?
+
+        val (startMillis, endMillis) = BusinessAnalytics.periodBounds(
+            filter = meta.filter,
+            customStartMillis = meta.range.first,
+            customEndMillis = meta.range.second,
+        )
+        val balances = BusinessAnalytics.computeAccountBalances(core.accounts, meta.entries)
+        val unified = BusinessAnalytics.computeUnifiedLedgerRows(core.accounts, meta.entries)
+        val customerSummaries = BusinessAnalytics.computeCustomerSummaries(
+            core.customers, docs.sales, docs.saleReturns, docs.customerPayments
+        )
+        val supplierSummaries = BusinessAnalytics.computeSupplierSummaries(
+            core.suppliers, docs.purchases, docs.supplierPayments
+        )
+        val reports = BusinessAnalytics.computeFinancialReports(
+            periodStartMillis = startMillis,
+            periodEndMillis = endMillis,
+            accounts = core.accounts,
+            customers = core.customers,
+            suppliers = core.suppliers,
+            categories = core.categories,
+            sales = docs.sales,
+            saleReturns = docs.saleReturns,
+            purchases = docs.purchases,
+            customerPayments = docs.customerPayments,
+            supplierPayments = docs.supplierPayments,
+            ledgerEntries = meta.entries,
+            isUrdu = prefs.language.isUrdu,
+        )
+        val dashboard = BusinessAnalytics.computeDashboardMetrics(
+            accounts = core.accounts,
+            accountBalances = balances,
+            reports = reports,
+            sales = docs.sales,
+            saleReturns = docs.saleReturns,
+        )
+
+        BusinessUiState(
+            isReady = ready,
+            prefs = prefs,
+            profile = core.profile,
+            dateFilter = meta.filter,
+            customStartMillis = meta.range.first ?: startMillis,
+            customEndMillis = meta.range.second ?: endMillis,
+            accounts = core.accounts,
+            accountBalances = balances,
+            customers = core.customers,
+            customerSummaries = customerSummaries,
+            suppliers = core.suppliers,
+            supplierSummaries = supplierSummaries,
+            categories = core.categories,
+            sales = docs.sales,
+            saleReturns = docs.saleReturns,
+            purchases = docs.purchases,
+            customerPayments = docs.customerPayments,
+            supplierPayments = docs.supplierPayments,
+            unifiedLedger = unified,
+            auditLog = meta.audit,
+            reports = reports,
+            dashboard = dashboard,
+            snackbarMessage = snackbar,
+            pendingImport = pendingImport,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = BusinessUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            val prefs = prefsRepo.preferencesFlow.first()
+            repo.ensureSeeded(prefs.currencyCode)
+            isReadyFlow.value = true
+        }
+    }
+
+    fun clearSnackbar() {
+        snackbarFlow.value = null
+    }
+
+    fun showMessage(msg: String) {
+        snackbarFlow.value = msg
+    }
+
+    fun setDateFilter(filter: BusinessDateFilter, customStart: Long? = null, customEnd: Long? = null) {
+        filterFlow.value = filter
+        if (filter == BusinessDateFilter.CUSTOM_DATE && (customStart != null || customEnd != null)) {
+            customRangeFlow.value = customStart to customEnd
+        }
+    }
+
+    fun updateBusinessName(name: String) {
+        viewModelScope.launch {
+            repo.updateBusinessProfileName(name, uiState.value.prefs.currencyCode)
+            showMessage("Business profile saved")
+        }
+    }
+
+    fun saveAccount(id: Long, name: String, type: BusinessAccountType, bankName: String, openingBalanceMinor: Long) {
+        viewModelScope.launch {
+            runCatching {
+                repo.saveAccount(
+                    BusinessAccountEntity(
+                        id = id,
+                        name = name,
+                        type = type,
+                        bankName = bankName,
+                        openingBalanceMinor = openingBalanceMinor,
+                    )
+                )
+            }.onSuccess { showMessage("Business account saved") }
+                .onFailure { showMessage(it.message ?: "Error saving account") }
+        }
+    }
+
+    fun toggleArchiveAccount(account: BusinessAccountEntity) {
+        viewModelScope.launch {
+            repo.setAccountArchived(account.id, !account.isArchived)
+            showMessage(if (account.isArchived) "Account restored" else "Account archived")
+        }
+    }
+
+    fun saveCustomer(
+        id: Long,
+        name: String,
+        phone: String,
+        address: String,
+        openingBalanceMinor: Long,
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.saveCustomer(
+                    CustomerEntity(
+                        id = id,
+                        name = name,
+                        phone = phone,
+                        address = address,
+                        openingBalanceMinor = openingBalanceMinor,
+                        note = note,
+                    )
+                )
+            }.onSuccess { showMessage("Customer saved") }
+                .onFailure { showMessage(it.message ?: "Error saving customer") }
+        }
+    }
+
+    fun saveSupplier(
+        id: Long,
+        name: String,
+        phone: String,
+        address: String,
+        openingPayableMinor: Long,
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.saveSupplier(
+                    SupplierEntity(
+                        id = id,
+                        name = name,
+                        phone = phone,
+                        address = address,
+                        openingPayableMinor = openingPayableMinor,
+                        note = note,
+                    )
+                )
+            }.onSuccess { showMessage("Supplier saved") }
+                .onFailure { showMessage(it.message ?: "Error saving supplier") }
+        }
+    }
+
+    fun addCustomCategory(name: String, type: BusinessCategoryType, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repo.addCustomCategory(name, type) }
+                .onSuccess { id ->
+                    onCreated(id)
+                    showMessage("Category added")
+                }
+                .onFailure { showMessage(it.message ?: "Error adding category") }
+        }
+    }
+
+    fun recordSale(
+        customerId: Long?,
+        customerNameOverride: String?,
+        saleDateMillis: Long,
+        invoiceNumberInput: String?,
+        description: String,
+        quantity: Double,
+        unitPriceMinor: Long,
+        discountMinor: Long,
+        cogsMinor: Long,
+        paidMinor: Long,
+        accountId: Long?,
+        paymentMethod: String,
+        note: String = "",
+        onSaved: (SaleEntity) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordSale(
+                    customerId = customerId,
+                    customerNameOverride = customerNameOverride,
+                    saleDateMillis = saleDateMillis,
+                    invoiceNumberInput = invoiceNumberInput,
+                    description = description,
+                    quantity = quantity,
+                    unitPriceMinor = unitPriceMinor,
+                    discountMinor = discountMinor,
+                    cogsMinor = cogsMinor,
+                    paidMinor = paidMinor,
+                    accountId = accountId,
+                    paymentMethod = paymentMethod,
+                    note = note,
+                )
+            }.onSuccess { sale ->
+                showMessage("Sale ${sale.invoiceNumber} saved")
+                onSaved(sale)
+            }.onFailure { showMessage(it.message ?: "Could not save sale") }
+        }
+    }
+
+    fun recordCustomerPayment(
+        customerId: Long,
+        saleId: Long?,
+        accountId: Long,
+        amountMinor: Long,
+        paymentDateMillis: Long,
+        paymentMethod: String,
+        reference: String = "",
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordCustomerPayment(
+                    customerId = customerId,
+                    saleId = saleId,
+                    accountId = accountId,
+                    amountMinor = amountMinor,
+                    paymentDateMillis = paymentDateMillis,
+                    paymentMethod = paymentMethod,
+                    reference = reference,
+                    note = note,
+                )
+            }.onSuccess { showMessage("Customer payment recorded") }
+                .onFailure { showMessage(it.message ?: "Failed to record payment") }
+        }
+    }
+
+    fun recordSaleReturn(
+        saleId: Long,
+        returnDateMillis: Long,
+        returnAmountMinor: Long,
+        refundMinor: Long,
+        accountId: Long?,
+        reason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordSaleReturn(
+                    saleId = saleId,
+                    returnDateMillis = returnDateMillis,
+                    returnAmountMinor = returnAmountMinor,
+                    refundMinor = refundMinor,
+                    accountId = accountId,
+                    reason = reason,
+                )
+            }.onSuccess { showMessage("Sale return recorded") }
+                .onFailure { showMessage(it.message ?: "Could not record return") }
+        }
+    }
+
+    fun recordPurchase(
+        supplierId: Long,
+        purchaseDateMillis: Long,
+        invoiceNumberInput: String?,
+        description: String,
+        quantity: Double,
+        unitCostMinor: Long,
+        additionalExpenseMinor: Long,
+        paidMinor: Long,
+        accountId: Long?,
+        paymentMethod: String,
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordPurchase(
+                    supplierId = supplierId,
+                    purchaseDateMillis = purchaseDateMillis,
+                    invoiceNumberInput = invoiceNumberInput,
+                    description = description,
+                    quantity = quantity,
+                    unitCostMinor = unitCostMinor,
+                    additionalExpenseMinor = additionalExpenseMinor,
+                    paidMinor = paidMinor,
+                    accountId = accountId,
+                    paymentMethod = paymentMethod,
+                    note = note,
+                )
+            }.onSuccess { pur -> showMessage("Purchase ${pur.invoiceNumber} saved") }
+                .onFailure { showMessage(it.message ?: "Could not save purchase") }
+        }
+    }
+
+    fun recordSupplierPayment(
+        supplierId: Long,
+        purchaseId: Long?,
+        accountId: Long,
+        amountMinor: Long,
+        paymentDateMillis: Long,
+        paymentMethod: String,
+        reference: String = "",
+        note: String = "",
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordSupplierPayment(
+                    supplierId = supplierId,
+                    purchaseId = purchaseId,
+                    accountId = accountId,
+                    amountMinor = amountMinor,
+                    paymentDateMillis = paymentDateMillis,
+                    paymentMethod = paymentMethod,
+                    reference = reference,
+                    note = note,
+                )
+            }.onSuccess { showMessage("Supplier payment recorded") }
+                .onFailure { showMessage(it.message ?: "Could not record payment") }
+        }
+    }
+
+    fun recordExpense(
+        categoryId: Long,
+        accountId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        description: String,
+        receiptUri: String? = null,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordBusinessExpense(categoryId, accountId, amountMinor, timestamp, description, receiptUri)
+            }.onSuccess { showMessage("Business expense saved") }
+                .onFailure { showMessage(it.message ?: "Could not save expense") }
+        }
+    }
+
+    fun recordOtherIncome(
+        categoryId: Long,
+        accountId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        description: String,
+        receiptUri: String? = null,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordOtherIncome(categoryId, accountId, amountMinor, timestamp, description, receiptUri)
+            }.onSuccess { showMessage("Business income saved") }
+                .onFailure { showMessage(it.message ?: "Could not save income") }
+        }
+    }
+
+    fun transferAccounts(
+        fromAccountId: Long,
+        toAccountId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        reason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.transferBetweenAccounts(fromAccountId, toAccountId, amountMinor, timestamp, reason)
+            }.onSuccess { showMessage("Transfer completed") }
+                .onFailure { showMessage(it.message ?: "Transfer failed") }
+        }
+    }
+
+    fun adjustAccountBalance(
+        accountId: Long,
+        deltaAmountMinor: Long,
+        timestamp: Long,
+        reason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.addBalanceAdjustment(accountId, deltaAmountMinor, timestamp, reason)
+            }.onSuccess { showMessage("Balance adjustment recorded") }
+                .onFailure { showMessage(it.message ?: "Adjustment failed") }
+        }
+    }
+
+    fun editLedgerEntry(
+        entryId: Long,
+        newDescription: String,
+        newAmountMinor: Long,
+        newTimestamp: Long,
+        editReason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.editLedgerEntry(entryId, newDescription, newAmountMinor, newTimestamp, editReason)
+            }.onSuccess { showMessage("Entry updated & audit logged") }
+                .onFailure { showMessage(it.message ?: "Could not edit entry") }
+        }
+    }
+
+    fun voidLedgerEntry(entryId: Long, reason: String) {
+        viewModelScope.launch {
+            runCatching { repo.voidLedgerEntry(entryId, reason) }
+                .onSuccess { showMessage("Entry voided cleanly (audit preserved)") }
+                .onFailure { showMessage(it.message ?: "Could not void entry") }
+        }
+    }
+
+    fun buildCustomerStatement(customer: CustomerEntity): CustomerStatementReport? {
+        val st = uiState.value
+        val summary = st.customerSummaries.firstOrNull { it.customer.id == customer.id } ?: return null
+        return BusinessAnalytics.computeCustomerStatement(
+            customer = customer,
+            summary = summary,
+            sales = st.sales,
+            saleReturns = st.saleReturns,
+            payments = st.customerPayments,
+            accounts = st.accounts,
+        )
+    }
+
+    fun buildSupplierStatement(supplier: SupplierEntity): SupplierStatementReport? {
+        val st = uiState.value
+        val summary = st.supplierSummaries.firstOrNull { it.supplier.id == supplier.id } ?: return null
+        return BusinessAnalytics.computeSupplierStatement(
+            supplier = supplier,
+            summary = summary,
+            purchases = st.purchases,
+            payments = st.supplierPayments,
+            accounts = st.accounts,
+        )
+    }
+
+    fun exportAndShareSaleInvoicePdf(sale: SaleEntity, print: Boolean = false) {
+        viewModelScope.launch {
+            val st = uiState.value
+            val returns = st.saleReturns.filter { it.saleId == sale.id }
+            val file: File = withContext(Dispatchers.IO) {
+                BusinessPdfGenerator.generateSaleInvoicePdf(
+                    context = getApplication(),
+                    businessName = st.profile.businessName,
+                    sale = sale,
+                    returns = returns,
+                    currencyCode = st.prefs.currencyCode,
+                    isUrdu = st.prefs.language.isUrdu,
+                )
+            }
+            if (print) {
+                PdfReportGenerator.printPdfFile(getApplication(), file, "Invoice ${sale.invoiceNumber}")
+            } else {
+                PdfReportGenerator.sharePdfFile(getApplication(), file, "Share ${sale.invoiceNumber}")
+            }
+        }
+    }
+
+    fun exportAndShareCustomerStatementPdf(customer: CustomerEntity, print: Boolean = false) {
+        val report = buildCustomerStatement(customer) ?: return
+        viewModelScope.launch {
+            val st = uiState.value
+            val file = withContext(Dispatchers.IO) {
+                BusinessPdfGenerator.generateCustomerStatementPdf(
+                    context = getApplication(),
+                    businessName = st.profile.businessName,
+                    report = report,
+                    currencyCode = st.prefs.currencyCode,
+                    isUrdu = st.prefs.language.isUrdu,
+                )
+            }
+            if (print) {
+                PdfReportGenerator.printPdfFile(getApplication(), file, "${customer.name} Statement")
+            } else {
+                PdfReportGenerator.sharePdfFile(getApplication(), file, "Share ${customer.name} Statement")
+            }
+        }
+    }
+
+    fun exportAndShareSupplierStatementPdf(supplier: SupplierEntity, print: Boolean = false) {
+        val report = buildSupplierStatement(supplier) ?: return
+        viewModelScope.launch {
+            val st = uiState.value
+            val file = withContext(Dispatchers.IO) {
+                BusinessPdfGenerator.generateSupplierStatementPdf(
+                    context = getApplication(),
+                    businessName = st.profile.businessName,
+                    report = report,
+                    currencyCode = st.prefs.currencyCode,
+                    isUrdu = st.prefs.language.isUrdu,
+                )
+            }
+            if (print) {
+                PdfReportGenerator.printPdfFile(getApplication(), file, "${supplier.name} Statement")
+            } else {
+                PdfReportGenerator.sharePdfFile(getApplication(), file, "Share ${supplier.name} Statement")
+            }
+        }
+    }
+
+    fun exportAndShareFinancialReportPdf(periodLabel: String, print: Boolean = false) {
+        val st = uiState.value
+        val rep = st.reports ?: return
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                BusinessPdfGenerator.generateBusinessFinancialReportPdf(
+                    context = getApplication(),
+                    businessName = st.profile.businessName,
+                    periodLabel = periodLabel,
+                    reports = rep,
+                    currencyCode = st.prefs.currencyCode,
+                    isUrdu = st.prefs.language.isUrdu,
+                )
+            }
+            if (print) {
+                PdfReportGenerator.printPdfFile(getApplication(), file, "Business Financial Report")
+            } else {
+                PdfReportGenerator.sharePdfFile(getApplication(), file, "Share Business Report")
+            }
+        }
+    }
+
+    // Isolated Business Backup & Restore
+    fun exportBusinessToUri(uri: Uri, encrypted: Boolean, passphrase: String) {
+        viewModelScope.launch {
+            runCatching {
+                val payload = withContext(Dispatchers.IO) {
+                    if (encrypted) backupManager.exportEncrypted(passphrase)
+                    else backupManager.exportBusinessJson()
+                }
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Cannot open destination")
+                }
+            }.onSuccess { showMessage("Business backup saved") }
+                .onFailure { showMessage("Export failed: ${it.message}") }
+        }
+    }
+
+    fun prepareBusinessImportFromUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val content = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to read backup file")
+                }
+                val encrypted = content.trimStart().startsWith("FFBAK1:")
+                PendingBusinessImport(content = content, isEncrypted = encrypted)
+            }.onSuccess { pendingImportFlow.value = it }
+                .onFailure { showMessage("Import failed: ${it.message}") }
+        }
+    }
+
+    fun dismissPendingImport() {
+        pendingImportFlow.value = null
+    }
+
+    fun executePendingImport(replaceExisting: Boolean, passphrase: String) {
+        val pending = pendingImportFlow.value ?: return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (pending.isEncrypted) {
+                        backupManager.importEncrypted(pending.content, passphrase, replaceExisting)
+                    } else {
+                        backupManager.importBusinessJson(pending.content, replaceExisting)
+                    }
+                }
+            }.onSuccess { summary ->
+                pendingImportFlow.value = null
+                showMessage("Restored: ${summary.salesRestored} sales, ${summary.purchasesRestored} purchases, ${summary.ledgerEntriesRestored} ledger rows")
+            }.onFailure { err ->
+                showMessage("Restore failed: ${err.message}")
+            }
+        }
+    }
+}

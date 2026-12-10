@@ -1,0 +1,608 @@
+package com.example.business.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AddShoppingCart
+import androidx.compose.material.icons.outlined.AttachMoney
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.business.db.BusinessLedgerEntryEntity
+import com.example.business.db.BusinessLedgerType
+import com.example.business.repo.BusinessDateFilter
+import com.example.business.ui.BusinessUiState
+import com.example.i18n.LocalAppStrings
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFinanceColors
+import com.example.util.DateFormatUtil
+import com.example.util.MoneyFormat
+
+enum class BusinessQuickAction {
+    NEW_SALE, NEW_PURCHASE, EXPENSE, OTHER_INCOME, RECEIVE_PAYMENT, PAY_SUPPLIER, TRANSFER, ADJUSTMENT
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BusinessDashboardScreen(
+    state: BusinessUiState,
+    onSelectDateFilter: (BusinessDateFilter, Long?, Long?) -> Unit,
+    onQuickAction: (BusinessQuickAction) -> Unit,
+    onUpdateBusinessName: (String) -> Unit,
+    onOpenLedger: () -> Unit,
+    onOpenParties: () -> Unit,
+    onInspectEntry: (BusinessLedgerEntryEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalAppStrings.current
+    val bStr = strings.business
+    val fin = LocalFinanceColors.current
+    val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
+
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var editedName by remember(state.profile.businessName) { mutableStateOf(state.profile.businessName) }
+    var showCustomRangePicker by remember { mutableStateOf(false) }
+
+    val d = state.dashboard
+    val recentRows = remember(state.unifiedLedger) {
+        state.unifiedLedger.filter { !it.entry.isVoided }.take(6)
+    }
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .testTag("business_dashboard_list"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header Card
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().testTag("business_dashboard_header"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Storefront, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        Column {
+                            Text(
+                                text = state.profile.businessName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${bStr.businessModuleTitle} • ${state.prefs.currencyCode} • Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            editedName = state.profile.businessName
+                            showEditNameDialog = true
+                        },
+                        modifier = Modifier.testTag("business_edit_name_button")
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit business name", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            // Date Filter Pills
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val filters = listOf(
+                        BusinessDateFilter.DAILY to bStr.filterDaily,
+                        BusinessDateFilter.WEEKLY to bStr.filterWeekly,
+                        BusinessDateFilter.MONTHLY to bStr.filterMonthly,
+                        BusinessDateFilter.YEARLY to bStr.filterYearly,
+                        BusinessDateFilter.CUSTOM_DATE to bStr.filterCustom,
+                    )
+                    filters.forEach { (f, label) ->
+                        GlassPillChip(
+                            label = label,
+                            selected = state.dateFilter == f,
+                            onClick = {
+                                if (f == BusinessDateFilter.CUSTOM_DATE) {
+                                    showCustomRangePicker = true
+                                } else {
+                                    onSelectDateFilter(f, null, null)
+                                }
+                            },
+                            modifier = Modifier.testTag("business_filter_${f.name}")
+                        )
+                    }
+                }
+                if (state.dateFilter == BusinessDateFilter.CUSTOM_DATE && state.customStartMillis != null && state.customEndMillis != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${DateFormatUtil.formatDate(state.customStartMillis, isUrdu)} — ${DateFormatUtil.formatDate(state.customEndMillis, isUrdu)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Hero Blue Gradient Summary Card (Net Profit + Cash & Bank Balances)
+            item {
+                val heroShape = RoundedCornerShape(26.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(16.dp, heroShape, ambientColor = fin.deepBlue.copy(alpha = 0.28f), spotColor = fin.deepBlue.copy(alpha = 0.28f))
+                        .clip(heroShape)
+                        .background(Brush.linearGradient(listOf(fin.heroStart, fin.heroEnd)))
+                        .padding(20.dp)
+                        .testTag("business_hero_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bStr.netProfit,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = MoneyFormat.format(d.periodNetProfitMinor, currency, showSign = true, isPositive = d.periodNetProfitMinor >= 0),
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.16f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        text = bStr.actualCashFlow,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = MoneyFormat.format(d.periodCashFlowMinor, currency, showSign = true, isPositive = d.periodCashFlowMinor >= 0),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HeroLiquidMiniStat(
+                                label = bStr.cashBalance,
+                                value = MoneyFormat.format(d.cashBalanceMinor, currency),
+                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
+                            )
+                            HeroLiquidMiniStat(
+                                label = bStr.bankBalance,
+                                value = MoneyFormat.format(d.bankBalanceMinor, currency),
+                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
+                            )
+                            HeroLiquidMiniStat(
+                                label = bStr.digitalWallets,
+                                value = MoneyFormat.format(d.digitalWalletBalanceMinor, currency),
+                                modifier = Modifier.weight(1f).clickable(onClick = onOpenParties)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 8 Quick Business Actions (2 rows of 4)
+            item {
+                val actions = listOf(
+                    Triple(BusinessQuickAction.NEW_SALE, bStr.quickNewSale, Icons.Outlined.PointOfSale),
+                    Triple(BusinessQuickAction.NEW_PURCHASE, bStr.quickNewPurchase, Icons.Outlined.AddShoppingCart),
+                    Triple(BusinessQuickAction.EXPENSE, bStr.quickExpense, Icons.Outlined.Receipt),
+                    Triple(BusinessQuickAction.OTHER_INCOME, bStr.quickOtherIncome, Icons.Outlined.AttachMoney),
+                    Triple(BusinessQuickAction.RECEIVE_PAYMENT, bStr.quickReceivePayment, Icons.Outlined.Payments),
+                    Triple(BusinessQuickAction.PAY_SUPPLIER, bStr.quickPaySupplier, Icons.Outlined.AccountBalance),
+                    Triple(BusinessQuickAction.TRANSFER, bStr.quickTransfer, Icons.AutoMirrored.Outlined.CompareArrows),
+                    Triple(BusinessQuickAction.ADJUSTMENT, bStr.quickAdjustment, Icons.Outlined.Tune),
+                )
+                GlassCard(cornerRadius = 22.dp, contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        actions.chunked(4).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowItems.forEach { (action, label, icon) ->
+                                    QuickActionTile(
+                                        label = label,
+                                        icon = icon,
+                                        onClick = { onQuickAction(action) },
+                                        modifier = Modifier.weight(1f).testTag("business_quick_${action.name}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Required KPI Cards Grid (Today's Sales, Monthly Sales, Income, Expenses, Receivables, Payables)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiGlassTile(
+                            title = bStr.todaysSales,
+                            amountMinor = d.todaySalesMinor,
+                            currency = currency,
+                            tint = fin.income,
+                            modifier = Modifier.weight(1f).testTag("kpi_todays_sales")
+                        )
+                        KpiGlassTile(
+                            title = bStr.monthlySales,
+                            amountMinor = d.monthlySalesMinor,
+                            currency = currency,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f).testTag("kpi_monthly_sales")
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiGlassTile(
+                            title = bStr.totalBusinessIncome,
+                            amountMinor = d.periodTotalIncomeMinor,
+                            currency = currency,
+                            tint = fin.income,
+                            modifier = Modifier.weight(1f).testTag("kpi_total_income")
+                        )
+                        KpiGlassTile(
+                            title = bStr.totalBusinessExpenses,
+                            amountMinor = d.periodExpensesMinor,
+                            currency = currency,
+                            tint = fin.expense,
+                            modifier = Modifier.weight(1f).testTag("kpi_total_expenses")
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiGlassTile(
+                            title = bStr.customerReceivables,
+                            amountMinor = d.customerReceivablesMinor,
+                            currency = currency,
+                            tint = fin.warning,
+                            onClick = onOpenParties,
+                            modifier = Modifier.weight(1f).testTag("kpi_receivables")
+                        )
+                        KpiGlassTile(
+                            title = bStr.supplierPayables,
+                            amountMinor = d.supplierPayablesMinor,
+                            currency = currency,
+                            tint = fin.expense,
+                            onClick = onOpenParties,
+                            modifier = Modifier.weight(1f).testTag("kpi_payables")
+                        )
+                    }
+                }
+            }
+
+            // Recent Business Transactions Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = bStr.recentTransactions,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = onOpenLedger) {
+                        Text(strings.viewAll)
+                    }
+                }
+            }
+
+            if (recentRows.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = bStr.noEntriesYet,
+                        subtitle = "Create a Sale, Purchase, Expense or Receipt above to start your Business ledger.",
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong
+                    )
+                }
+            } else {
+                items(recentRows, key = { it.entry.id }) { row ->
+                    val e = row.entry
+                    val isPositive = e.type == BusinessLedgerType.CUSTOMER_PAYMENT ||
+                        e.type == BusinessLedgerType.OTHER_INCOME ||
+                        e.type == BusinessLedgerType.SALE_INVOICE ||
+                        (e.type == BusinessLedgerType.BALANCE_ADJUSTMENT && e.amountMinor >= 0L)
+                    val amtColor = when (e.type) {
+                        BusinessLedgerType.ACCOUNT_TRANSFER -> fin.transfer
+                        BusinessLedgerType.SALE_INVOICE -> MaterialTheme.colorScheme.primary
+                        BusinessLedgerType.PURCHASE_INVOICE -> fin.warning
+                        else -> if (isPositive) fin.income else fin.expense
+                    }
+
+                    GlassCard(
+                        cornerRadius = 18.dp,
+                        contentPadding = 12.dp,
+                        onClick = { onInspectEntry(e) },
+                        modifier = Modifier.testTag("business_recent_entry_${e.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = e.description,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${if (isUrdu) e.type.labelUr else e.type.labelEn} • ${row.accountName} • ${DateFormatUtil.formatDate(e.timestamp, isUrdu)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = MoneyFormat.format(e.amountMinor, currency),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                color = amtColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            title = { Text("Business Name") },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    label = { Text("Shop / Business Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateBusinessName(editedName)
+                    showEditNameDialog = false
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showCustomRangePicker) {
+        val pickerState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = state.customStartMillis,
+            initialSelectedEndDateMillis = state.customEndMillis,
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCustomRangePicker = false },
+            confirmButton = {
+                TextButton(
+                    enabled = pickerState.selectedStartDateMillis != null && pickerState.selectedEndDateMillis != null,
+                    onClick = {
+                        onSelectDateFilter(
+                            BusinessDateFilter.CUSTOM_DATE,
+                            pickerState.selectedStartDateMillis,
+                            pickerState.selectedEndDateMillis
+                        )
+                        showCustomRangePicker = false
+                    }
+                ) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomRangePicker = false }) { Text(strings.cancel) }
+            }
+        ) {
+            DateRangePicker(state = pickerState, modifier = Modifier.height(420.dp))
+        }
+    }
+}
+
+@Composable
+private fun HeroLiquidMiniStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.14f)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fin = LocalFinanceColors.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(fin.softBlue),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun KpiGlassTile(
+    title: String,
+    amountMinor: Long,
+    currency: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    GlassCard(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        contentPadding = 14.dp,
+        onClick = onClick
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = MoneyFormat.format(amountMinor, currency),
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

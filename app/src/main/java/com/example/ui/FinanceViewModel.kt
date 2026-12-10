@@ -34,6 +34,7 @@ import com.example.data.db.TransactionAuditEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionSplitEntity
 import com.example.data.db.TransactionType
+import com.example.data.prefs.AppSection
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repo.FinanceRepository
@@ -480,6 +481,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.completeOnboarding(language, currency, userName)
             isUnlockedFlow.value = true
         }
+    }
+
+    fun setActiveAppSection(section: AppSection) {
+        viewModelScope.launch { prefsRepo.setActiveAppSection(section) }
     }
 
     fun setLanguage(lang: AppLanguage) {

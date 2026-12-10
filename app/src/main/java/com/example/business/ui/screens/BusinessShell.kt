@@ -1,0 +1,564 @@
+package com.example.business.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.business.db.BusinessAccountEntity
+import com.example.business.db.BusinessLedgerEntryEntity
+import com.example.business.db.CustomerEntity
+import com.example.business.db.PurchaseEntity
+import com.example.business.db.SaleEntity
+import com.example.business.db.SupplierEntity
+import com.example.business.ui.BusinessViewModel
+import com.example.i18n.LocalAppStrings
+import com.example.ui.theme.LocalFinanceColors
+
+enum class BusinessTab {
+    DASHBOARD, OPERATIONS, PARTIES, REPORTS
+}
+
+private data class BizNavDest(
+    val tab: BusinessTab,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
+
+@Composable
+fun BusinessShell(
+    viewModel: BusinessViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val bStr = strings.business
+    val fin = LocalFinanceColors.current
+
+    var currentTab by remember { mutableStateOf(BusinessTab.DASHBOARD) }
+    var opsInitialTab by remember { mutableStateOf(BusinessOperationsTab.SALES) }
+    var partiesInitialTab by remember { mutableStateOf(BusinessPartiesTab.CUSTOMERS) }
+
+    var showSaleSheet by remember { mutableStateOf(false) }
+    var saleForReturn by remember { mutableStateOf<SaleEntity?>(null) }
+    var showCustomerPayment by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
+    var showPurchaseSheet by remember { mutableStateOf(false) }
+    var showSupplierPayment by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
+    var showExpenseSheet by remember { mutableStateOf<Boolean?>(null) } // true=expense, false=otherIncome
+    var showTransferSheet by remember { mutableStateOf(false) }
+    var adjustAccount by remember { mutableStateOf<Long?>(null) }
+
+    var editingCustomer by remember { mutableStateOf<Pair<Boolean, CustomerEntity?>?>(null) }
+    var editingSupplier by remember { mutableStateOf<Pair<Boolean, SupplierEntity?>?>(null) }
+    var editingAccount by remember { mutableStateOf<Pair<Boolean, BusinessAccountEntity?>?>(null) }
+    var editingLedgerEntry by remember { mutableStateOf<BusinessLedgerEntryEntity?>(null) }
+    var voidingLedgerEntry by remember { mutableStateOf<BusinessLedgerEntryEntity?>(null) }
+    var statementCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
+    var statementSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(state.snackbarMessage) {
+        state.snackbarMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    if (!state.isReady) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (currentTab != BusinessTab.DASHBOARD) {
+        BackHandler { currentTab = BusinessTab.DASHBOARD }
+    }
+
+    val navItems = listOf(
+        BizNavDest(BusinessTab.DASHBOARD, bStr.navDashboard, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+        BizNavDest(BusinessTab.OPERATIONS, bStr.navOperations, Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+        BizNavDest(BusinessTab.PARTIES, bStr.navParties, Icons.Filled.Group, Icons.Outlined.Group),
+        BizNavDest(BusinessTab.REPORTS, bStr.navReports, Icons.Filled.Assessment, Icons.Outlined.Assessment),
+    )
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = 84.dp)
+                )
+            },
+            floatingActionButton = {
+                if (useRail) {
+                    FloatingActionButton(
+                        onClick = { showSaleSheet = true },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("fab_business_new_sale")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = bStr.newSale)
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useRail) {
+                    BusinessBottomNavBar(
+                        currentTab = currentTab,
+                        items = navItems,
+                        addDescription = bStr.newSale,
+                        onSelectTab = { currentTab = it },
+                        onAddClick = { showSaleSheet = true }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = fin.glassSurface) {
+                        navItems.forEach { dest ->
+                            val selected = currentTab == dest.tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = dest.tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label, maxLines = 1) },
+                                modifier = Modifier.testTag("business_rail_${dest.tab.name}")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        BusinessTab.DASHBOARD -> BusinessDashboardScreen(
+                            state = state,
+                            onSelectDateFilter = viewModel::setDateFilter,
+                            onQuickAction = { action ->
+                                when (action) {
+                                    BusinessQuickAction.NEW_SALE -> showSaleSheet = true
+                                    BusinessQuickAction.NEW_PURCHASE -> showPurchaseSheet = true
+                                    BusinessQuickAction.EXPENSE -> showExpenseSheet = true
+                                    BusinessQuickAction.OTHER_INCOME -> showExpenseSheet = false
+                                    BusinessQuickAction.RECEIVE_PAYMENT -> showCustomerPayment = null to null
+                                    BusinessQuickAction.PAY_SUPPLIER -> showSupplierPayment = null to null
+                                    BusinessQuickAction.TRANSFER -> showTransferSheet = true
+                                    BusinessQuickAction.ADJUSTMENT -> adjustAccount = state.accounts.firstOrNull { !it.isArchived }?.id
+                                }
+                            },
+                            onUpdateBusinessName = viewModel::updateBusinessName,
+                            onOpenLedger = {
+                                opsInitialTab = BusinessOperationsTab.LEDGER
+                                currentTab = BusinessTab.OPERATIONS
+                            },
+                            onOpenParties = {
+                                partiesInitialTab = BusinessPartiesTab.CUSTOMERS
+                                currentTab = BusinessTab.PARTIES
+                            },
+                            onInspectEntry = { entry -> editingLedgerEntry = entry }
+                        )
+
+                        BusinessTab.OPERATIONS -> BusinessOperationsScreen(
+                            state = state,
+                            initialTab = opsInitialTab,
+                            onNewSale = { showSaleSheet = true },
+                            onNewPurchase = { showPurchaseSheet = true },
+                            onNewExpense = { showExpenseSheet = true },
+                            onNewOtherIncome = { showExpenseSheet = false },
+                            onReceiveSalePayment = { sale -> showCustomerPayment = sale.customerId to sale.id },
+                            onSaleReturn = { sale -> saleForReturn = sale },
+                            onExportSalePdf = viewModel::exportAndShareSaleInvoicePdf,
+                            onPayPurchase = { pur -> showSupplierPayment = pur.supplierId to pur.id },
+                            onEditLedgerEntry = { entry -> editingLedgerEntry = entry },
+                            onVoidLedgerEntry = { entry -> voidingLedgerEntry = entry }
+                        )
+
+                        BusinessTab.PARTIES -> BusinessPartiesScreen(
+                            state = state,
+                            initialTab = partiesInitialTab,
+                            onAddOrEditCustomer = { c -> editingCustomer = true to c },
+                            onCollectCustomerPayment = { c -> showCustomerPayment = c.id to null },
+                            onOpenCustomerStatement = { c -> statementCustomer = c },
+                            onAddOrEditSupplier = { s -> editingSupplier = true to s },
+                            onPaySupplier = { s -> showSupplierPayment = s.id to null },
+                            onOpenSupplierStatement = { s -> statementSupplier = s },
+                            onAddOrEditAccount = { a -> editingAccount = true to a },
+                            onToggleArchiveAccount = viewModel::toggleArchiveAccount,
+                            onTransferAccounts = { showTransferSheet = true },
+                            onAdjustAccountBalance = { a -> adjustAccount = a.id }
+                        )
+
+                        BusinessTab.REPORTS -> BusinessReportsScreen(
+                            state = state,
+                            onSelectDateFilter = viewModel::setDateFilter,
+                            onExportFinancialPdf = viewModel::exportAndShareFinancialReportPdf,
+                            onOpenCustomerStatement = { c -> statementCustomer = c },
+                            onOpenSupplierStatement = { s -> statementSupplier = s },
+                            onExportBusinessBackup = viewModel::exportBusinessToUri,
+                            onPrepareBusinessImport = viewModel::prepareBusinessImportFromUri,
+                            onConfirmBusinessImport = viewModel::executePendingImport,
+                            onDismissBusinessImport = viewModel::dismissPendingImport
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Entry Sheets & Dialogs
+    if (showSaleSheet) {
+        SaleEntrySheet(
+            state = state,
+            onSave = { custId, walkIn, dt, inv, desc, qty, price, disc, cogs, paid, accId, method, note ->
+                viewModel.recordSale(custId, walkIn, dt, inv, desc, qty, price, disc, cogs, paid, accId, method, note)
+                showSaleSheet = false
+            },
+            onDismiss = { showSaleSheet = false }
+        )
+    }
+
+    saleForReturn?.let { s ->
+        SaleReturnSheet(
+            sale = s,
+            state = state,
+            onSave = { dt, retAmt, refAmt, accId, reason ->
+                viewModel.recordSaleReturn(s.id, dt, retAmt, refAmt, accId, reason)
+                saleForReturn = null
+            },
+            onDismiss = { saleForReturn = null }
+        )
+    }
+
+    showCustomerPayment?.let { (custId, saleId) ->
+        CustomerPaymentSheet(
+            state = state,
+            initialCustomerId = custId,
+            initialSaleId = saleId,
+            onSave = { cId, sId, accId, amt, dt, method, note ->
+                viewModel.recordCustomerPayment(cId, sId, accId, amt, dt, method, note = note)
+                showCustomerPayment = null
+            },
+            onDismiss = { showCustomerPayment = null }
+        )
+    }
+
+    if (showPurchaseSheet) {
+        PurchaseEntrySheet(
+            state = state,
+            onSave = { supId, dt, inv, desc, qty, cost, extra, paid, accId, method, note ->
+                viewModel.recordPurchase(supId, dt, inv, desc, qty, cost, extra, paid, accId, method, note)
+                showPurchaseSheet = false
+            },
+            onDismiss = { showPurchaseSheet = false }
+        )
+    }
+
+    showSupplierPayment?.let { (supId, purId) ->
+        SupplierPaymentSheet(
+            state = state,
+            initialSupplierId = supId,
+            initialPurchaseId = purId,
+            onSave = { sId, pId, accId, amt, dt, method, note ->
+                viewModel.recordSupplierPayment(sId, pId, accId, amt, dt, method, note = note)
+                showSupplierPayment = null
+            },
+            onDismiss = { showSupplierPayment = null }
+        )
+    }
+
+    showExpenseSheet?.let { isExpense ->
+        BusinessExpenseIncomeSheet(
+            isExpense = isExpense,
+            state = state,
+            onAddCustomCategory = viewModel::addCustomCategory,
+            onSave = { catId, accId, amt, ts, desc, uri ->
+                if (isExpense) viewModel.recordExpense(catId, accId, amt, ts, desc, uri)
+                else viewModel.recordOtherIncome(catId, accId, amt, ts, desc, uri)
+                showExpenseSheet = null
+            },
+            onDismiss = { showExpenseSheet = null }
+        )
+    }
+
+    if (showTransferSheet) {
+        BusinessTransferSheet(
+            state = state,
+            onSave = { fromId, toId, amt, ts, reason ->
+                viewModel.transferAccounts(fromId, toId, amt, ts, reason)
+                showTransferSheet = false
+            },
+            onDismiss = { showTransferSheet = false }
+        )
+    }
+
+    adjustAccount?.let { accId ->
+        BusinessAdjustmentSheet(
+            state = state,
+            initialAccountId = accId,
+            onSave = { targetId, delta, ts, reason ->
+                viewModel.adjustAccountBalance(targetId, delta, ts, reason)
+                adjustAccount = null
+            },
+            onDismiss = { adjustAccount = null }
+        )
+    }
+
+    editingCustomer?.let { (_, existing) ->
+        CustomerFormDialog(
+            existing = existing,
+            onSave = { id, name, phone, addr, opening, note ->
+                viewModel.saveCustomer(id, name, phone, addr, opening, note)
+                editingCustomer = null
+            },
+            onDismiss = { editingCustomer = null }
+        )
+    }
+
+    editingSupplier?.let { (_, existing) ->
+        SupplierFormDialog(
+            existing = existing,
+            onSave = { id, name, phone, addr, opening, note ->
+                viewModel.saveSupplier(id, name, phone, addr, opening, note)
+                editingSupplier = null
+            },
+            onDismiss = { editingSupplier = null }
+        )
+    }
+
+    editingAccount?.let { (_, existing) ->
+        BusinessAccountFormDialog(
+            existing = existing,
+            onSave = { id, name, type, bank, opening ->
+                viewModel.saveAccount(id, name, type, bank, opening)
+                editingAccount = null
+            },
+            onDismiss = { editingAccount = null }
+        )
+    }
+
+    editingLedgerEntry?.let { entry ->
+        AuditedLedgerEditDialog(
+            entry = entry,
+            onSave = { id, desc, amt, ts, reason ->
+                viewModel.editLedgerEntry(id, desc, amt, ts, reason)
+                editingLedgerEntry = null
+            },
+            onDismiss = { editingLedgerEntry = null }
+        )
+    }
+
+    voidingLedgerEntry?.let { entry ->
+        VoidLedgerEntryDialog(
+            entry = entry,
+            onConfirmVoid = { id, reason ->
+                viewModel.voidLedgerEntry(id, reason)
+                voidingLedgerEntry = null
+            },
+            onDismiss = { voidingLedgerEntry = null }
+        )
+    }
+
+    statementCustomer?.let { cust ->
+        val report = viewModel.buildCustomerStatement(cust)
+        if (report != null) {
+            CustomerStatementDialog(
+                report = report,
+                currencyCode = state.prefs.currencyCode,
+                isUrdu = state.prefs.language.isUrdu,
+                onSharePdf = { viewModel.exportAndShareCustomerStatementPdf(cust, print = false) },
+                onPrintPdf = { viewModel.exportAndShareCustomerStatementPdf(cust, print = true) },
+                onDismiss = { statementCustomer = null }
+            )
+        }
+    }
+
+    statementSupplier?.let { sup ->
+        val report = viewModel.buildSupplierStatement(sup)
+        if (report != null) {
+            SupplierStatementDialog(
+                report = report,
+                currencyCode = state.prefs.currencyCode,
+                isUrdu = state.prefs.language.isUrdu,
+                onSharePdf = { viewModel.exportAndShareSupplierStatementPdf(sup, print = false) },
+                onPrintPdf = { viewModel.exportAndShareSupplierStatementPdf(sup, print = true) },
+                onDismiss = { statementSupplier = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun BusinessBottomNavBar(
+    currentTab: BusinessTab,
+    items: List<BizNavDest>,
+    addDescription: String,
+    onSelectTab: (BusinessTab) -> Unit,
+    onAddClick: () -> Unit,
+) {
+    val fin = LocalFinanceColors.current
+    val navShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(18.dp, navShape, ambientColor = fin.softShadow, spotColor = fin.softShadow, clip = false),
+            shape = navShape,
+            color = if (fin.isDark) Color(0xE6141F3D) else Color(0xEBFFFFFF),
+            border = BorderStroke(1.dp, fin.glassHighlight)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                items.take(2).forEach { dest ->
+                    BizNavItem(
+                        dest = dest,
+                        selected = currentTab == dest.tab,
+                        onClick = { onSelectTab(dest.tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.width(68.dp))
+                items.drop(2).forEach { dest ->
+                    BizNavItem(
+                        dest = dest,
+                        selected = currentTab == dest.tab,
+                        onClick = { onSelectTab(dest.tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-14).dp)
+                .size(58.dp)
+                .shadow(14.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)))
+                .clickable(onClick = onAddClick)
+                .testTag("fab_business_new_sale"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = addDescription, tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun BizNavItem(
+    dest: BizNavDest,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag("business_nav_${dest.tab.name}"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+            contentDescription = dest.label,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = dest.label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
