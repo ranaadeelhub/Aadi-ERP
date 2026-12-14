@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
@@ -47,12 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.i18n.LocalAppStrings
+import com.example.pdf.PdfReportGenerator
 import com.example.ui.FinanceUiState
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
@@ -74,9 +77,11 @@ fun TransactionsScreen(
     onOpenReceipt: (TransactionEntity) -> Unit,
     onRestoreTransaction: (TransactionEntity) -> Unit,
     onBack: (() -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val fin = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
@@ -88,6 +93,7 @@ fun TransactionsScreen(
     var filterMemberId by remember { mutableStateOf<Long?>(null) }
     var sortOrder by remember { mutableStateOf(TxSortOrder.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
     var showAuditSheet by remember { mutableStateOf(false) }
 
     val accountMap = remember(state.accounts) { state.accounts.associateBy { it.id } }
@@ -162,6 +168,64 @@ fun TransactionsScreen(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box {
+                            Surface(
+                                shape = CircleShape,
+                                color = fin.glassSurface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, fin.glassBorder),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { showExportMenu = true },
+                                    modifier = Modifier.testTag("tx_export_menu_button")
+                                ) {
+                                    Icon(Icons.Filled.FileDownload, contentDescription = strings.personalUpgrade.ledgerExportPdf)
+                                }
+                            }
+                            DropdownMenu(expanded = showExportMenu, onDismissRequest = { showExportMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.personalUpgrade.ledgerExportPdf) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val filterLbl = filterType?.name ?: strings.filterAll
+                                        runCatching {
+                                            val file = PdfReportGenerator.generateTransactionsLedgerPdf(
+                                                context, filterLbl, filtered, accountMap, catMap, memberMap, currency, isUrdu
+                                            )
+                                            PdfReportGenerator.sharePdfFile(context, file, strings.personalUpgrade.ledgerExportPdf)
+                                        }.onFailure { onMessage(it.message ?: "PDF export failed") }
+                                    },
+                                    modifier = Modifier.testTag("tx_export_pdf_item")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.personalUpgrade.ledgerPrintPdf) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val filterLbl = filterType?.name ?: strings.filterAll
+                                        runCatching {
+                                            val file = PdfReportGenerator.generateTransactionsLedgerPdf(
+                                                context, filterLbl, filtered, accountMap, catMap, memberMap, currency, isUrdu
+                                            )
+                                            PdfReportGenerator.printPdfFile(context, file, "Aadi-ERP Ledger")
+                                        }.onFailure { onMessage(it.message ?: "PDF print failed") }
+                                    },
+                                    modifier = Modifier.testTag("tx_print_pdf_item")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.personalUpgrade.ledgerExportCsv) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        runCatching {
+                                            val file = PdfReportGenerator.generateTransactionsCsvFile(
+                                                context, filtered, accountMap, catMap, memberMap, currency
+                                            )
+                                            PdfReportGenerator.shareCsvFile(context, file, strings.personalUpgrade.ledgerExportCsv)
+                                        }.onFailure { onMessage(it.message ?: "CSV export failed") }
+                                    },
+                                    modifier = Modifier.testTag("tx_export_csv_item")
+                                )
+                            }
+                        }
                         Box {
                             Surface(
                                 shape = CircleShape,

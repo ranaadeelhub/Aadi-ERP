@@ -33,7 +33,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,6 +45,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.business.ui.components.FullScreenReceiptDialog
+import com.example.business.ui.components.ReceiptThumbnailBadge
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.data.repo.FinanceAnalytics
@@ -66,7 +71,12 @@ fun TransactionReceiptSheet(
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
 
-    val receiptData = remember(tx, state.accounts, state.categories, state.allMembersById, state.transactions, state.loans, state.splitsByTxId, isUrdu, currency) {
+    val attachedUri = remember(tx.id, state.attachmentsByTxId) {
+        state.attachmentsByTxId[tx.id]?.firstOrNull()?.uri
+    }
+    var showFullScreenPhoto by remember { mutableStateOf(false) }
+
+    val receiptData = remember(tx, state.accounts, state.categories, state.allMembersById, state.transactions, state.loans, state.splitsByTxId, attachedUri, isUrdu, currency) {
         val accountMap = state.accounts.associateBy { it.id }
         val catMap = state.categories.associateBy { it.id }
         val splits = state.splitsByTxId[tx.id].orEmpty()
@@ -92,7 +102,8 @@ fun TransactionReceiptSheet(
             memberNames = memberNames,
             balanceSnapshot = snapshot,
             currencyCode = currency,
-            isUrdu = isUrdu
+            isUrdu = isUrdu,
+            attachmentUri = attachedUri,
         )
     }
 
@@ -270,6 +281,25 @@ fun TransactionReceiptSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFF0F172A)
                         )
+                        if (!attachedUri.isNullOrBlank()) {
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    strings.receiptAttached,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF64748B)
+                                )
+                                ReceiptThumbnailBadge(
+                                    receiptUri = attachedUri,
+                                    onClick = { showFullScreenPhoto = true },
+                                    size = 56.dp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -308,6 +338,14 @@ fun TransactionReceiptSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    if (showFullScreenPhoto && !attachedUri.isNullOrBlank()) {
+        FullScreenReceiptDialog(
+            receiptUri = attachedUri,
+            isUrdu = isUrdu,
+            onDismiss = { showFullScreenPhoto = false }
+        )
     }
 }
 

@@ -16,6 +16,7 @@ import com.example.business.db.CustomerPaymentEntity
 import com.example.business.db.PurchaseEntity
 import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.SaleEntity
+import com.example.business.db.SaleItemEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.db.SupplierPaymentEntity
@@ -28,6 +29,7 @@ import com.example.business.repo.BusinessRepository
 import com.example.business.repo.CustomerStatementReport
 import com.example.business.repo.CustomerSummary
 import com.example.business.repo.PurchaseItemInput
+import com.example.business.repo.SaleItemInput
 import com.example.business.repo.SupplierStatementReport
 import com.example.business.repo.SupplierSummary
 import com.example.business.repo.UnifiedLedgerRow
@@ -60,6 +62,7 @@ data class BusinessUiState(
     val supplierSummaries: List<SupplierSummary> = emptyList(),
     val categories: List<BusinessCategoryEntity> = emptyList(),
     val sales: List<SaleEntity> = emptyList(),
+    val saleItemsBySaleId: Map<Long, List<SaleItemEntity>> = emptyMap(),
     val saleReturns: List<SaleReturnEntity> = emptyList(),
     val purchases: List<PurchaseEntity> = emptyList(),
     val purchaseItemsByPurchaseId: Map<Long, List<PurchaseItemEntity>> = emptyMap(),
@@ -110,6 +113,7 @@ private data class LedgerMetaData(
     val entries: List<BusinessLedgerEntryEntity>,
     val audit: List<BusinessAuditLogEntity>,
     val purchaseItems: List<PurchaseItemEntity>,
+    val saleItems: List<SaleItemEntity>,
     val filter: BusinessDateFilter,
     val range: Pair<Long?, Long?>,
 )
@@ -156,14 +160,19 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private val itemsPairFlow = combine(
+        db.purchaseDao().observeAllItems(),
+        db.saleDao().observeAllItems(),
+    ) { purItems, saleItems -> purItems to saleItems }
+
     private val ledgerMetaFlow = combine(
         db.ledgerDao().observeAll(),
         db.ledgerDao().observeAuditLog(),
-        db.purchaseDao().observeAllItems(),
+        itemsPairFlow,
         filterFlow,
         customRangeFlow,
-    ) { entries, audit, purchaseItems, filter, range ->
-        LedgerMetaData(entries, audit, purchaseItems, filter, range)
+    ) { entries, audit, itemsPair, filter, range ->
+        LedgerMetaData(entries, audit, itemsPair.first, itemsPair.second, filter, range)
     }
 
     val uiState: StateFlow<BusinessUiState> = combine(
@@ -190,6 +199,9 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         val unified = BusinessAnalytics.computeUnifiedLedgerRows(core.accounts, meta.entries)
         val itemsByPurchaseId = meta.purchaseItems
             .groupBy { it.purchaseId }
+            .mapValues { (_, list) -> list.sortedBy { it.sortOrder } }
+        val itemsBySaleId = meta.saleItems
+            .groupBy { it.saleId }
             .mapValues { (_, list) -> list.sortedBy { it.sortOrder } }
         val customerSummaries = BusinessAnalytics.computeCustomerSummaries(
             core.customers, docs.sales, docs.saleReturns, docs.customerPayments
@@ -235,6 +247,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             supplierSummaries = supplierSummaries,
             categories = core.categories,
             sales = docs.sales,
+            saleItemsBySaleId = itemsBySaleId,
             saleReturns = docs.saleReturns,
             purchases = docs.purchases,
             purchaseItemsByPurchaseId = itemsByPurchaseId,
@@ -356,6 +369,20 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleArchiveCustomer(customer: CustomerEntity) {
+        viewModelScope.launch {
+            repo.setCustomerArchived(customer.id, !customer.isArchived)
+            showMessage(if (customer.isArchived) "Customer restored" else "Customer archived")
+        }
+    }
+
+    fun toggleArchiveSupplier(supplier: SupplierEntity) {
+        viewModelScope.launch {
+            repo.setSupplierArchived(supplier.id, !supplier.isArchived)
+            showMessage(if (supplier.isArchived) "Supplier restored" else "Supplier archived")
+        }
+    }
+
     fun addCustomCategory(name: String, type: BusinessCategoryType, onCreated: (Long) -> Unit = {}) {
         viewModelScope.launch {
             runCatching { repo.addCustomCategory(name, type) }
@@ -364,6 +391,95 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     showMessage("Category added")
                 }
                 .onFailure { showMessage(it.message ?: "Error adding category") }
+        }
+    }
+
+    fun recordSaleWithItems(
+        customerId: Long?,
+        customerNameOverride: String?,
+        saleDateMillis: Long,
+        invoiceNumberInput: String?,
+        items: List<SaleItemInput>,
+        discountMinor: Long,
+        paidMinor: Long,
+        accountId: Long?,
+        paymentMethod: String,
+        receiptUri: String?,
+        description: String,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.recordSaleWithItems(
+                    customerId = customerId,
+                    customerNameOverride = customerNameOverride,
+                    saleDateMillis = saleDateMillis,
+                    invoiceNumberInput = invoiceNumberInput,
+                    items = items,
+                    discountMinor = discountMinor,
+                    cogsMinor = 0L,
+                    paidMinor = paidMinor,
+                    accountId = accountId,
+                    paymentMethod = paymentMethod,
+                    receiptUri = receiptUri,
+                    description = description,
+                    note = note,
+                )
+            }.onSuccess { sale -> showMessage("Sale ${sale.invoiceNumber} saved") }
+                .onFailure { showMessage(it.message ?: "Could not save sale") }
+        }
+    }
+
+    fun editSaleWithItems(
+        saleId: Long,
+        customerId: Long?,
+        customerNameOverride: String?,
+        saleDateMillis: Long,
+        items: List<SaleItemInput>,
+        discountMinor: Long,
+        paidMinor: Long?,
+        accountId: Long?,
+        paymentMethod: String,
+        receiptUri: String?,
+        description: String,
+        note: String,
+        editReason: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.editSaleWithItems(
+                    saleId = saleId,
+                    customerId = customerId,
+                    customerNameOverride = customerNameOverride,
+                    saleDateMillis = saleDateMillis,
+                    items = items,
+                    discountMinor = discountMinor,
+                    paidMinor = paidMinor,
+                    accountId = accountId,
+                    paymentMethod = paymentMethod,
+                    receiptUri = receiptUri,
+                    description = description,
+                    note = note,
+                    editReason = editReason,
+                )
+            }.onSuccess { sale -> showMessage("Sale ${sale.invoiceNumber} updated & logged") }
+                .onFailure { showMessage(it.message ?: "Could not update sale") }
+        }
+    }
+
+    fun deleteSale(saleId: Long, reason: String) {
+        viewModelScope.launch {
+            runCatching { repo.deleteSale(saleId, reason) }
+                .onSuccess { showMessage("Sale deleted (recoverable in Audit)") }
+                .onFailure { showMessage(it.message ?: "Could not delete sale") }
+        }
+    }
+
+    fun restoreDeletedSale(saleId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.restoreDeletedSale(saleId) }
+                .onSuccess { showMessage("Sale restored") }
+                .onFailure { showMessage(it.message ?: "Could not restore sale") }
         }
     }
 
@@ -717,6 +833,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val st = uiState.value
             val returns = st.saleReturns.filter { it.saleId == sale.id }
+            val items = st.saleItemsBySaleId[sale.id].orEmpty()
             val file: File = withContext(Dispatchers.IO) {
                 BusinessPdfGenerator.generateSaleInvoicePdf(
                     context = getApplication(),
@@ -725,12 +842,35 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     returns = returns,
                     currencyCode = st.prefs.currencyCode,
                     isUrdu = st.prefs.language.isUrdu,
+                    items = items,
                 )
             }
             if (print) {
                 PdfReportGenerator.printPdfFile(getApplication(), file, "Invoice ${sale.invoiceNumber}")
             } else {
                 PdfReportGenerator.sharePdfFile(getApplication(), file, "Share ${sale.invoiceNumber}")
+            }
+        }
+    }
+
+    fun exportAndSharePurchaseInvoicePdf(purchase: PurchaseEntity, print: Boolean = false) {
+        viewModelScope.launch {
+            val st = uiState.value
+            val items = st.purchaseItemsByPurchaseId[purchase.id].orEmpty()
+            val file: File = withContext(Dispatchers.IO) {
+                BusinessPdfGenerator.generatePurchaseInvoicePdf(
+                    context = getApplication(),
+                    businessName = st.profile.businessName,
+                    purchase = purchase,
+                    items = items,
+                    currencyCode = st.prefs.currencyCode,
+                    isUrdu = st.prefs.language.isUrdu,
+                )
+            }
+            if (print) {
+                PdfReportGenerator.printPdfFile(getApplication(), file, "Purchase ${purchase.invoiceNumber}")
+            } else {
+                PdfReportGenerator.sharePdfFile(getApplication(), file, "Share ${purchase.invoiceNumber}")
             }
         }
     }

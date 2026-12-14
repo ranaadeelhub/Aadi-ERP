@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.business.db.BusinessDatabase
+import com.example.data.backup.AutoBackupManager
+import com.example.data.backup.AutoBackupWorkScheduler
 import com.example.data.backup.BackupImportSummary
 import com.example.data.backup.BackupManager
 import com.example.data.backup.UnifiedAppBackupManager
@@ -164,6 +166,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val backupManager = BackupManager(db)
     private val unifiedBackupManager = UnifiedAppBackupManager(application, db, businessDb, prefsRepo)
+    private val autoBackupManager = AutoBackupManager(application, db, businessDb, prefsRepo)
     private val releaseClient = GitHubReleaseClient()
     private val downloadManager = ApkDownloadAndVerifyManager(application)
 
@@ -385,6 +388,15 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             }
             isReadyFlow.value = true
             UpdateWorkScheduler.syncPeriodicChecks(getApplication(), prefs.autoUpdateCheckEnabled)
+            AutoBackupWorkScheduler.syncPeriodicBackups(getApplication(), prefs.autoBackupEnabled)
+            if (prefs.autoBackupEnabled &&
+                prefs.onboardingCompleted &&
+                (System.currentTimeMillis() - prefs.lastAutoBackupAtMillis) >= 24L * 60L * 60L * 1000L
+            ) {
+                launch(Dispatchers.IO) {
+                    runCatching { autoBackupManager.createSnapshotNow() }
+                }
+            }
             if (prefs.autoUpdateCheckEnabled) {
                 checkForUpdates(manual = false, openSheetOnManual = false)
             }
@@ -433,15 +445,50 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun setupPin(pin: String) {
+    fun setupPin(pin: String) = setupPinWithRecovery(pin, "", "")
+
+    fun setupPinWithRecovery(pin: String, recoveryQuestion: String, recoveryAnswer: String) {
         viewModelScope.launch {
             val salt = SecurityManager.generateSaltBase64()
             val hash = SecurityManager.hashPin(pin, salt)
             prefsRepo.setPinCredentials(hash, salt)
+            val cleanQ = recoveryQuestion.trim()
+            val normalizedAns = SecurityManager.normalizeRecoveryAnswer(recoveryAnswer)
+            if (cleanQ.isNotBlank() && normalizedAns.isNotBlank()) {
+                val rSalt = SecurityManager.generateSaltBase64()
+                val rHash = SecurityManager.hashPin(normalizedAns, rSalt)
+                prefsRepo.setPinRecovery(cleanQ, rHash, rSalt)
+            } else {
+                prefsRepo.setPinRecovery(null, null, null)
+            }
             SecurityManager.getOrCreateKeystoreSecretKey()
             isUnlockedFlow.value = true
-            showMessage("PIN lock enabled")
+            showMessage(if (uiState.value.prefs.language.isUrdu) "پن لاک محفوظ ہو گیا" else "PIN lock enabled")
         }
+    }
+
+    fun recoverAndResetPin(answer: String): Boolean {
+        val prefs = uiState.value.prefs
+        if (!prefs.hasPinRecovery) return false
+        val expectedHash = prefs.pinRecoveryAnswerHash ?: return false
+        val expectedSalt = prefs.pinRecoveryAnswerSalt ?: return false
+        val normalized = SecurityManager.normalizeRecoveryAnswer(answer)
+        if (normalized.isEmpty()) return false
+        val ok = SecurityManager.verifyPin(normalized, expectedHash, expectedSalt)
+        if (ok) {
+            viewModelScope.launch {
+                prefsRepo.setPinCredentials(null, null)
+                isUnlockedFlow.value = true
+                showMessage(
+                    if (prefs.language.isUrdu) {
+                        "بحالی جواب درست ہے — پن ہٹا دیا گیا، آپ سیٹنگز سے نیا پن لگا سکتے ہیں"
+                    } else {
+                        "PIN reset via recovery answer. Set a new PIN in Settings anytime."
+                    }
+                )
+            }
+        }
+        return ok
     }
 
     fun disablePin() {
@@ -621,7 +668,11 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             if (budgetMinor > 0L) {
                 // Keep member monthly budget synced for current month
                 val savedMembers = db.familyMemberDao().getAllOnce().filter { !it.isDeleted }
-                val target = savedMembers.lastOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+                val target = if (existing != null) {
+                    savedMembers.firstOrNull { it.id == existing.id }
+                } else {
+                    savedMembers.lastOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+                }
                 if (target != null) {
                     repo.saveBudget(DateFormatUtil.monthKey(), BudgetScope.MEMBER, target.id, budgetMinor)
                 }
@@ -648,6 +699,17 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     // Categories
     fun addCustomCategory(name: String, type: CategoryType) {
         viewModelScope.launch { repo.createCustomCategory(name, type) }
+    }
+
+    fun updateCustomCategory(category: CategoryEntity, newName: String) {
+        viewModelScope.launch {
+            runCatching { repo.updateCustomCategory(category, newName) }
+                .onFailure { showMessage(it.message ?: "Could not rename category") }
+        }
+    }
+
+    fun deleteCustomCategory(categoryId: Long) {
+        viewModelScope.launch { repo.deleteCustomCategory(categoryId) }
     }
 
     // Transactions
@@ -746,9 +808,24 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateSavingsGoal(goal: SavingsGoalEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateSavingsGoal(goal) }
+                .onFailure { showMessage(it.message ?: "Could not update goal") }
+        }
+    }
+
     fun contributeGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
         viewModelScope.launch {
             repo.contributeToSavingsGoal(goalId, amountMinor, accountId, note)
+        }
+    }
+
+    fun withdrawGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
+        viewModelScope.launch {
+            runCatching { repo.withdrawFromSavingsGoal(goalId, amountMinor, accountId, note) }
+                .onSuccess { showMessage("Withdrawal recorded") }
+                .onFailure { showMessage(it.message ?: "Withdrawal failed") }
         }
     }
 
@@ -763,6 +840,20 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateLoan(loan: LoanEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateLoan(loan) }
+                .onFailure { showMessage(it.message ?: "Could not update loan") }
+        }
+    }
+
+    fun deleteLoan(loanId: Long) {
+        viewModelScope.launch {
+            repo.deleteLoan(loanId)
+            showMessage("Loan deleted")
+        }
+    }
+
     fun recordLoanRepayment(loanId: Long, amountMinor: Long, accountId: Long, note: String) {
         viewModelScope.launch {
             runCatching {
@@ -774,6 +865,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun addBill(title: String, billType: String, amountMinor: Long, dueDateMillis: Long, reminder: Boolean) {
         viewModelScope.launch {
             repo.addBill(title, billType, amountMinor, dueDateMillis, reminder)
+        }
+    }
+
+    fun updateBill(bill: BillEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateBill(bill) }
+                .onFailure { showMessage(it.message ?: "Could not update bill") }
         }
     }
 
@@ -794,6 +892,17 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateInstallment(item: InstallmentEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateInstallment(item) }
+                .onFailure { showMessage(it.message ?: "Could not update installment") }
+        }
+    }
+
+    fun deleteInstallment(id: Long) {
+        viewModelScope.launch { repo.deleteInstallment(id) }
+    }
+
     fun payNextInstallment(id: Long, accountId: Long) {
         viewModelScope.launch {
             repo.payNextInstallment(id, accountId)
@@ -805,6 +914,17 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.addCommittee(name, monthlyMinor, members, turn, membersSummary)
         }
+    }
+
+    fun updateCommittee(committee: CommitteeEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateCommittee(committee) }
+                .onFailure { showMessage(it.message ?: "Could not update committee") }
+        }
+    }
+
+    fun deleteCommittee(id: Long) {
+        viewModelScope.launch { repo.deleteCommittee(id) }
     }
 
     fun payCommitteeMonth(committeeId: Long, accountId: Long) {
@@ -821,10 +941,30 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addRecurringRule(title: String, type: TransactionType, amountMinor: Long, accountId: Long, categoryId: Long, memberId: Long?, freq: RecurrenceFrequency) {
+    fun addRecurringRule(
+        title: String,
+        type: TransactionType,
+        amountMinor: Long,
+        accountId: Long,
+        categoryId: Long,
+        memberId: Long?,
+        freq: RecurrenceFrequency,
+        firstRunMillis: Long = System.currentTimeMillis(),
+    ) {
         viewModelScope.launch {
-            repo.addRecurringRule(title, type, amountMinor, accountId, categoryId, memberId, freq, System.currentTimeMillis())
+            repo.addRecurringRule(title, type, amountMinor, accountId, categoryId, memberId, freq, firstRunMillis)
         }
+    }
+
+    fun updateRecurringRule(rule: RecurringRuleEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateRecurringRule(rule) }
+                .onFailure { showMessage(it.message ?: "Could not update schedule") }
+        }
+    }
+
+    fun setRecurringRuleActive(id: Long, active: Boolean) {
+        viewModelScope.launch { repo.setRecurringRuleActive(id, active) }
     }
 
     fun deleteRecurringRule(id: Long) {
@@ -841,6 +981,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun addAssetLiability(name: String, kind: AssetLiabilityKind, categoryLabel: String, valueMinor: Long, note: String) {
         viewModelScope.launch {
             repo.addAssetLiability(name, kind, categoryLabel, valueMinor, note)
+        }
+    }
+
+    fun updateAssetLiability(item: AssetLiabilityEntity) {
+        viewModelScope.launch {
+            runCatching { repo.updateAssetLiability(item) }
+                .onFailure { showMessage(it.message ?: "Could not update item") }
         }
     }
 
@@ -937,6 +1084,43 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure {
                 pendingImportFlow.value = null
                 showMessage("Import failed: ${it.message}")
+            }
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoBackupEnabled(enabled)
+            AutoBackupWorkScheduler.syncPeriodicBackups(getApplication(), enabled)
+        }
+    }
+
+    fun runAutoBackupNow() {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { autoBackupManager.createSnapshotNow() }
+            }.onSuccess { res ->
+                val isUrdu = uiState.value.prefs.language.isUrdu
+                showMessage(
+                    if (isUrdu) "محفوظ خودکار بیک اپ مکمل ہو گیا"
+                    else "Encrypted snapshot saved (${(res.byteSize / 1024L).coerceAtLeast(1L)} KB)"
+                )
+            }.onFailure { e ->
+                showMessage("Auto-backup failed: ${e.message}")
+            }
+        }
+    }
+
+    fun restoreLatestAutoBackup(replaceExisting: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { autoBackupManager.restoreLatestSnapshot(replaceExisting) }
+            }.onSuccess { summary ->
+                showMessage(
+                    "Restored snapshot: Personal (${summary.personal.transactionsImported} tx), Business (${summary.business.salesRestored} sales, ${summary.business.purchasesRestored} purchases)"
+                )
+            }.onFailure { e ->
+                showMessage("Restore failed: ${e.message}")
             }
         }
     }

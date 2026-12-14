@@ -44,6 +44,7 @@ class BusinessConverters {
         SupplierEntity::class,
         BusinessCategoryEntity::class,
         SaleEntity::class,
+        SaleItemEntity::class,
         SaleReturnEntity::class,
         PurchaseEntity::class,
         PurchaseItemEntity::class,
@@ -52,7 +53,7 @@ class BusinessConverters {
         BusinessLedgerEntryEntity::class,
         BusinessAuditLogEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 @TypeConverters(BusinessConverters::class)
@@ -95,6 +96,26 @@ abstract class BusinessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sales ADD COLUMN receiptUri TEXT DEFAULT NULL")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sale_items` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`businessId` INTEGER NOT NULL, " +
+                        "`saleId` INTEGER NOT NULL, " +
+                        "`productName` TEXT NOT NULL, " +
+                        "`quantity` REAL NOT NULL, " +
+                        "`unit` TEXT NOT NULL, " +
+                        "`unitPriceMinor` INTEGER NOT NULL, " +
+                        "`lineTotalMinor` INTEGER NOT NULL, " +
+                        "`sortOrder` INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sale_items_businessId` ON `sale_items` (`businessId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sale_items_saleId` ON `sale_items` (`saleId`)")
+            }
+        }
+
         fun getInstance(context: Context): BusinessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -102,7 +123,7 @@ abstract class BusinessDatabase : RoomDatabase() {
                     BusinessDatabase::class.java,
                     "business_management.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

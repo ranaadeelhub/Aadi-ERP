@@ -44,6 +44,23 @@ data class MemberStatementReport(
     val entries: List<MemberStatementEntry>,
 )
 
+data class AccountLedgerEntry(
+    val transaction: TransactionEntity,
+    val moneyInMinor: Long,
+    val moneyOutMinor: Long,
+    val runningBalanceMinor: Long,
+    val typeLabelEn: String,
+    val typeLabelUr: String,
+    val description: String,
+)
+
+data class AccountLedgerSummary(
+    val totalInflowMinor: Long,
+    val totalOutflowMinor: Long,
+    val closingBalanceMinor: Long,
+    val entries: List<AccountLedgerEntry>,
+)
+
 object FinanceAnalytics {
 
     fun computeBalanceSnapshotForTransaction(
@@ -221,6 +238,72 @@ object FinanceAnalytics {
             totalReceivedMinor = totalReceived,
             totalPaidMinor = totalPaid,
             closingBalanceMinor = runningBalance,
+            entries = entries,
+        )
+    }
+
+    fun computeAccountLedger(
+        account: AccountEntity,
+        transactions: List<TransactionEntity>,
+        loans: List<LoanEntity>,
+    ): AccountLedgerSummary {
+        val loanById = loans.associateBy { it.id }
+        val sorted = transactions
+            .filter { !it.isDeleted && (it.accountId == account.id || it.toAccountId == account.id) }
+            .sortedWith(compareBy<TransactionEntity> { it.timestamp }.thenBy { it.id })
+
+        var running = account.openingBalanceMinor
+        var totalIn = 0L
+        var totalOut = 0L
+        val entries = mutableListOf<AccountLedgerEntry>()
+
+        for (tx in sorted) {
+            val (inMinor, outMinor) = when (tx.type) {
+                TransactionType.INCOME,
+                TransactionType.BALANCE_ADJUSTMENT,
+                TransactionType.LOAN_RECEIVED,
+                TransactionType.COMMITTEE_PAYOUT -> {
+                    if (tx.accountId == account.id) tx.amountMinor to 0L else 0L to 0L
+                }
+                TransactionType.EXPENSE,
+                TransactionType.LOAN_GIVEN,
+                TransactionType.SAVINGS_CONTRIBUTION,
+                TransactionType.COMMITTEE_CONTRIBUTION -> {
+                    if (tx.accountId == account.id) 0L to tx.amountMinor else 0L to 0L
+                }
+                TransactionType.TRANSFER -> {
+                    val mIn = if (tx.toAccountId == account.id) tx.amountMinor else 0L
+                    val mOut = if (tx.accountId == account.id) tx.amountMinor else 0L
+                    mIn to mOut
+                }
+                TransactionType.LOAN_REPAYMENT -> {
+                    if (tx.accountId == account.id) {
+                        val loan = tx.linkedEntityId?.let { loanById[it] }
+                        if (loan?.direction == LoanDirection.LENT) tx.amountMinor to 0L else 0L to tx.amountMinor
+                    } else 0L to 0L
+                }
+            }
+            if (inMinor == 0L && outMinor == 0L) continue
+            totalIn += inMinor
+            totalOut += outMinor
+            running += (inMinor - outMinor)
+            val (typeEn, typeUr) = transactionTypeLabels(tx.type)
+            entries.add(
+                AccountLedgerEntry(
+                    transaction = tx,
+                    moneyInMinor = inMinor,
+                    moneyOutMinor = outMinor,
+                    runningBalanceMinor = running,
+                    typeLabelEn = typeEn,
+                    typeLabelUr = typeUr,
+                    description = tx.note.ifBlank { typeEn },
+                )
+            )
+        }
+        return AccountLedgerSummary(
+            totalInflowMinor = totalIn,
+            totalOutflowMinor = totalOut,
+            closingBalanceMinor = running,
             entries = entries,
         )
     }

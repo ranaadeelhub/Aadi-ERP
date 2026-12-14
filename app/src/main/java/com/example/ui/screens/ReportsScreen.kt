@@ -36,6 +36,9 @@ import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Insights
@@ -78,18 +81,25 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.db.AssetLiabilityEntity
 import com.example.data.db.AssetLiabilityKind
 import com.example.data.db.BudgetScope
 import com.example.data.db.CategoryType
+import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.i18n.LocalAppStrings
+import com.example.pdf.PdfReportGenerator
+import com.example.pdf.PersonalAccountPdfRow
+import com.example.pdf.PersonalCategoryPdfRow
+import com.example.ui.BudgetStatus
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
 import com.example.ui.components.AnimatedGlassProgressBar
@@ -136,9 +146,15 @@ fun ReportsScreen(
     initialTab: ReportsTab = ReportsTab.OVERVIEW,
     onBack: (() -> Unit)? = null,
     onOpenTransactions: (() -> Unit)? = null,
+    onUpdateGoal: ((SavingsGoalEntity) -> Unit)? = null,
+    onWithdrawGoal: ((Long, Long, Long, String) -> Unit)? = null,
+    onUpdateAssetLiability: ((AssetLiabilityEntity) -> Unit)? = null,
+    onOpenTransaction: ((TransactionEntity) -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
@@ -159,9 +175,14 @@ fun ReportsScreen(
     var pickingCustomEnd by remember { mutableStateOf(false) }
 
     var showBudgetDialog by remember { mutableStateOf(false) }
+    var editingBudgetStatus by remember { mutableStateOf<BudgetStatus?>(null) }
     var showGoalDialog by remember { mutableStateOf(false) }
+    var editingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
     var contributeGoalId by remember { mutableStateOf<Long?>(null) }
+    var withdrawGoalId by remember { mutableStateOf<Long?>(null) }
     var showAssetDialog by remember { mutableStateOf(false) }
+    var editingAssetItem by remember { mutableStateOf<AssetLiabilityEntity?>(null) }
+    var calendarMonthOffset by remember { mutableIntStateOf(0) }
     var selectedDayOfMonth by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.DAY_OF_MONTH)) }
 
     // Dynamic bounds for selectedPeriod and its comparison prior period
@@ -446,6 +467,86 @@ fun ReportsScreen(
                                     }
                                 }
                             }
+                            val periodLabelStr = when (selectedPeriod) {
+                                AnalyticsPeriod.DAILY -> glassStr.daily
+                                AnalyticsPeriod.WEEKLY -> glassStr.weekly
+                                AnalyticsPeriod.THIS_MONTH -> glassStr.thisMonth
+                                AnalyticsPeriod.LAST_MONTH -> glassStr.lastMonth
+                                AnalyticsPeriod.THIS_YEAR -> glassStr.thisYear
+                                AnalyticsPeriod.CUSTOM_DATE -> "${DateFormatUtil.formatDate(minOf(customStartMillis, customEndMillis), isUrdu)} - ${DateFormatUtil.formatDate(maxOf(customStartMillis, customEndMillis), isUrdu)}"
+                            }
+                            val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
+                            val catsById = remember(state.categories) { state.categories.associateBy { it.id } }
+                            val periodTxsAll = remember(state.transactions, curStart, curEnd) {
+                                state.transactions.filter { !it.isDeleted && it.timestamp in curStart until curEnd }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            val totalExp = periodExpenses.sumOf { it.amountMinor }.coerceAtLeast(1L)
+                                            val catRows = periodExpenses.groupBy { it.categoryId }.entries
+                                                .map { (cid, list) ->
+                                                    val nm = cid?.let { catsById[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } }
+                                                        ?: (if (isUrdu) "دیگر" else "Other")
+                                                    val sum = list.sumOf { it.amountMinor }
+                                                    PersonalCategoryPdfRow(nm, sum, sum.toFloat() / totalExp.toFloat())
+                                                }.sortedByDescending { it.amountMinor }
+                                            val accRows = state.accounts.filter { !it.isArchived }.map { a ->
+                                                PersonalAccountPdfRow(
+                                                    a.name,
+                                                    if (isUrdu) a.type.labelUr else a.type.labelEn,
+                                                    state.accountBalances[a.id] ?: a.openingBalanceMinor
+                                                )
+                                            }
+                                            val file = PdfReportGenerator.generatePersonalSummaryPdf(
+                                                context, periodLabelStr, periodIncomeTotal, periodExpenseTotal,
+                                                catRows, accRows, periodTxsAll, accountsById, catsById, currency, isUrdu
+                                            )
+                                            PdfReportGenerator.printPdfFile(context, file, "Aadi-ERP Report $periodLabelStr")
+                                        }.onFailure { onMessage(it.message ?: "PDF print failed") }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("reports_print_pdf_button")
+                                ) {
+                                    Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.personalUpgrade.printReportPdf, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            val totalExp = periodExpenses.sumOf { it.amountMinor }.coerceAtLeast(1L)
+                                            val catRows = periodExpenses.groupBy { it.categoryId }.entries
+                                                .map { (cid, list) ->
+                                                    val nm = cid?.let { catsById[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } }
+                                                        ?: (if (isUrdu) "دیگر" else "Other")
+                                                    val sum = list.sumOf { it.amountMinor }
+                                                    PersonalCategoryPdfRow(nm, sum, sum.toFloat() / totalExp.toFloat())
+                                                }.sortedByDescending { it.amountMinor }
+                                            val accRows = state.accounts.filter { !it.isArchived }.map { a ->
+                                                PersonalAccountPdfRow(
+                                                    a.name,
+                                                    if (isUrdu) a.type.labelUr else a.type.labelEn,
+                                                    state.accountBalances[a.id] ?: a.openingBalanceMinor
+                                                )
+                                            }
+                                            val file = PdfReportGenerator.generatePersonalSummaryPdf(
+                                                context, periodLabelStr, periodIncomeTotal, periodExpenseTotal,
+                                                catRows, accRows, periodTxsAll, accountsById, catsById, currency, isUrdu
+                                            )
+                                            PdfReportGenerator.sharePdfFile(context, file, strings.personalUpgrade.exportReportPdf)
+                                        }.onFailure { onMessage(it.message ?: "PDF export failed") }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("reports_share_pdf_button")
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.personalUpgrade.exportReportPdf, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
 
@@ -495,16 +596,36 @@ fun ReportsScreen(
                                         modifier = Modifier.testTag("analytics_total_expense")
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "${glassStr.incomeShort}: ${MoneyFormat.format(periodIncomeTotal, currency)}",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = InterFontFamily,
-                                            fontFeatureSettings = "tnum",
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = finColors.income,
-                                        modifier = Modifier.testTag("analytics_total_income")
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${glassStr.incomeShort}: ${MoneyFormat.format(periodIncomeTotal, currency)}",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = finColors.income,
+                                            modifier = Modifier.testTag("analytics_total_income")
+                                        )
+                                        if (periodIncomeTotal > 0L) {
+                                            val ratePct = (((periodIncomeTotal - periodExpenseTotal) * 100.0) / periodIncomeTotal.toDouble()).roundToInt()
+                                            Surface(
+                                                color = if (ratePct >= 0) finColors.incomeContainer else finColors.expenseContainer,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${strings.personalUpgrade.savingsRateLabel}: $ratePct%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (ratePct >= 0) finColors.income else finColors.expense,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 val isHigher = periodDiffPct > 0
@@ -705,6 +826,42 @@ fun ReportsScreen(
                         }
                     }
 
+                    // E2. 6-Month Income vs Expense Grouped Comparison Chart
+                    item {
+                        val sixMonthBuckets = remember(state.transactions) {
+                            buildSixMonthIncomeExpenseBuckets(state.transactions)
+                        }
+                        GlassCard(
+                            cornerRadius = 24.dp,
+                            modifier = Modifier.testTag("analytics_six_month_cashflow_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = strings.personalUpgrade.sixMonthCashflowTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(finColors.income))
+                                        Text(glassStr.incomeShort, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(finColors.expense))
+                                        Text(glassStr.expenseShort, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SixMonthIncomeExpenseChart(buckets = sixMonthBuckets)
+                        }
+                    }
+
                     // F. Financial Insight Card at Bottom
                     item {
                         val (insightMessage, isHigher, iconBg, iconTint) = when {
@@ -820,7 +977,10 @@ fun ReportsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(strings.budgetsTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            FilledTonalButton(onClick = { showBudgetDialog = true }, modifier = Modifier.testTag("add_budget_button")) {
+                            FilledTonalButton(
+                                onClick = { editingBudgetStatus = null; showBudgetDialog = true },
+                                modifier = Modifier.testTag("add_budget_button")
+                            ) {
                                 Icon(Icons.Filled.Add, contentDescription = null)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(strings.setBudget)
@@ -835,8 +995,14 @@ fun ReportsScreen(
                         items(state.budgetStatuses, key = { it.budget.id }) { bs ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 BudgetStatusCard(status = bs, currencyCode = currency, modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { editingBudgetStatus = bs; showBudgetDialog = true },
+                                    modifier = Modifier.testTag("edit_budget_${bs.budget.id}")
+                                ) {
+                                    Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editBudget, tint = MaterialTheme.colorScheme.primary)
+                                }
                                 IconButton(onClick = { onDeleteBudget(bs.budget.id) }) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete")
+                                    Icon(Icons.Outlined.Delete, contentDescription = strings.deleteTransaction)
                                 }
                             }
                         }
@@ -851,7 +1017,10 @@ fun ReportsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(strings.savingsGoalsTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            FilledTonalButton(onClick = { showGoalDialog = true }, modifier = Modifier.testTag("add_goal_button")) {
+                            FilledTonalButton(
+                                onClick = { editingGoal = null; showGoalDialog = true },
+                                modifier = Modifier.testTag("add_goal_button")
+                            ) {
                                 Icon(Icons.Filled.Add, contentDescription = null)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(strings.addGoal)
@@ -866,20 +1035,51 @@ fun ReportsScreen(
                         items(state.goals, key = { it.id }) { goal ->
                             val pct = if (goal.targetMinor > 0) ((goal.currentMinor * 100L) / goal.targetMinor).toInt().coerceIn(0, 100) else 0
                             val rem = (goal.targetMinor - goal.currentMinor).coerceAtLeast(0L)
+                            val reached = goal.currentMinor >= goal.targetMinor && goal.targetMinor > 0L
                             GlassCard(cornerRadius = 20.dp) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text(goal.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(goal.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                            if (reached) {
+                                                Surface(color = finColors.incomeContainer, shape = RoundedCornerShape(999.dp)) {
+                                                    Text(
+                                                        strings.personalUpgrade.goalReachedBadge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = finColors.income,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         if (goal.isEmergencyFund) {
                                             Text(strings.emergencyFund, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         }
+                                        goal.targetDateMillis?.let { td ->
+                                            Text(
+                                                "${strings.personalUpgrade.targetDateLabel}: ${DateFormatUtil.formatDate(td, isUrdu)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
-                                    IconButton(onClick = { onDeleteGoal(goal.id) }) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete")
+                                    Row {
+                                        if (onUpdateGoal != null) {
+                                            IconButton(
+                                                onClick = { editingGoal = goal; showGoalDialog = true },
+                                                modifier = Modifier.testTag("edit_goal_${goal.id}")
+                                            ) {
+                                                Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editGoal, tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                        IconButton(onClick = { onDeleteGoal(goal.id) }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = strings.deleteTransaction)
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -892,8 +1092,18 @@ fun ReportsScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("${strings.remaining}: ${MoneyFormat.format(rem, currency)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    FilledTonalButton(onClick = { contributeGoalId = goal.id }) {
-                                        Text(strings.contribute)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (onWithdrawGoal != null && goal.currentMinor > 0L) {
+                                            OutlinedButton(
+                                                onClick = { withdrawGoalId = goal.id },
+                                                modifier = Modifier.testTag("withdraw_goal_${goal.id}")
+                                            ) {
+                                                Text(strings.personalUpgrade.withdrawSavings)
+                                            }
+                                        }
+                                        FilledTonalButton(onClick = { contributeGoalId = goal.id }) {
+                                            Text(strings.contribute)
+                                        }
                                     }
                                 }
                             }
@@ -903,20 +1113,49 @@ fun ReportsScreen(
 
                 ReportsTab.CALENDAR -> {
                     item {
-                        val cal = Calendar.getInstance()
+                        val cal = Calendar.getInstance().apply {
+                            set(Calendar.DAY_OF_MONTH, 1)
+                            add(Calendar.MONTH, calendarMonthOffset)
+                        }
+                        val calMonthKey = DateFormatUtil.monthKey(cal.timeInMillis)
                         val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-                        val (mStart, mEnd) = DateFormatUtil.monthBoundsMillis(state.currentMonthKey)
-                        val txsInMonth = state.transactions.filter { it.timestamp in mStart until mEnd }
+                        val (mStart, mEnd) = DateFormatUtil.monthBoundsMillis(calMonthKey)
+                        val txsInMonth = state.transactions.filter { !it.isDeleted && it.timestamp in mStart until mEnd }
                         val byDay = txsInMonth.groupBy { tx ->
                             Calendar.getInstance().apply { timeInMillis = tx.timestamp }.get(Calendar.DAY_OF_MONTH)
                         }
 
-                        GlassCard(cornerRadius = 22.dp) {
-                            Text(
-                                "${strings.calendarTitle} • ${DateFormatUtil.formatMonthLabel(state.currentMonthKey, isUrdu)}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        GlassCard(cornerRadius = 22.dp, modifier = Modifier.testTag("reports_calendar_card")) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        calendarMonthOffset -= 1
+                                        selectedDayOfMonth = 1
+                                    },
+                                    modifier = Modifier.testTag("calendar_prev_month_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.personalUpgrade.prevMonth)
+                                }
+                                Text(
+                                    "${strings.calendarTitle} • ${DateFormatUtil.formatMonthLabel(calMonthKey, isUrdu)}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("calendar_month_label")
+                                )
+                                IconButton(
+                                    onClick = {
+                                        calendarMonthOffset += 1
+                                        selectedDayOfMonth = 1
+                                    },
+                                    modifier = Modifier.testTag("calendar_next_month_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = strings.personalUpgrade.nextMonth)
+                                }
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             FlowRow(
                                 maxItemsInEachRow = 7,
@@ -927,7 +1166,7 @@ fun ReportsScreen(
                                     val dayTxs = byDay[day].orEmpty()
                                     val hasInc = dayTxs.any { it.type == TransactionType.INCOME }
                                     val hasExp = dayTxs.any { it.type == TransactionType.EXPENSE }
-                                    val selected = selectedDayOfMonth == day
+                                    val selected = selectedDayOfMonth.coerceIn(1, daysInMonth) == day
                                     Surface(
                                         modifier = Modifier
                                             .size(40.dp)
@@ -953,15 +1192,39 @@ fun ReportsScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(12.dp))
-                            val selectedTxs = byDay[selectedDayOfMonth].orEmpty()
-                            Text("Day $selectedDayOfMonth (${selectedTxs.size})", style = MaterialTheme.typography.titleSmall)
-                            selectedTxs.forEach { tx ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(tx.note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    AmountText(amountMinor = tx.amountMinor, currencyCode = currency, style = MaterialTheme.typography.labelMedium)
+                            val clampedDay = selectedDayOfMonth.coerceIn(1, daysInMonth)
+                            val selectedTxs = byDay[clampedDay].orEmpty()
+                            Text(
+                                "${strings.personalUpgrade.dayPrefix} $clampedDay (${selectedTxs.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            if (selectedTxs.isEmpty()) {
+                                Text(
+                                    strings.personalUpgrade.calendarEmptyDay,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                selectedTxs.forEach { tx ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = onOpenTransaction != null) { onOpenTransaction?.invoke(tx) }
+                                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tx.note.ifBlank { tx.type.name }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                        AmountText(
+                                            amountMinor = tx.amountMinor,
+                                            currencyCode = currency,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (tx.type == TransactionType.INCOME) finColors.income else finColors.expense
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -987,13 +1250,18 @@ fun ReportsScreen(
                         }
                     }
                     item {
-                        FilledTonalButton(onClick = { showAssetDialog = true }) {
+                        FilledTonalButton(onClick = { editingAssetItem = null; showAssetDialog = true }) {
                             Icon(Icons.Filled.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.addAssetLiability)
                         }
                     }
                     items(state.assetsLiabilities, key = { it.id }) { item ->
+                        val kindLabel = if (item.kind == AssetLiabilityKind.ASSET) {
+                            strings.personalUpgrade.assetLabel
+                        } else {
+                            strings.personalUpgrade.liabilityLabel
+                        }
                         GlassCard(cornerRadius = 18.dp) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1001,15 +1269,23 @@ fun ReportsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text("${item.kind.name} • ${item.categoryLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("$kindLabel • ${item.categoryLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 AmountText(
                                     amountMinor = item.valueMinor,
                                     currencyCode = currency,
                                     color = if (item.kind == AssetLiabilityKind.ASSET) finColors.income else finColors.expense
                                 )
+                                if (onUpdateAssetLiability != null) {
+                                    IconButton(
+                                        onClick = { editingAssetItem = item; showAssetDialog = true },
+                                        modifier = Modifier.testTag("edit_asset_${item.id}")
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editAssetLiability, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
                                 IconButton(onClick = { onDeleteAssetLiability(item.id) }) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete")
+                                    Icon(Icons.Outlined.Delete, contentDescription = strings.deleteTransaction)
                                 }
                             }
                         }
@@ -1020,20 +1296,38 @@ fun ReportsScreen(
     }
 
     if (showBudgetDialog) {
-        var scope by remember { mutableStateOf(BudgetScope.OVERALL) }
-        var targetId by remember { mutableStateOf<Long?>(null) }
-        var limitText by remember { mutableStateOf("") }
+        val editing = editingBudgetStatus
+        var scope by remember(editing) { mutableStateOf(editing?.budget?.scope ?: BudgetScope.OVERALL) }
+        var targetId by remember(editing) { mutableStateOf(editing?.budget?.targetId) }
+        var limitText by remember(editing) {
+            mutableStateOf(editing?.budget?.let { MoneyFormat.minorToEditString(it.limitMinor) } ?: "")
+        }
         val expenseCats = state.categories.filter { it.type == CategoryType.EXPENSE }
         AlertDialog(
-            onDismissRequest = { showBudgetDialog = false },
-            title = { Text(strings.setBudget) },
+            onDismissRequest = { showBudgetDialog = false; editingBudgetStatus = null },
+            title = { Text(if (editing != null) strings.personalUpgrade.editBudget else strings.setBudget) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = scope == BudgetScope.OVERALL, onClick = { scope = BudgetScope.OVERALL; targetId = null }, label = { Text("Overall") })
-                        FilterChip(selected = scope == BudgetScope.CATEGORY, onClick = { scope = BudgetScope.CATEGORY; targetId = expenseCats.firstOrNull()?.id }, label = { Text(strings.categoryLabel) })
+                        FilterChip(
+                            selected = scope == BudgetScope.OVERALL,
+                            enabled = editing == null,
+                            onClick = { scope = BudgetScope.OVERALL; targetId = null },
+                            label = { Text(strings.personalUpgrade.overallLabel) }
+                        )
+                        FilterChip(
+                            selected = scope == BudgetScope.CATEGORY,
+                            enabled = editing == null,
+                            onClick = { scope = BudgetScope.CATEGORY; targetId = expenseCats.firstOrNull()?.id },
+                            label = { Text(strings.categoryLabel) }
+                        )
                         if (state.members.isNotEmpty()) {
-                            FilterChip(selected = scope == BudgetScope.MEMBER, onClick = { scope = BudgetScope.MEMBER; targetId = state.members.firstOrNull()?.id }, label = { Text(strings.familyMembersTitle) })
+                            FilterChip(
+                                selected = scope == BudgetScope.MEMBER,
+                                enabled = editing == null,
+                                onClick = { scope = BudgetScope.MEMBER; targetId = state.members.firstOrNull()?.id },
+                                label = { Text(strings.familyMembersTitle) }
+                            )
                         }
                     }
                     if (scope == BudgetScope.CATEGORY) {
@@ -1041,6 +1335,7 @@ fun ReportsScreen(
                             expenseCats.take(8).forEach { c ->
                                 FilterChip(
                                     selected = targetId == c.id,
+                                    enabled = editing == null,
                                     onClick = { targetId = c.id },
                                     label = { Text(if (isUrdu) c.nameUrdu else c.name) }
                                 )
@@ -1049,7 +1344,12 @@ fun ReportsScreen(
                     } else if (scope == BudgetScope.MEMBER) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.members.forEach { m ->
-                                FilterChip(selected = targetId == m.id, onClick = { targetId = m.id }, label = { Text(m.name) })
+                                FilterChip(
+                                    selected = targetId == m.id,
+                                    enabled = editing == null,
+                                    onClick = { targetId = m.id },
+                                    label = { Text(m.name) }
+                                )
                             }
                         }
                     }
@@ -1068,26 +1368,47 @@ fun ReportsScreen(
                     if (amt != null && amt > 0L) {
                         onSaveBudget(scope, targetId, amt)
                         showBudgetDialog = false
+                        editingBudgetStatus = null
                     }
                 }) { Text(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showBudgetDialog = false }) { Text(strings.cancel) } }
+            dismissButton = {
+                TextButton(onClick = { showBudgetDialog = false; editingBudgetStatus = null }) { Text(strings.cancel) }
+            }
         )
     }
 
     if (showGoalDialog) {
-        var name by remember { mutableStateOf("") }
-        var targetText by remember { mutableStateOf("") }
-        var currentText by remember { mutableStateOf("0") }
-        var isEmergency by remember { mutableStateOf(false) }
+        val editing = editingGoal
+        var name by remember(editing) { mutableStateOf(editing?.name ?: "") }
+        var targetText by remember(editing) {
+            mutableStateOf(editing?.let { MoneyFormat.minorToEditString(it.targetMinor) } ?: "")
+        }
+        var currentText by remember(editing) {
+            mutableStateOf(editing?.let { MoneyFormat.minorToEditString(it.currentMinor) } ?: "0")
+        }
+        var isEmergency by remember(editing) { mutableStateOf(editing?.isEmergencyFund ?: false) }
+        var targetDateMillis by remember(editing) { mutableStateOf(editing?.targetDateMillis) }
+        var pickingGoalDate by remember { mutableStateOf(false) }
+
         AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text(strings.addGoal) },
+            onDismissRequest = { showGoalDialog = false; editingGoal = null },
+            title = { Text(if (editing != null) strings.personalUpgrade.editGoal else strings.addGoal) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.goalName) }, singleLine = true)
                     OutlinedTextField(value = targetText, onValueChange = { targetText = it }, label = { Text(strings.targetAmount) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = currentText, onValueChange = { currentText = it }, label = { Text(strings.currentAmount) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    if (editing == null) {
+                        OutlinedTextField(value = currentText, onValueChange = { currentText = it }, label = { Text(strings.currentAmount) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    }
+                    OutlinedButton(onClick = { pickingGoalDate = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            targetDateMillis?.let { "${strings.personalUpgrade.targetDateLabel}: ${DateFormatUtil.formatDate(it, isUrdu)}" }
+                                ?: strings.personalUpgrade.targetDateLabel
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = isEmergency, onCheckedChange = { isEmergency = it })
                         Text(strings.emergencyFund)
@@ -1099,13 +1420,41 @@ fun ReportsScreen(
                     val tgt = MoneyFormat.parseToMinor(targetText) ?: 0L
                     val cur = MoneyFormat.parseToMinor(currentText) ?: 0L
                     if (name.isNotBlank() && tgt > 0L) {
-                        onAddGoal(name.trim(), tgt, cur, null, isEmergency)
+                        if (editing == null) {
+                            onAddGoal(name.trim(), tgt, cur, targetDateMillis, isEmergency)
+                        } else {
+                            onUpdateGoal?.invoke(
+                                editing.copy(
+                                    name = name.trim(),
+                                    targetMinor = tgt,
+                                    targetDateMillis = targetDateMillis,
+                                    isEmergencyFund = isEmergency
+                                )
+                            )
+                        }
                         showGoalDialog = false
+                        editingGoal = null
                     }
                 }) { Text(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text(strings.cancel) } }
+            dismissButton = {
+                TextButton(onClick = { showGoalDialog = false; editingGoal = null }) { Text(strings.cancel) }
+            }
         )
+
+        if (pickingGoalDate) {
+            val dpState = rememberDatePickerState(initialSelectedDateMillis = targetDateMillis ?: System.currentTimeMillis())
+            DatePickerDialog(
+                onDismissRequest = { pickingGoalDate = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dpState.selectedDateMillis?.let { targetDateMillis = it }
+                        pickingGoalDate = false
+                    }) { Text(strings.save) }
+                },
+                dismissButton = { TextButton(onClick = { pickingGoalDate = false }) { Text(strings.cancel) } }
+            ) { DatePicker(state = dpState) }
+        }
     }
 
     contributeGoalId?.let { gid ->
@@ -1138,21 +1487,53 @@ fun ReportsScreen(
         )
     }
 
-    if (showAssetDialog) {
-        var name by remember { mutableStateOf("") }
-        var kind by remember { mutableStateOf(AssetLiabilityKind.ASSET) }
-        var cat by remember { mutableStateOf("Gold / Property") }
-        var valText by remember { mutableStateOf("") }
+    withdrawGoalId?.let { gid ->
+        var amountText by remember { mutableStateOf("") }
+        val activeAccounts = state.accounts.filter { !it.isArchived }
+        var accId by remember { mutableStateOf(activeAccounts.firstOrNull()?.id ?: 0L) }
         AlertDialog(
-            onDismissRequest = { showAssetDialog = false },
-            title = { Text(strings.addAssetLiability) },
+            onDismissRequest = { withdrawGoalId = null },
+            title = { Text(strings.personalUpgrade.withdrawSavings) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = amountText, onValueChange = { amountText = it }, label = { Text(strings.amountLabel) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    Text(strings.personalUpgrade.withdrawToAccountLabel, style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        activeAccounts.forEach { acc ->
+                            FilterChip(selected = accId == acc.id, onClick = { accId = acc.id }, label = { Text(acc.name) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = MoneyFormat.parseToMinor(amountText)
+                    if (amt != null && amt > 0L && accId > 0L) {
+                        onWithdrawGoal?.invoke(gid, amt, accId, "")
+                        withdrawGoalId = null
+                    }
+                }) { Text(strings.save) }
+            },
+            dismissButton = { TextButton(onClick = { withdrawGoalId = null }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showAssetDialog) {
+        val editing = editingAssetItem
+        var name by remember(editing) { mutableStateOf(editing?.name ?: "") }
+        var kind by remember(editing) { mutableStateOf(editing?.kind ?: AssetLiabilityKind.ASSET) }
+        var cat by remember(editing) { mutableStateOf(editing?.categoryLabel ?: strings.personalUpgrade.categoryExampleLabel) }
+        var valText by remember(editing) { mutableStateOf(editing?.let { MoneyFormat.minorToEditString(it.valueMinor) } ?: "") }
+        AlertDialog(
+            onDismissRequest = { showAssetDialog = false; editingAssetItem = null },
+            title = { Text(if (editing != null) strings.personalUpgrade.editAssetLiability else strings.addAssetLiability) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = kind == AssetLiabilityKind.ASSET, onClick = { kind = AssetLiabilityKind.ASSET }, label = { Text("Asset") })
-                        FilterChip(selected = kind == AssetLiabilityKind.LIABILITY, onClick = { kind = AssetLiabilityKind.LIABILITY }, label = { Text("Liability") })
+                        FilterChip(selected = kind == AssetLiabilityKind.ASSET, onClick = { kind = AssetLiabilityKind.ASSET }, label = { Text(strings.personalUpgrade.assetLabel) })
+                        FilterChip(selected = kind == AssetLiabilityKind.LIABILITY, onClick = { kind = AssetLiabilityKind.LIABILITY }, label = { Text(strings.personalUpgrade.liabilityLabel) })
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.personalUpgrade.nameLabel) }, singleLine = true)
                     OutlinedTextField(value = cat, onValueChange = { cat = it }, label = { Text(strings.categoryLabel) }, singleLine = true)
                     OutlinedTextField(value = valText, onValueChange = { valText = it }, label = { Text(strings.amountLabel) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 }
@@ -1161,12 +1542,17 @@ fun ReportsScreen(
                 Button(onClick = {
                     val v = MoneyFormat.parseToMinor(valText) ?: 0L
                     if (name.isNotBlank()) {
-                        onAddAssetLiability(name, kind, cat, v, "")
+                        if (editing == null) {
+                            onAddAssetLiability(name, kind, cat, v, "")
+                        } else {
+                            onUpdateAssetLiability?.invoke(editing.copy(name = name.trim(), kind = kind, categoryLabel = cat.trim(), valueMinor = v))
+                        }
                         showAssetDialog = false
+                        editingAssetItem = null
                     }
                 }) { Text(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showAssetDialog = false }) { Text(strings.cancel) } }
+            dismissButton = { TextButton(onClick = { showAssetDialog = false; editingAssetItem = null }) { Text(strings.cancel) } }
         )
     }
 
@@ -1534,6 +1920,125 @@ private fun SpendingTrendBezierChart(
                     fontWeight = if (idx == selectedIndex) FontWeight.Bold else FontWeight.Normal,
                     color = if (idx == selectedIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clickable { onSelectIndex(idx) }
+                )
+            }
+        }
+    }
+}
+
+private data class MonthIncomeExpenseBucket(
+    val label: String,
+    val incomeMinor: Long,
+    val expenseMinor: Long,
+)
+
+private fun buildSixMonthIncomeExpenseBuckets(transactions: List<TransactionEntity>): List<MonthIncomeExpenseBucket> {
+    val labelFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
+    val buckets = mutableListOf<MonthIncomeExpenseBucket>()
+    val now = Calendar.getInstance()
+    for (offset in 5 downTo 0) {
+        val c = (now.clone() as Calendar).apply { add(Calendar.MONTH, -offset) }
+        val mKey = DateFormatUtil.monthKey(c.timeInMillis)
+        val (mStart, mEnd) = DateFormatUtil.monthBoundsMillis(mKey)
+        var inc = 0L
+        var exp = 0L
+        transactions.forEach { tx ->
+            if (!tx.isDeleted && tx.timestamp in mStart until mEnd) {
+                when (tx.type) {
+                    TransactionType.INCOME -> inc += tx.amountMinor
+                    TransactionType.EXPENSE -> exp += tx.amountMinor
+                    else -> {}
+                }
+            }
+        }
+        buckets.add(MonthIncomeExpenseBucket(labelFmt.format(c.time), inc, exp))
+    }
+    return buckets
+}
+
+@Composable
+private fun SixMonthIncomeExpenseChart(
+    buckets: List<MonthIncomeExpenseBucket>,
+    modifier: Modifier = Modifier,
+) {
+    val finColors = LocalFinanceColors.current
+    val trackColor = finColors.softBlue.copy(alpha = 0.55f)
+    val maxVal = buckets.maxOfOrNull { maxOf(it.incomeMinor, it.expenseMinor) }?.coerceAtLeast(1L) ?: 1L
+    val animProgress by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "six_month_bar_anim"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val slotW = w / buckets.size.coerceAtLeast(1)
+            val barW = (slotW * 0.24f).coerceAtMost(16.dp.toPx())
+            val gap = 4.dp.toPx()
+
+            listOf(0.25f, 0.5f, 0.75f).forEach { frac ->
+                drawLine(
+                    color = trackColor,
+                    start = Offset(0f, h * frac),
+                    end = Offset(w, h * frac),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                )
+            }
+
+            buckets.forEachIndexed { idx, bucket ->
+                val cx = idx * slotW + slotW / 2f
+                val leftInc = cx - gap / 2f - barW
+                val leftExp = cx + gap / 2f
+
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(leftInc, 0f),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                )
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(leftExp, 0f),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                )
+
+                if (bucket.incomeMinor > 0L) {
+                    val incH = ((bucket.incomeMinor.toFloat() / maxVal.toFloat()) * h * animProgress).coerceAtLeast(8.dp.toPx())
+                    drawRoundRect(
+                        color = finColors.income,
+                        topLeft = Offset(leftInc, h - incH),
+                        size = Size(barW, incH),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    )
+                }
+                if (bucket.expenseMinor > 0L) {
+                    val expH = ((bucket.expenseMinor.toFloat() / maxVal.toFloat()) * h * animProgress).coerceAtLeast(8.dp.toPx())
+                    drawRoundRect(
+                        color = finColors.expense,
+                        topLeft = Offset(leftExp, h - expH),
+                        size = Size(barW, expH),
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            buckets.forEach { b ->
+                Text(
+                    text = b.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }

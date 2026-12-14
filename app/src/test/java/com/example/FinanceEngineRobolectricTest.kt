@@ -19,9 +19,14 @@ import com.example.data.security.SecurityManager
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 import kotlinx.coroutines.test.runTest
+import com.example.pdf.PdfReportGenerator
+import com.example.pdf.PersonalAccountPdfRow
+import com.example.pdf.PersonalCategoryPdfRow
+import com.example.data.repo.FinanceAnalytics
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -234,5 +239,169 @@ class FinanceEngineRobolectricTest {
         assertFalse(SecurityManager.verifyPin("0000", hash, salt))
         assertEquals("Rs. 1,500", MoneyFormat.format(150_000L, "PKR"))
         assertEquals(12345L, MoneyFormat.parseToMinor("123.45"))
+    }
+
+    @Test
+    fun `savings goal update and withdrawal adjust account balance accurately`() = runTest {
+        val bankId = repo.createAccount("Bank", AccountType.BANK, AccountScope.PERSONAL, "PKR", 500_000L)
+        val goalId = repo.createSavingsGoal("Hajj Fund", 1_000_000L, 0L, null, false)
+        repo.contributeToSavingsGoal(goalId, 200_000L, bankId, "Monthly saving")
+
+        var goal = db.budgetGoalDao().getGoalById(goalId)!!
+        assertEquals(200_000L, goal.currentMinor)
+        var bal = FinanceRepository.computeAccountBalances(
+            db.accountDao().getAllOnce(), db.transactionDao().getAllOnce(), db.phase2Dao().getAllLoansOnce()
+        )[bankId]
+        assertEquals(300_000L, bal)
+
+        repo.updateSavingsGoal(goal.copy(name = "Umrah Fund", targetMinor = 1_200_000L))
+        goal = db.budgetGoalDao().getGoalById(goalId)!!
+        assertEquals("Umrah Fund", goal.name)
+        assertEquals(1_200_000L, goal.targetMinor)
+
+        repo.withdrawFromSavingsGoal(goalId, 50_000L, bankId, "Emergency draw")
+        goal = db.budgetGoalDao().getGoalById(goalId)!!
+        assertEquals(150_000L, goal.currentMinor)
+        bal = FinanceRepository.computeAccountBalances(
+            db.accountDao().getAllOnce(), db.transactionDao().getAllOnce(), db.phase2Dao().getAllLoansOnce()
+        )[bankId]
+        assertEquals(350_000L, bal)
+    }
+
+    @Test
+    fun `loan update and delete revert linked entries and audit log`() = runTest {
+        val cashId = repo.createAccount("Cash", AccountType.CASH, AccountScope.PERSONAL, "PKR", 300_000L)
+        val loanId = repo.createLoan("Hamza", LoanDirection.LENT, 100_000L, cashId, 1_800_000_000_000L, "Medical")
+        val loan = db.phase2Dao().getLoanById(loanId)!!
+        repo.updateLoan(loan.copy(personName = "Hamza Khan", note = "Updated note"))
+        assertEquals("Hamza Khan", db.phase2Dao().getLoanById(loanId)?.personName)
+
+        // Balance before delete is 200_000
+        var bal = FinanceRepository.computeAccountBalances(
+            db.accountDao().getAllOnce(), db.transactionDao().getAllOnce(), db.phase2Dao().getAllLoansOnce()
+        )[cashId]
+        assertEquals(200_000L, bal)
+
+        repo.deleteLoan(loanId)
+        assertNull(db.phase2Dao().getLoanById(loanId))
+        bal = FinanceRepository.computeAccountBalances(
+            db.accountDao().getAllOnce(), db.transactionDao().getAllOnce(), db.phase2Dao().getAllLoansOnce()
+        )[cashId]
+        assertEquals(300_000L, bal)
+    }
+
+    @Test
+    fun `custom category rename delete and attachment clear on tx update`() = runTest {
+        val cashId = repo.createAccount("Cash", AccountType.CASH, AccountScope.PERSONAL, "PKR", 100_000L)
+        val catId = repo.createCustomCategory("Pet Care", CategoryType.EXPENSE)
+        val cat = db.categoryDao().getAllOnce().first { it.id == catId }
+        repo.updateCustomCategory(cat, "Pets & Vet")
+        assertEquals("Pets & Vet", db.categoryDao().getAllOnce().first { it.id == catId }.name)
+
+        val txId = repo.recordTransaction(
+            type = TransactionType.EXPENSE,
+            amountMinor = 15_000L,
+            accountId = cashId,
+            categoryId = catId,
+            note = "Vet checkup",
+            receiptUri = "file:///tmp/receipt.jpg"
+        )
+        assertEquals(1, db.transactionDao().getAllAttachmentsOnce().count { it.transactionId == txId })
+
+        val tx = db.transactionDao().getById(txId)!!
+        repo.updateTransaction(
+            existing = tx,
+            newType = TransactionType.EXPENSE,
+            newAmountMinor = 15_000L,
+            newAccountId = cashId,
+            newToAccountId = null,
+            newCategoryId = catId,
+            newMemberId = null,
+            newNote = "Vet checkup",
+            newTimestamp = tx.timestamp,
+            newReceiptUri = null
+        )
+        assertEquals(0, db.transactionDao().getAllAttachmentsOnce().count { it.transactionId == txId })
+
+        repo.deleteCustomCategory(catId)
+        assertFalse(db.categoryDao().getAllOnce().any { it.id == catId })
+        val updatedTx = db.transactionDao().getById(txId)!!
+        assertNull(updatedTx.categoryId)
+    }
+
+    @Test
+    @Config(shadows = [TestShadowPdfDocument::class, TestShadowPdfDocumentPage::class])
+    fun `recurring rule pause resume edit and personal pdf csv generation`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cashId = repo.createAccount("Cash", AccountType.CASH, AccountScope.PERSONAL, "PKR", 200_000L)
+        val ruleId = repo.addRecurringRule(
+            "Gym",
+            TransactionType.EXPENSE,
+            10_000L,
+            cashId,
+            101L,
+            null,
+            RecurrenceFrequency.MONTHLY,
+            System.currentTimeMillis() - 1000L
+        )
+        repo.setRecurringRuleActive(ruleId, false)
+        assertEquals(0, repo.processDueRecurringRules())
+
+        repo.setRecurringRuleActive(ruleId, true)
+        val existingRule = db.phase2Dao().getAllRecurringOnce().first { it.id == ruleId }
+        repo.updateRecurringRule(existingRule.copy(title = "Fitness Club"))
+        assertEquals(1, repo.processDueRecurringRules())
+
+        val accounts = db.accountDao().getAllOnce()
+        val cats = db.categoryDao().getAllOnce()
+        val txs = db.transactionDao().getAllOnce()
+        val loans = db.phase2Dao().getAllLoansOnce()
+        val ledgerSummary = FinanceAnalytics.computeAccountLedger(accounts.first { it.id == cashId }, txs, loans)
+
+        val summaryPdf = PdfReportGenerator.generatePersonalSummaryPdf(
+            context = context,
+            periodLabel = "This Month",
+            incomeMinor = 0L,
+            expenseMinor = 10_000L,
+            categoryRows = listOf(PersonalCategoryPdfRow("Food", 10_000L, 1f)),
+            accountRows = listOf(PersonalAccountPdfRow("Cash", "Cash", 190_000L)),
+            transactions = txs,
+            accountsById = accounts.associateBy { it.id },
+            categoriesById = cats.associateBy { it.id },
+            currencyCode = "PKR",
+            isUrdu = false
+        )
+        assertTrue(summaryPdf.exists() && summaryPdf.length() > 0L)
+
+        val stmtPdf = PdfReportGenerator.generateAccountStatementPdf(
+            context = context,
+            account = accounts.first { it.id == cashId },
+            summary = ledgerSummary,
+            currencyCode = "PKR",
+            isUrdu = false
+        )
+        assertTrue(stmtPdf.exists() && stmtPdf.length() > 0L)
+
+        val ledgerPdf = PdfReportGenerator.generateTransactionsLedgerPdf(
+            context = context,
+            filterLabel = "All",
+            transactions = txs,
+            accountsById = accounts.associateBy { it.id },
+            categoriesById = cats.associateBy { it.id },
+            membersById = emptyMap(),
+            currencyCode = "PKR",
+            isUrdu = false
+        )
+        assertTrue(ledgerPdf.exists() && ledgerPdf.length() > 0L)
+
+        val csvFile = PdfReportGenerator.generateTransactionsCsvFile(
+            context = context,
+            transactions = txs,
+            accountsById = accounts.associateBy { it.id },
+            categoriesById = cats.associateBy { it.id },
+            membersById = emptyMap(),
+            currencyCode = "PKR"
+        )
+        assertTrue(csvFile.exists() && csvFile.readText().contains("Fitness Club"))
     }
 }

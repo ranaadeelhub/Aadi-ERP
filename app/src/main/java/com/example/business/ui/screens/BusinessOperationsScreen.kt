@@ -89,6 +89,10 @@ fun BusinessOperationsScreen(
     onEditPurchase: (PurchaseEntity) -> Unit = {},
     onDeletePurchase: (PurchaseEntity) -> Unit = {},
     onRestorePurchase: (Long) -> Unit = {},
+    onExportPurchasePdf: (PurchaseEntity, Boolean) -> Unit = { _, _ -> },
+    onEditSale: (SaleEntity) -> Unit = {},
+    onDeleteSale: (SaleEntity) -> Unit = {},
+    onRestoreSale: (Long) -> Unit = {},
     onRestoreLedgerEntry: (Long) -> Unit = {},
     onViewReceipt: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -191,13 +195,17 @@ fun BusinessOperationsScreen(
             when (currentTab) {
                 BusinessOperationsTab.SALES -> {
                     val list = state.sales.filter { !it.isVoided }.filter {
+                        val itemsText = state.saleItemsBySaleId[it.id].orEmpty().joinToString(" ") { item -> item.productName }
                         q.isBlank() || it.invoiceNumber.contains(q, true) ||
-                            it.customerNameSnapshot.contains(q, true) || it.description.contains(q, true)
+                            it.customerNameSnapshot.contains(q, true) ||
+                            it.description.contains(q, true) ||
+                            itemsText.contains(q, true)
                     }
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.newSale) }
                     } else {
                         items(list, key = { it.id }) { sale ->
+                            val items = state.saleItemsBySaleId[sale.id].orEmpty()
                             val rets = returnsBySaleId[sale.id].orEmpty()
                             val returnedTotal = rets.sumOf { it.amountMinor }
                             val refundedTotal = rets.sumOf { it.refundMinor }
@@ -208,12 +216,25 @@ fun BusinessOperationsScreen(
                                 InvoiceStatus.UNPAID -> fin.expense
                             }
                             GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp, modifier = Modifier.testTag("sale_card_${sale.id}")) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${sale.invoiceNumber} • ${sale.customerNameSnapshot}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text(sale.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (items.isEmpty()) {
+                                            Text(sale.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        } else if (sale.note.isNotBlank()) {
+                                            Text(sale.note, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                         Text(DateFormatUtil.formatDateTime(sale.saleDateMillis, isUrdu), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    if (!sale.receiptUri.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        ReceiptThumbnailBadge(
+                                            receiptUri = sale.receiptUri,
+                                            onClick = { onViewReceipt(sale.receiptUri) },
+                                            size = 44.dp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             MoneyFormat.format(sale.totalAmountMinor, currency),
@@ -230,30 +251,75 @@ fun BusinessOperationsScreen(
                                         }
                                     }
                                 }
+
+                                if (items.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    items.forEach { item ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "• ${item.productName} (${trimQtyShort(item.quantity)} ${item.unit} × ${MoneyFormat.minorToEditString(item.unitPriceMinor)})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = MoneyFormat.format(item.lineTotalMinor, currency),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Paid: ${MoneyFormat.format(sale.paidMinor, currency)} • Due: ${MoneyFormat.format(due, currency)}" +
-                                        (if (returnedTotal > 0L) " • Ret: ${MoneyFormat.format(returnedTotal, currency)}" else ""),
+                                    text = (if (isUrdu) "وصول شدہ: " else "Paid: ") + MoneyFormat.format(sale.paidMinor, currency) +
+                                        (if (isUrdu) " • بقیہ: " else " • Due: ") + MoneyFormat.format(due, currency) +
+                                        (if (returnedTotal > 0L) (if (isUrdu) " • واپسی: " else " • Ret: ") + MoneyFormat.format(returnedTotal, currency) else ""),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (due > 0L) fin.expense else fin.income
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     if (due > 0L && sale.customerId != null) {
                                         OutlinedButton(onClick = { onReceiveSalePayment(sale) }, modifier = Modifier.weight(1f)) {
                                             Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(bStr.receivePayment, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
-                                    OutlinedButton(onClick = { onSaleReturn(sale) }) {
-                                        Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = bStr.salesReturn, modifier = Modifier.size(16.dp))
+                                    IconButton(onClick = { onSaleReturn(sale) }) {
+                                        Icon(Icons.AutoMirrored.Outlined.AssignmentReturn, contentDescription = bStr.salesReturn, modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(onClick = { onExportSalePdf(sale, false) }) {
                                         Icon(Icons.Outlined.PictureAsPdf, contentDescription = bStr.pdfInvoice, tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(onClick = { onExportSalePdf(sale, true) }) {
                                         Icon(Icons.Outlined.Print, contentDescription = strings.printPdf, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = { onEditSale(sale) },
+                                        modifier = Modifier.testTag("edit_sale_${sale.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = if (isUrdu) "فروخت ترمیم" else "Edit sale")
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteSale(sale) },
+                                        modifier = Modifier.testTag("delete_sale_${sale.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = if (isUrdu) "فروخت حذف کریں" else "Delete sale", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -345,15 +411,16 @@ fun BusinessOperationsScreen(
 
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Paid: ${MoneyFormat.format(p.paidMinor, currency)} • Payable: ${MoneyFormat.format(due, currency)}" +
-                                        (if (p.additionalExpenseMinor > 0L) " • Extra: ${MoneyFormat.format(p.additionalExpenseMinor, currency)}" else ""),
+                                    text = (if (isUrdu) "ادا شدہ: " else "Paid: ") + MoneyFormat.format(p.paidMinor, currency) +
+                                        (if (isUrdu) " • واجب الادا: " else " • Payable: ") + MoneyFormat.format(due, currency) +
+                                        (if (p.additionalExpenseMinor > 0L) (if (isUrdu) " • اضافی: " else " • Extra: ") + MoneyFormat.format(p.additionalExpenseMinor, currency) else ""),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (due > 0L) fin.expense else fin.income
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (due > 0L) {
@@ -366,16 +433,28 @@ fun BusinessOperationsScreen(
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
                                     IconButton(
+                                        onClick = { onExportPurchasePdf(p, false) },
+                                        modifier = Modifier.testTag("purchase_pdf_${p.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = bStr.pdfInvoice, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = { onExportPurchasePdf(p, true) },
+                                        modifier = Modifier.testTag("purchase_print_${p.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Print, contentDescription = strings.printPdf, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
                                         onClick = { onEditPurchase(p) },
                                         modifier = Modifier.testTag("edit_purchase_${p.id}")
                                     ) {
-                                        Icon(Icons.Outlined.Edit, contentDescription = "Edit purchase")
+                                        Icon(Icons.Outlined.Edit, contentDescription = if (isUrdu) "خریداری ترمیم" else "Edit purchase")
                                     }
                                     IconButton(
                                         onClick = { onDeletePurchase(p) },
                                         modifier = Modifier.testTag("delete_purchase_${p.id}")
                                     ) {
-                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete purchase", tint = MaterialTheme.colorScheme.error)
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = if (isUrdu) "خریداری حذف کریں" else "Delete purchase", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -514,13 +593,21 @@ fun BusinessOperationsScreen(
                             it.entityType.contains(q, true) || it.reason.contains(q, true)
                     }
                     if (list.isEmpty()) {
-                        item { EmptyStateCard(title = "No audit events yet", subtitle = "All Business creates, edits, adjustments and deletions with reasons are logged here.") }
+                        item {
+                            EmptyStateCard(
+                                title = if (isUrdu) "ابھی تک کوئی آڈٹ ریکارڈ نہیں" else "No audit events yet",
+                                subtitle = if (isUrdu) "تمام نئی انٹریز، ترامیم اور وجوہات کے ساتھ حذف ریکارڈ یہاں محفوظ ہوتے ہیں۔" else "All Business creates, edits, adjustments and deletions with reasons are logged here."
+                            )
+                        }
                     } else {
                         items(list, key = { it.id }) { audit ->
                             val canRestorePurchase = audit.entityType == "PURCHASE" &&
                                 (audit.action == "DELETE" || audit.action == "VOID") &&
                                 state.purchases.any { it.id == audit.entityId && it.isVoided }
-                            val canRestoreLedger = audit.entityType != "PURCHASE" &&
+                            val canRestoreSale = audit.entityType == "SALE" &&
+                                (audit.action == "DELETE" || audit.action == "VOID") &&
+                                state.sales.any { it.id == audit.entityId && it.isVoided }
+                            val canRestoreLedger = audit.entityType != "PURCHASE" && audit.entityType != "SALE" &&
                                 (audit.action == "DELETE" || audit.action == "VOID") &&
                                 state.unifiedLedger.any { it.entry.id == audit.entityId && it.entry.isVoided }
 
@@ -538,21 +625,21 @@ fun BusinessOperationsScreen(
                                 Text(audit.summary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                 if (audit.reason.isNotBlank()) {
                                     Text(
-                                        text = "Reason: ${audit.reason}",
+                                        text = (if (isUrdu) "وجہ: " else "Reason: ") + audit.reason,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = fin.warning
                                     )
                                 }
                                 if (audit.previousValues.isNotBlank()) {
                                     Text(
-                                        text = "Previous: ${audit.previousValues}",
+                                        text = (if (isUrdu) "پہلے: " else "Previous: ") + audit.previousValues,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 if (audit.updatedValues.isNotBlank()) {
                                     Text(
-                                        text = "Updated: ${audit.updatedValues}",
+                                        text = (if (isUrdu) "تبدیل شدہ: " else "Updated: ") + audit.updatedValues,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -564,12 +651,15 @@ fun BusinessOperationsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (canRestorePurchase || canRestoreLedger) {
+                                if (canRestorePurchase || canRestoreSale || canRestoreLedger) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     OutlinedButton(
                                         onClick = {
-                                            if (canRestorePurchase) onRestorePurchase(audit.entityId)
-                                            else onRestoreLedgerEntry(audit.entityId)
+                                            when {
+                                                canRestorePurchase -> onRestorePurchase(audit.entityId)
+                                                canRestoreSale -> onRestoreSale(audit.entityId)
+                                                else -> onRestoreLedgerEntry(audit.entityId)
+                                            }
                                         },
                                         modifier = Modifier.testTag("audit_restore_${audit.id}")
                                     ) {

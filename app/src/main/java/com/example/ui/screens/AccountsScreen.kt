@@ -38,6 +38,9 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -70,6 +73,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,7 +85,9 @@ import com.example.data.db.AccountEntity
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
 import com.example.data.db.TransactionEntity
+import com.example.data.repo.FinanceAnalytics
 import com.example.i18n.LocalAppStrings
+import com.example.pdf.PdfReportGenerator
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
 import com.example.ui.components.EmptyStateCard
@@ -102,9 +109,11 @@ fun AccountsScreen(
     onOpenReceipt: (TransactionEntity) -> Unit,
     onOpenMoveMoney: () -> Unit,
     onBack: (() -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
@@ -114,11 +123,31 @@ fun AccountsScreen(
     var showAccountDialog by remember { mutableStateOf(false) }
     var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var balanceAdjustAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val activeAccounts = state.accounts.filter { !it.isArchived }
-    val archivedAccounts = state.accounts.filter { it.isArchived }
-    val totalWalletBalance = remember(activeAccounts, state.accountBalances) {
-        activeAccounts.sumOf { state.accountBalances[it.id] ?: it.openingBalanceMinor }
+    val ledgerByAccountId = remember(state.accounts, state.transactions, state.loans) {
+        state.accounts.associate { acc ->
+            acc.id to FinanceAnalytics.computeAccountLedger(acc, state.transactions, state.loans)
+        }
+    }
+
+    val allActiveAccounts = state.accounts.filter { !it.isArchived }
+    val q = searchQuery.trim().lowercase()
+    val activeAccounts = remember(allActiveAccounts, q) {
+        if (q.isEmpty()) allActiveAccounts
+        else allActiveAccounts.filter {
+            it.name.lowercase().contains(q) ||
+                it.bankName.lowercase().contains(q) ||
+                it.type.labelEn.lowercase().contains(q)
+        }
+    }
+    val archivedAccounts = remember(state.accounts, q) {
+        state.accounts.filter { acc ->
+            acc.isArchived && (q.isEmpty() || acc.name.lowercase().contains(q) || acc.bankName.lowercase().contains(q))
+        }
+    }
+    val totalWalletBalance = remember(allActiveAccounts, state.accountBalances) {
+        allActiveAccounts.sumOf { state.accountBalances[it.id] ?: it.openingBalanceMinor }
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -235,6 +264,30 @@ fun AccountsScreen(
                 }
             }
 
+            if (allActiveAccounts.size >= 2) {
+                item {
+                    GlassCard(cornerRadius = 18.dp, contentPadding = 4.dp) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            },
+                            placeholder = { Text(strings.personalUpgrade.searchAccountsHint) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("accounts_search_input")
+                        )
+                    }
+                }
+            }
+
             if (activeAccounts.isEmpty()) {
                 item {
                     EmptyStateCard(
@@ -246,9 +299,12 @@ fun AccountsScreen(
             } else {
                 items(activeAccounts, key = { it.id }) { acc ->
                     val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+                    val summary = ledgerByAccountId[acc.id]
                     AccountCard(
                         account = acc,
                         balanceMinor = bal,
+                        inflowMinor = summary?.totalInflowMinor ?: 0L,
+                        outflowMinor = summary?.totalOutflowMinor ?: 0L,
                         currency = currency,
                         isUrdu = isUrdu,
                         onOpenHistory = { selectedAccountId = acc.id },
@@ -270,9 +326,12 @@ fun AccountsScreen(
                 }
                 items(archivedAccounts, key = { it.id }) { acc ->
                     val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
+                    val summary = ledgerByAccountId[acc.id]
                     AccountCard(
                         account = acc,
                         balanceMinor = bal,
+                        inflowMinor = summary?.totalInflowMinor ?: 0L,
+                        outflowMinor = summary?.totalOutflowMinor ?: 0L,
                         currency = currency,
                         isUrdu = isUrdu,
                         onOpenHistory = { selectedAccountId = acc.id },
@@ -577,6 +636,45 @@ fun AccountsScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val accountSummary = ledgerByAccountId[acc.id]
+                        ?: FinanceAnalytics.computeAccountLedger(acc, state.transactions, state.loans)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val file = PdfReportGenerator.generateAccountStatementPdf(
+                                        context, acc, accountSummary, currency, isUrdu
+                                    )
+                                    PdfReportGenerator.printPdfFile(context, file, "${acc.name} Statement")
+                                }.onFailure { onMessage(it.message ?: "PDF failed") }
+                            },
+                            modifier = Modifier.weight(1f).testTag("account_print_statement_button")
+                        ) {
+                            Icon(Icons.Filled.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.personalUpgrade.printStatementPdf, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    val file = PdfReportGenerator.generateAccountStatementPdf(
+                                        context, acc, accountSummary, currency, isUrdu
+                                    )
+                                    PdfReportGenerator.sharePdfFile(context, file, strings.personalUpgrade.accountStatementPdf)
+                                }.onFailure { onMessage(it.message ?: "PDF failed") }
+                            },
+                            modifier = Modifier.weight(1f).testTag("account_share_statement_button")
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.personalUpgrade.accountStatementPdf, maxLines = 1)
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(8.dp))
@@ -638,10 +736,10 @@ fun AccountsScreen(
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
         val presets = listOf(
-            "Additional cash deposited",
-            "Money received from another source",
-            "Previous balance correction",
-            "Additional funds added"
+            strings.personalUpgrade.adjPresetSalary,
+            strings.personalUpgrade.adjPresetCashCount,
+            strings.personalUpgrade.adjPresetRefund,
+            strings.personalUpgrade.adjPresetOpeningFix
         )
 
         AlertDialog(
@@ -735,6 +833,8 @@ fun AccountsScreen(
 private fun AccountCard(
     account: AccountEntity,
     balanceMinor: Long,
+    inflowMinor: Long,
+    outflowMinor: Long,
     currency: String,
     isUrdu: Boolean,
     onOpenHistory: () -> Unit,
@@ -814,7 +914,20 @@ private fun AccountCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "+${MoneyFormat.format(inflowMinor, currency)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = fin.income
+                    )
+                    Text(
+                        text = "-${MoneyFormat.format(outflowMinor, currency)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = expenseColor
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 AmountText(
                     amountMinor = balanceMinor,
                     currencyCode = currency,

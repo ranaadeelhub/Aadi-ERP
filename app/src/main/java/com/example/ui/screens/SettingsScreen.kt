@@ -27,10 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -97,14 +100,20 @@ fun SettingsScreen(
     onPrepareAutoImportUri: ((Uri) -> Unit)? = null,
     onOpenAccounts: (() -> Unit)? = null,
     onUpdateUserName: ((String) -> Unit)? = null,
+    onSetupPinWithRecovery: ((String, String, String) -> Unit)? = null,
+    onAutoBackupEnabledChange: (Boolean) -> Unit = {},
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreLatestAutoBackup: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val fin = LocalFinanceColors.current
     val context = LocalContext.current
+    val isUrdu = state.prefs.language.isUrdu
 
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showAutoRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var editedName by remember(state.prefs.userName) { mutableStateOf(state.prefs.userName) }
     var showEncryptedExportDialog by remember { mutableStateOf(false) }
@@ -319,6 +328,17 @@ fun SettingsScreen(
                                 Text(strings.autoLockImmediate, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 Switch(checked = state.prefs.autoLockImmediate, onCheckedChange = onAutoLockChange)
                             }
+                            if (state.prefs.hasPinRecovery) {
+                                Text(
+                                    text = if (isUrdu) {
+                                        "بحالی سوال محفوظ ہے: ${state.prefs.pinRecoveryQuestion}"
+                                    } else {
+                                        "Recovery question active: ${state.prefs.pinRecoveryQuestion}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
                             OutlinedButton(
@@ -403,6 +423,84 @@ fun SettingsScreen(
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.redesign.importData, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Scheduled Encrypted Local Auto-Backup Snapshots
+            item {
+                GlassCard(cornerRadius = 22.dp, modifier = Modifier.testTag("settings_auto_backup_card")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = if (isUrdu) "روزانہ خودکار بیک اپ" else "Scheduled Auto-Backups",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Switch(
+                                checked = state.prefs.autoBackupEnabled,
+                                onCheckedChange = onAutoBackupEnabledChange,
+                                modifier = Modifier.testTag("settings_auto_backup_switch")
+                            )
+                        }
+                        Text(
+                            text = if (isUrdu) {
+                                "ذاتی اور کاروباری ڈیٹا روزانہ محفوظ انکرپٹڈ اسنیپ شاٹ میں خودکار طور پر محفوظ ہوتا ہے۔"
+                            } else {
+                                "Automatically saves a Keystore-encrypted local snapshot of Personal & Business ledgers every 24 hours."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val snapshotTimeText = if (state.prefs.lastAutoBackupAtMillis > 0L) {
+                            val formatted = DateFormatUtil.formatDateTime(state.prefs.lastAutoBackupAtMillis, isUrdu)
+                            if (isUrdu) "آخری اسنیپ شاٹ: $formatted" else "Last snapshot: $formatted"
+                        } else {
+                            if (isUrdu) "ابھی تک کوئی مقامی اسنیپ شاٹ نہیں" else "No local snapshot saved yet"
+                        }
+                        Text(
+                            text = snapshotTimeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("settings_auto_backup_status")
+                        )
+                        if (state.prefs.lastAutoBackupError.isNotBlank()) {
+                            Text(
+                                text = state.prefs.lastAutoBackupError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onRunAutoBackupNow,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_run_auto_backup_button")
+                            ) {
+                                Text(if (isUrdu) "ابھی محفوظ کریں" else "Backup Now", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                enabled = state.prefs.lastAutoBackupAtMillis > 0L,
+                                onClick = { showAutoRestoreConfirmDialog = true },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_restore_auto_backup_button")
+                            ) {
+                                Text(if (isUrdu) "اسنیپ شاٹ بحال" else "Restore Snapshot", maxLines = 1)
                             }
                         }
                     }
@@ -501,29 +599,119 @@ fun SettingsScreen(
 
     if (showPinSetupDialog) {
         var newPin by remember { mutableStateOf("") }
+        var recoveryQuestion by remember { mutableStateOf(state.prefs.pinRecoveryQuestion) }
+        var recoveryAnswer by remember { mutableStateOf("") }
+        val suggestedQuestions = if (isUrdu) {
+            listOf("بچپن کا نام", "پہلے اسکول کا نام", "پسندیدہ شہر")
+        } else {
+            listOf("Childhood nickname", "First school name", "Favorite city")
+        }
+        val answerValidIfQuestionSet = recoveryQuestion.isBlank() || recoveryAnswer.trim().isNotEmpty()
         AlertDialog(
             onDismissRequest = { showPinSetupDialog = false },
             title = { Text(strings.createPinPrompt) },
             text = {
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) newPin = it },
-                    label = { Text("4-digit PIN") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) newPin = it },
+                        label = { Text(if (isUrdu) "4 ہندسوں کا پن" else "4-digit PIN") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("pin_setup_input")
+                    )
+                    Text(
+                        text = if (isUrdu) "حفاظتی سوال (پن بھولنے کی صورت میں، اختیاری)" else "PIN Recovery Question (optional)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        suggestedQuestions.forEach { suggestion ->
+                            GlassPillChip(
+                                label = suggestion,
+                                selected = recoveryQuestion == suggestion,
+                                onClick = { recoveryQuestion = suggestion }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = recoveryQuestion,
+                        onValueChange = { recoveryQuestion = it },
+                        label = { Text(if (isUrdu) "بحالی سوال" else "Security Question") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("pin_recovery_question_input")
+                    )
+                    if (recoveryQuestion.isNotBlank()) {
+                        OutlinedTextField(
+                            value = recoveryAnswer,
+                            onValueChange = { recoveryAnswer = it },
+                            label = { Text(if (isUrdu) "بحالی جواب" else "Recovery Answer") },
+                            supportingText = {
+                                Text(if (isUrdu) "چھوٹے بڑے حروف کی قید نہیں" else "Case-insensitive; stored salted & hashed")
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("pin_recovery_answer_input")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = newPin.length == 4 && answerValidIfQuestionSet,
+                    onClick = {
+                        if (onSetupPinWithRecovery != null) {
+                            onSetupPinWithRecovery(newPin, recoveryQuestion, recoveryAnswer)
+                        } else {
+                            onSetupPin(newPin)
+                        }
+                        showPinSetupDialog = false
+                    },
+                    modifier = Modifier.testTag("pin_setup_save_button")
+                ) { Text(strings.save) }
+            },
+            dismissButton = { TextButton(onClick = { showPinSetupDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showAutoRestoreConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoRestoreConfirmDialog = false },
+            title = { Text(if (isUrdu) "محفوظ اسنیپ شاٹ بحال کریں" else "Restore Auto-Backup Snapshot") },
+            text = {
+                Text(
+                    if (isUrdu) {
+                        "آخری مقامی محفوظ اسنیپ شاٹ سے ذاتی اور کاروباری ڈیٹا بحال کریں۔"
+                    } else {
+                        "Restore your Personal & Business data from the latest Keystore-encrypted local snapshot."
+                    }
                 )
             },
             confirmButton = {
                 Button(
-                    enabled = newPin.length == 4,
                     onClick = {
-                        onSetupPin(newPin)
-                        showPinSetupDialog = false
+                        showAutoRestoreConfirmDialog = false
+                        onRestoreLatestAutoBackup(false)
                     }
-                ) { Text(strings.save) }
+                ) { Text(strings.mergeSkipDuplicates) }
             },
-            dismissButton = { TextButton(onClick = { showPinSetupDialog = false }) { Text(strings.cancel) } }
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showAutoRestoreConfirmDialog = false
+                            onRestoreLatestAutoBackup(true)
+                        }
+                    ) { Text(strings.replaceAllData) }
+                    TextButton(onClick = { showAutoRestoreConfirmDialog = false }) { Text(strings.cancel) }
+                }
+            }
         )
     }
 

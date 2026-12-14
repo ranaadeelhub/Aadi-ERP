@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,10 +24,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +68,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.business.ui.components.FullScreenReceiptDialog
+import com.example.business.ui.components.ReceiptAttachmentSection
 import com.example.data.db.AccountEntity
 import com.example.data.db.CategoryEntity
 import com.example.data.db.CategoryType
@@ -121,6 +121,8 @@ fun TransactionEntrySheet(
     onDelete: ((TransactionEntity) -> Unit)? = null,
     transactions: List<TransactionEntity> = emptyList(),
     splitsByTxId: Map<Long, List<TransactionSplitEntity>> = emptyMap(),
+    onUpdateCustomCategory: ((CategoryEntity, String) -> Unit)? = null,
+    onDeleteCustomCategory: ((Long) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
@@ -182,13 +184,11 @@ fun TransactionEntrySheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showCustomCategoryDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showManageCategoriesDialog by remember { mutableStateOf(false) }
+    var renamingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var renameCatText by remember { mutableStateOf("") }
+    var fullScreenReceiptUri by remember { mutableStateOf<String?>(null) }
     var customCatName by remember { mutableStateOf("") }
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) receiptUri = uri.toString()
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -484,8 +484,26 @@ fun TransactionEntrySheet(
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    TextButton(onClick = { showCustomCategoryDialog = true }) {
-                                        Text(strings.addCustomCategory)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val customCats = filteredCategories.filter { it.isCustom }
+                                        if (customCats.isNotEmpty() && (onUpdateCustomCategory != null || onDeleteCustomCategory != null)) {
+                                            IconButton(
+                                                onClick = { showManageCategoriesDialog = true },
+                                                modifier = Modifier.testTag("tx_manage_categories_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Tune,
+                                                    contentDescription = strings.personalUpgrade.manageCategories,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = { showCustomCategoryDialog = true },
+                                            modifier = Modifier.testTag("tx_add_custom_category_button")
+                                        ) {
+                                            Text(strings.addCustomCategory)
+                                        }
                                     }
                                 }
                                 FlowRow(
@@ -521,34 +539,20 @@ fun TransactionEntrySheet(
                                 modifier = Modifier.fillMaxWidth().testTag("tx_note_input")
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            OutlinedButton(
+                                onClick = { showDatePicker = true },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = { showDatePicker = true },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Filled.CalendarToday, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(DateFormatUtil.formatDate(timestamp, isUrdu), maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Filled.AttachFile, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        if (receiptUri != null) strings.receiptAttached else strings.attachReceipt,
-                                        maxLines = 1
-                                    )
-                                }
+                                Icon(Icons.Filled.CalendarToday, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(DateFormatUtil.formatDate(timestamp, isUrdu), maxLines = 1)
                             }
+                            ReceiptAttachmentSection(
+                                receiptUri = receiptUri,
+                                onReceiptChanged = { receiptUri = it },
+                                onViewFullScreen = { uri -> fullScreenReceiptUri = uri },
+                                isUrdu = isUrdu
+                            )
                         }
                     }
 
@@ -566,6 +570,31 @@ fun TransactionEntrySheet(
                                     }
                                 }
                                 if (splitEnabled && txType == TransactionType.EXPENSE) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                val total = MoneyFormat.parseToMinor(amountText) ?: 0L
+                                                if (total > 0L && members.isNotEmpty()) {
+                                                    val count = members.size.toLong()
+                                                    val base = total / count
+                                                    val rem = total % count
+                                                    members.forEachIndexed { idx, member ->
+                                                        val part = base + if (idx == 0) rem else 0L
+                                                        splitAmounts[member.id] = MoneyFormat.minorToEditString(part)
+                                                    }
+                                                    errorMessage = null
+                                                } else if (total <= 0L) {
+                                                    errorMessage = strings.invalidAmountError
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("tx_split_equally_button")
+                                        ) {
+                                            Text(strings.personalUpgrade.splitEqually)
+                                        }
+                                    }
                                     members.forEach { m ->
                                         OutlinedTextField(
                                             value = splitAmounts[m.id] ?: "",
@@ -574,7 +603,7 @@ fun TransactionEntrySheet(
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             singleLine = true,
                                             shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("tx_split_input_${m.id}")
                                         )
                                     }
                                 } else {
@@ -895,6 +924,104 @@ fun TransactionEntrySheet(
             },
             dismissButton = {
                 TextButton(onClick = { showCustomCategoryDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showManageCategoriesDialog) {
+        val customCats = filteredCategories.filter { it.isCustom }
+        Dialog(
+            onDismissRequest = { showManageCategoriesDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, fin.glassBorder),
+                modifier = Modifier.fillMaxWidth().padding(24.dp)
+            ) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.personalUpgrade.manageCategories, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (customCats.isEmpty()) {
+                        Text(strings.noTransactionsYet, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        customCats.forEach { cat ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(cat.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                if (onUpdateCustomCategory != null) {
+                                    IconButton(
+                                        onClick = { renamingCategory = cat; renameCatText = cat.name },
+                                        modifier = Modifier.testTag("edit_custom_cat_${cat.id}")
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editCategory)
+                                    }
+                                }
+                                if (onDeleteCustomCategory != null) {
+                                    IconButton(
+                                        onClick = {
+                                            if (selectedCategoryId == cat.id) {
+                                                selectedCategoryId = filteredCategories.firstOrNull { it.id != cat.id }?.id
+                                            }
+                                            onDeleteCustomCategory(cat.id)
+                                        },
+                                        modifier = Modifier.testTag("delete_custom_cat_${cat.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            contentDescription = strings.personalUpgrade.deleteCategory,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { showManageCategoriesDialog = false }) { Text(strings.done) }
+                    }
+                }
+            }
+        }
+    }
+
+    renamingCategory?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renamingCategory = null },
+            title = { Text(strings.personalUpgrade.editCategory) },
+            text = {
+                OutlinedTextField(
+                    value = renameCatText,
+                    onValueChange = { renameCatText = it },
+                    label = { Text(strings.categoryLabel) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (renameCatText.isNotBlank()) {
+                        onUpdateCustomCategory?.invoke(target, renameCatText.trim())
+                    }
+                    renamingCategory = null
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingCategory = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    fullScreenReceiptUri?.let { uri ->
+        FullScreenReceiptDialog(
+            receiptUri = uri,
+            isUrdu = isUrdu,
+            onDismiss = { fullScreenReceiptUri = null },
+            onRemove = {
+                receiptUri = null
+                fullScreenReceiptUri = null
             }
         )
     }

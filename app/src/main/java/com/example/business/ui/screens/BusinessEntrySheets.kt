@@ -66,7 +66,9 @@ import com.example.business.db.PurchaseEntity
 import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.PurchaseUnit
 import com.example.business.db.SaleEntity
+import com.example.business.db.SaleItemEntity
 import com.example.business.repo.PurchaseItemInput
+import com.example.business.repo.SaleItemInput
 import com.example.business.ui.BusinessUiState
 import com.example.business.ui.components.ReceiptAttachmentSection
 import com.example.business.ui.components.businessCategoryIcon
@@ -95,20 +97,23 @@ private data class PurchaseItemDraft(
 @Composable
 fun SaleEntrySheet(
     state: BusinessUiState,
+    editingSale: SaleEntity? = null,
+    editingItems: List<SaleItemEntity> = emptyList(),
+    onViewReceipt: (String) -> Unit = {},
     onSave: (
         customerId: Long?,
         walkInName: String?,
         saleDateMillis: Long,
         invoiceNumber: String?,
-        description: String,
-        qty: Double,
-        unitPriceMinor: Long,
+        items: List<SaleItemInput>,
         discountMinor: Long,
-        cogsMinor: Long,
         paidMinor: Long,
         accountId: Long?,
         paymentMethod: String,
+        receiptUri: String?,
+        description: String,
         note: String,
+        editReason: String,
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -116,31 +121,93 @@ fun SaleEntrySheet(
     val bStr = strings.business
     val currency = state.prefs.currencyCode
     val isUrdu = state.prefs.language.isUrdu
+    val activeCustomers = state.customers.filter { !it.isArchived }
     val activeAccounts = state.accounts.filter { !it.isArchived }
+    val isEditing = editingSale != null
 
-    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
-    var walkInName by remember { mutableStateOf("") }
-    var saleDateMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val initialDrafts = remember(editingSale?.id) {
+        if (editingSale == null) {
+            listOf(PurchaseItemDraft(key = 0))
+        } else if (editingItems.isNotEmpty()) {
+            editingItems.mapIndexed { idx, it ->
+                val matchedUnit = PurchaseUnit.entries.firstOrNull { u -> u.labelEn.equals(it.unit, true) } ?: PurchaseUnit.PIECE
+                PurchaseItemDraft(
+                    key = idx,
+                    productName = it.productName,
+                    qtyStr = trimQtyForInput(it.quantity),
+                    unit = matchedUnit,
+                    priceStr = MoneyFormat.minorToEditString(it.unitPriceMinor),
+                )
+            }
+        } else {
+            listOf(
+                PurchaseItemDraft(
+                    key = 0,
+                    productName = editingSale.description,
+                    qtyStr = trimQtyForInput(editingSale.quantity.takeIf { it > 0.0 } ?: 1.0),
+                    unit = PurchaseUnit.PIECE,
+                    priceStr = MoneyFormat.minorToEditString(editingSale.unitPriceMinor),
+                )
+            )
+        }
+    }
+
+    var nextKey by remember(editingSale?.id) { mutableIntStateOf(initialDrafts.size + 1) }
+    var itemDrafts by remember(editingSale?.id) { mutableStateOf(initialDrafts) }
+
+    var selectedCustomerId by remember(editingSale?.id) { mutableStateOf(editingSale?.customerId) }
+    var walkInName by remember(editingSale?.id) {
+        mutableStateOf(
+            if (editingSale != null && editingSale.customerId == null) editingSale.customerNameSnapshot else ""
+        )
+    }
+    var saleDateMillis by remember(editingSale?.id) { mutableLongStateOf(editingSale?.saleDateMillis ?: System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var invoiceNo by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var qtyStr by remember { mutableStateOf("1") }
-    var unitPriceStr by remember { mutableStateOf("") }
-    var discountStr by remember { mutableStateOf("0") }
-    var paidStr by remember { mutableStateOf("") }
+    var invoiceNo by remember(editingSale?.id) { mutableStateOf(editingSale?.invoiceNumber ?: "") }
+    var discountStr by remember(editingSale?.id) {
+        mutableStateOf(editingSale?.discountMinor?.takeIf { it > 0L }?.let { MoneyFormat.minorToEditString(it) } ?: "0")
+    }
+    var paidStr by remember(editingSale?.id) {
+        mutableStateOf(editingSale?.paidMinor?.takeIf { it > 0L }?.let { MoneyFormat.minorToEditString(it) } ?: "")
+    }
     var selectedAccountId by remember { mutableStateOf(activeAccounts.firstOrNull()?.id) }
-    var paymentMethod by remember { mutableStateOf(activeAccounts.firstOrNull()?.type?.labelEn ?: "Cash") }
-    var note by remember { mutableStateOf("") }
+    var paymentMethod by remember(editingSale?.id) {
+        mutableStateOf(editingSale?.paymentMethod ?: activeAccounts.firstOrNull()?.type?.labelEn ?: "Cash")
+    }
+    var receiptUri by remember(editingSale?.id) { mutableStateOf(editingSale?.receiptUri) }
+    var note by remember(editingSale?.id) { mutableStateOf(editingSale?.note ?: "") }
+    var editReason by remember(editingSale?.id) { mutableStateOf("") }
 
-    val qty = qtyStr.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
-    val unitPriceMinor = MoneyFormat.parseToMinor(unitPriceStr) ?: 0L
-    val grossMinor = (qty * unitPriceMinor.toDouble()).roundToLong()
+    fun updateRowsWithAutoAppend(updatedList: List<PurchaseItemDraft>) {
+        val last = updatedList.lastOrNull()
+        itemDrafts = if (last != null && last.isComplete) {
+            updatedList + PurchaseItemDraft(key = nextKey++)
+        } else {
+            updatedList
+        }
+    }
+
+    val validItems = itemDrafts.filter { it.isComplete }
+    val hasIncompleteRow = itemDrafts.any { !it.isCompletelyBlank && !it.isComplete }
+    val grossMinor = validItems.sumOf { it.lineTotalMinor }
     val discountMinor = (MoneyFormat.parseToMinor(discountStr) ?: 0L).coerceIn(0L, grossMinor)
     val totalMinor = (grossMinor - discountMinor).coerceAtLeast(0L)
     val paidMinor = if (paidStr.isBlank()) 0L else (MoneyFormat.parseToMinor(paidStr) ?: 0L).coerceIn(0L, totalMinor)
     val remainingMinor = (totalMinor - paidMinor).coerceAtLeast(0L)
 
-    SheetDialogShell(title = bStr.newSale, onDismiss = onDismiss) {
+    val canSave = validItems.isNotEmpty() &&
+        !hasIncompleteRow &&
+        totalMinor > 0L &&
+        (!isEditing || editReason.trim().length >= 4)
+
+    SheetDialogShell(
+        title = if (isEditing) {
+            if (isUrdu) "فروخت ترمیم • ${editingSale!!.invoiceNumber}" else "Edit Sale • ${editingSale!!.invoiceNumber}"
+        } else {
+            bStr.newSale
+        },
+        onDismiss = onDismiss
+    ) {
         Text(bStr.selectCustomer, style = MaterialTheme.typography.labelLarge)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassPillChip(
@@ -148,7 +215,7 @@ fun SaleEntrySheet(
                 selected = selectedCustomerId == null,
                 onClick = { selectedCustomerId = null }
             )
-            state.customers.filter { !it.isArchived }.forEach { c ->
+            activeCustomers.forEach { c ->
                 GlassPillChip(
                     label = c.name,
                     selected = selectedCustomerId == c.id,
@@ -160,7 +227,7 @@ fun SaleEntrySheet(
             OutlinedTextField(
                 value = walkInName,
                 onValueChange = { walkInName = it },
-                label = { Text("${bStr.walkInCustomer} (Optional Name)") },
+                label = { Text(if (isUrdu) "${bStr.walkInCustomer} (اختیاری نام)" else "${bStr.walkInCustomer} (Optional Name)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -168,8 +235,9 @@ fun SaleEntrySheet(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = invoiceNo,
-                onValueChange = { invoiceNo = it },
-                label = { Text(bStr.invoiceNumber) },
+                onValueChange = { if (!isEditing) invoiceNo = it },
+                enabled = !isEditing,
+                label = { Text(if (isUrdu) "${bStr.invoiceNumber} (اختیاری)" else "${bStr.invoiceNumber} (Optional)") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -182,44 +250,65 @@ fun SaleEntrySheet(
                 Text(DateFormatUtil.formatDate(saleDateMillis, isUrdu))
             }
         }
-        OutlinedTextField(
-            value = description,
-            onValueChange = { description = it },
-            label = { Text("Description / Items Sold") },
-            modifier = Modifier.fillMaxWidth().testTag("sale_description_input")
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = qtyStr,
-                onValueChange = { qtyStr = it },
-                label = { Text(bStr.quantity) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f).testTag("sale_qty_input")
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isUrdu) "فروخت آئٹمز (${validItems.size})" else "Products (${validItems.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
             )
-            OutlinedTextField(
-                value = unitPriceStr,
-                onValueChange = { unitPriceStr = it },
-                label = { Text(bStr.unitPrice) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1.3f).testTag("sale_price_input")
+            TextButton(
+                onClick = { itemDrafts = itemDrafts + PurchaseItemDraft(key = nextKey++) },
+                modifier = Modifier.testTag("sale_add_item_button")
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (isUrdu) "آئٹم شامل کریں" else "Add Item")
+            }
+        }
+
+        itemDrafts.forEachIndexed { index, row ->
+            ProductLineRowCard(
+                tagPrefix = "sale",
+                index = index,
+                row = row,
+                canRemove = itemDrafts.size > 1,
+                currency = currency,
+                isUrdu = isUrdu,
+                onUpdate = { updated ->
+                    val nextList = itemDrafts.mapIndexed { i, existing -> if (i == index) updated else existing }
+                    updateRowsWithAutoAppend(nextList)
+                },
+                onRemove = {
+                    val nextList = itemDrafts.filterIndexed { i, _ -> i != index }
+                    itemDrafts = nextList.ifEmpty { listOf(PurchaseItemDraft(key = nextKey++)) }
+                }
             )
         }
-        OutlinedTextField(
-            value = discountStr,
-            onValueChange = { discountStr = it },
-            label = { Text(bStr.discount) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = "${bStr.totalAmount}: ${MoneyFormat.format(totalMinor, currency)}",
-            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary
-        )
+
+        if (hasIncompleteRow) {
+            Text(
+                text = if (isUrdu) "ادھوری قطار کا نام، مقدار اور قیمت مکمل کریں یا حذف کریں۔" else "Complete product name, quantity, and price on started rows or remove unused row.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = discountStr,
+                onValueChange = { discountStr = it },
+                label = { Text(bStr.discount) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
             OutlinedTextField(
                 value = paidStr,
                 onValueChange = { paidStr = it },
@@ -228,10 +317,22 @@ fun SaleEntrySheet(
                 singleLine = true,
                 modifier = Modifier.weight(1f).testTag("sale_paid_input")
             )
-            OutlinedButton(
-                onClick = { paidStr = MoneyFormat.minorToEditString(totalMinor) },
-                modifier = Modifier.heightIn(min = 56.dp)
-            ) { Text("Full Paid") }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${bStr.totalAmount}: ${MoneyFormat.format(totalMinor, currency)}",
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("sale_total_text")
+            )
+            TextButton(onClick = { paidStr = MoneyFormat.minorToEditString(totalMinor) }) {
+                Text(if (isUrdu) "مکمل ادا" else "Full Paid")
+            }
         }
         Text(
             text = "${bStr.remainingBalance}: ${MoneyFormat.format(remainingMinor, currency)}",
@@ -253,30 +354,57 @@ fun SaleEntrySheet(
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },
-            label = { Text("Note (Optional)") },
+            label = { Text(if (isUrdu) "نوٹ (اختیاری)" else "Note (Optional)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        ReceiptAttachmentSection(
+            receiptUri = receiptUri,
+            onReceiptChanged = { receiptUri = it },
+            onViewFullScreen = onViewReceipt,
+            isUrdu = isUrdu
+        )
+        if (isEditing) {
+            MandatoryReasonSection(
+                reason = editReason,
+                onReasonChanged = { editReason = it },
+                title = if (isUrdu) "ترمیم کی وجہ (لازمی)" else "Edit Reason (Required)",
+                quickReasons = if (isUrdu) {
+                    listOf("فروخت کی غلط مقدار", "فروخت کی غلط قیمت", "کسٹمر / رعایت اپڈیٹ کی")
+                } else {
+                    listOf("Incorrect sale quantity", "Wrong sale price entered", "Updated discount / receipt")
+                },
+                testTag = "sale_edit_reason_input"
+            )
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss) { Text(strings.cancel) }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
-                enabled = qty > 0.0 && totalMinor > 0L && description.isNotBlank(),
+                enabled = canSave,
                 onClick = {
+                    val mappedItems = validItems.map {
+                        SaleItemInput(
+                            productName = it.productName.trim(),
+                            quantity = it.parsedQty,
+                            unit = it.unit.labelEn,
+                            unitPriceMinor = it.parsedPriceMinor,
+                        )
+                    }
                     onSave(
                         selectedCustomerId,
                         walkInName.takeIf { it.isNotBlank() },
                         saleDateMillis,
                         invoiceNo.takeIf { it.isNotBlank() },
-                        description,
-                        qty,
-                        unitPriceMinor,
+                        mappedItems,
                         discountMinor,
-                        0L,
                         paidMinor,
                         selectedAccountId,
                         paymentMethod,
-                        note
+                        receiptUri,
+                        "",
+                        note.trim(),
+                        editReason.trim(),
                     )
                 },
                 modifier = Modifier.testTag("sale_save_button")
@@ -303,6 +431,7 @@ fun SaleReturnSheet(
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
     val activeAccounts = state.accounts.filter { !it.isArchived }
     val alreadyReturned = state.saleReturns.filter { it.saleId == sale.id }.sumOf { it.amountMinor }
     val maxReturnable = (sale.totalAmountMinor - alreadyReturned).coerceAtLeast(0L)
@@ -317,7 +446,11 @@ fun SaleReturnSheet(
 
     SheetDialogShell(title = "${bStr.salesReturn} • ${sale.invoiceNumber}", onDismiss = onDismiss) {
         Text(
-            text = "Max Returnable: ${MoneyFormat.format(maxReturnable, currency)}",
+            text = if (isUrdu) {
+                "زیادہ سے زیادہ واپسی: ${MoneyFormat.format(maxReturnable, currency)}"
+            } else {
+                "Max Returnable: ${MoneyFormat.format(maxReturnable, currency)}"
+            },
             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily)
         )
         OutlinedTextField(
@@ -373,6 +506,7 @@ fun CustomerPaymentSheet(
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
     val activeCustomers = state.customers.filter { !it.isArchived }
     val activeAccounts = state.accounts.filter { !it.isArchived }
 
@@ -391,7 +525,10 @@ fun CustomerPaymentSheet(
 
     SheetDialogShell(title = bStr.receivePayment, onDismiss = onDismiss) {
         if (activeCustomers.isEmpty() || activeAccounts.isEmpty()) {
-            Text("Please create a Customer first.", color = MaterialTheme.colorScheme.error)
+            Text(
+                if (isUrdu) "پہلے کسٹمر شامل کریں۔" else "Please create a Customer first.",
+                color = MaterialTheme.colorScheme.error
+            )
             TextButton(onClick = onDismiss) { Text(strings.done) }
         } else {
             Text(bStr.selectCustomer, style = MaterialTheme.typography.labelLarge)
@@ -402,9 +539,9 @@ fun CustomerPaymentSheet(
             }
             val custInvoices = state.sales.filter { !it.isVoided && it.customerId == customerId && it.totalAmountMinor > it.paidMinor }
             if (custInvoices.isNotEmpty()) {
-                Text("Link to Invoice (Optional)", style = MaterialTheme.typography.labelLarge)
+                Text(if (isUrdu) "انوائس سے منسلک کریں (اختیاری)" else "Link to Invoice (Optional)", style = MaterialTheme.typography.labelLarge)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassPillChip(label = "On Account", selected = saleId == null, onClick = { saleId = null })
+                    GlassPillChip(label = if (isUrdu) "کھاتے میں" else "On Account", selected = saleId == null, onClick = { saleId = null })
                     custInvoices.forEach { inv ->
                         val due = inv.totalAmountMinor - inv.paidMinor
                         GlassPillChip(
@@ -418,7 +555,7 @@ fun CustomerPaymentSheet(
                     }
                 }
             }
-            Text("Deposit To Account", style = MaterialTheme.typography.labelLarge)
+            Text(if (isUrdu) "وصولی کا کھاتہ" else "Deposit To Account", style = MaterialTheme.typography.labelLarge)
             AccountChipsRow(activeAccounts, accountId, state.accountBalances, currency) {
                 accountId = it.id
                 method = it.type.labelEn
@@ -434,7 +571,7 @@ fun CustomerPaymentSheet(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = { Text("Note / Reference") },
+                label = { Text(if (isUrdu) "نوٹ / حوالہ" else "Note / Reference") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -623,7 +760,8 @@ fun PurchaseEntrySheet(
             }
 
             itemDrafts.forEachIndexed { index, row ->
-                PurchaseProductRowCard(
+                ProductLineRowCard(
+                    tagPrefix = "purchase",
                     index = index,
                     row = row,
                     canRemove = itemDrafts.size > 1,
@@ -766,7 +904,8 @@ fun PurchaseEntrySheet(
 }
 
 @Composable
-private fun PurchaseProductRowCard(
+private fun ProductLineRowCard(
+    tagPrefix: String,
     index: Int,
     row: PurchaseItemDraft,
     canRemove: Boolean,
@@ -781,7 +920,7 @@ private fun PurchaseProductRowCard(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        modifier = Modifier.fillMaxWidth().testTag("purchase_item_row_$index")
+        modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_item_row_$index")
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -810,11 +949,11 @@ private fun PurchaseProductRowCard(
                     if (canRemove) {
                         IconButton(
                             onClick = onRemove,
-                            modifier = Modifier.size(32.dp).testTag("purchase_remove_item_$index")
+                            modifier = Modifier.size(32.dp).testTag("${tagPrefix}_remove_item_$index")
                         ) {
                             Icon(
                                 Icons.Outlined.Close,
-                                contentDescription = "Remove item",
+                                contentDescription = if (isUrdu) "آئٹم حذف کریں" else "Remove item",
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -828,7 +967,7 @@ private fun PurchaseProductRowCard(
                 onValueChange = { onUpdate(row.copy(productName = it)) },
                 label = { Text(if (isUrdu) "پروڈکٹ کا نام" else "Product Name") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("purchase_item_name_$index")
+                modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_item_name_$index")
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -838,7 +977,7 @@ private fun PurchaseProductRowCard(
                     label = { Text(if (isUrdu) "مقدار" else "Qty") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    modifier = Modifier.weight(0.9f).testTag("purchase_item_qty_$index")
+                    modifier = Modifier.weight(0.9f).testTag("${tagPrefix}_item_qty_$index")
                 )
 
                 Box(modifier = Modifier.weight(1.1f)) {
@@ -847,7 +986,7 @@ private fun PurchaseProductRowCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .testTag("purchase_item_unit_$index")
+                            .testTag("${tagPrefix}_item_unit_$index")
                     ) {
                         Text(
                             text = if (isUrdu) row.unit.labelUr else row.unit.labelEn,
@@ -879,7 +1018,7 @@ private fun PurchaseProductRowCard(
                     label = { Text(if (isUrdu) "قیمت" else "Price") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    modifier = Modifier.weight(1.2f).testTag("purchase_item_price_$index")
+                    modifier = Modifier.weight(1.2f).testTag("${tagPrefix}_item_price_$index")
                 )
             }
         }
@@ -897,6 +1036,7 @@ fun SupplierPaymentSheet(
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
     val activeSuppliers = state.suppliers.filter { !it.isArchived }
     val activeAccounts = state.accounts.filter { !it.isArchived }
 
@@ -915,7 +1055,10 @@ fun SupplierPaymentSheet(
 
     SheetDialogShell(title = bStr.paySupplier, onDismiss = onDismiss) {
         if (activeSuppliers.isEmpty() || activeAccounts.isEmpty()) {
-            Text("Please add a Supplier first.", color = MaterialTheme.colorScheme.error)
+            Text(
+                if (isUrdu) "پہلے سپلائر شامل کریں۔" else "Please add a Supplier first.",
+                color = MaterialTheme.colorScheme.error
+            )
             TextButton(onClick = onDismiss) { Text(strings.done) }
         } else {
             Text(bStr.selectSupplier, style = MaterialTheme.typography.labelLarge)
@@ -926,9 +1069,9 @@ fun SupplierPaymentSheet(
             }
             val unpaidPurchases = state.purchases.filter { !it.isVoided && it.supplierId == supplierId && it.totalAmountMinor > it.paidMinor }
             if (unpaidPurchases.isNotEmpty()) {
-                Text("Link to Purchase (Optional)", style = MaterialTheme.typography.labelLarge)
+                Text(if (isUrdu) "خریداری سے منسلک کریں (اختیاری)" else "Link to Purchase (Optional)", style = MaterialTheme.typography.labelLarge)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassPillChip(label = "On Account", selected = purchaseId == null, onClick = { purchaseId = null })
+                    GlassPillChip(label = if (isUrdu) "کھاتے میں" else "On Account", selected = purchaseId == null, onClick = { purchaseId = null })
                     unpaidPurchases.forEach { pur ->
                         val due = pur.totalAmountMinor - pur.paidMinor
                         GlassPillChip(
@@ -942,7 +1085,7 @@ fun SupplierPaymentSheet(
                     }
                 }
             }
-            Text("Pay From Account", style = MaterialTheme.typography.labelLarge)
+            Text(if (isUrdu) "ادائیگی کا کھاتہ" else "Pay From Account", style = MaterialTheme.typography.labelLarge)
             AccountChipsRow(activeAccounts, accountId, state.accountBalances, currency) {
                 accountId = it.id
                 method = it.type.labelEn
@@ -958,7 +1101,7 @@ fun SupplierPaymentSheet(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = { Text("Note / Reference") },
+                label = { Text(if (isUrdu) "نوٹ / حوالہ" else "Note / Reference") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1145,7 +1288,7 @@ fun BusinessExpenseIncomeSheet(
                 OutlinedTextField(
                     value = newCatName,
                     onValueChange = { newCatName = it },
-                    label = { Text("Category Name") },
+                    label = { Text(if (isUrdu) "کیٹیگری کا نام" else "Category Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("custom_category_name_input")
                 )
@@ -1174,12 +1317,13 @@ internal fun MandatoryReasonSection(
     quickReasons: List<String>,
     testTag: String,
 ) {
+    val isUrdu = LocalAppStrings.current.business.navDashboard != "Dashboard"
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(
             value = reason,
             onValueChange = onReasonChanged,
             label = { Text(title) },
-            placeholder = { Text("Enter reason (min 4 chars)") },
+            placeholder = { Text(if (isUrdu) "وجہ درج کریں (کم از کم 4 حروف)" else "Enter reason (min 4 chars)") },
             modifier = Modifier.fillMaxWidth().testTag(testTag)
         )
         Row(
@@ -1250,6 +1394,7 @@ fun BusinessAdjustmentSheet(
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
     val activeAccounts = state.accounts.filter { !it.isArchived }
     var accountId by remember { mutableStateOf(initialAccountId ?: activeAccounts.firstOrNull()?.id) }
@@ -1262,8 +1407,8 @@ fun BusinessAdjustmentSheet(
         Text(strings.accountLabel, style = MaterialTheme.typography.labelLarge)
         AccountChipsRow(activeAccounts, accountId, state.accountBalances, currency) { accountId = it.id }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassPillChip(label = "+ Add Funds", selected = isIncrease, onClick = { isIncrease = true })
-            GlassPillChip(label = "- Deduct / Withdraw", selected = !isIncrease, onClick = { isIncrease = false })
+            GlassPillChip(label = if (isUrdu) "+ رقم شامل کریں" else "+ Add Funds", selected = isIncrease, onClick = { isIncrease = true })
+            GlassPillChip(label = if (isUrdu) "- کٹوتی / نکالیں" else "- Deduct / Withdraw", selected = !isIncrease, onClick = { isIncrease = false })
         }
         OutlinedTextField(
             value = amountStr,
@@ -1357,14 +1502,15 @@ private fun SingleDatePickerModal(
     onPicked: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = { onPicked(state.selectedDateMillis ?: initialMillis) }) { Text("OK") }
+            TextButton(onClick = { onPicked(state.selectedDateMillis ?: initialMillis) }) { Text(strings.save) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     ) {
         DatePicker(state = state)

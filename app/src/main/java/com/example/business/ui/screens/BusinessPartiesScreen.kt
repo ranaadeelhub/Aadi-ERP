@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
@@ -28,7 +29,9 @@ import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +53,7 @@ import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.CustomerEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.repo.BusinessAnalytics
+import com.example.business.repo.CustomerSummary
 import com.example.business.ui.BusinessUiState
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EmptyStateCard
@@ -78,6 +82,9 @@ fun BusinessPartiesScreen(
     onTransferAccounts: () -> Unit,
     onAdjustAccountBalance: (BusinessAccountEntity) -> Unit,
     onOpenAccountHistory: (BusinessAccountEntity) -> Unit = {},
+    onToggleArchiveCustomer: (CustomerEntity) -> Unit = {},
+    onToggleArchiveSupplier: (SupplierEntity) -> Unit = {},
+    onRemindCustomer: (CustomerSummary) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -88,6 +95,7 @@ fun BusinessPartiesScreen(
 
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var searchQuery by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
     val q = searchQuery.trim()
 
     val allocationsById = remember(state.accounts, state.unifiedLedger, state.accountBalances, state.reports) {
@@ -169,8 +177,12 @@ fun BusinessPartiesScreen(
                 }
             }
 
-            if (currentTab != BusinessPartiesTab.ACCOUNTS) {
-                item {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -178,30 +190,54 @@ fun BusinessPartiesScreen(
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("business_parties_search")
+                        modifier = Modifier.weight(1f).testTag("business_parties_search")
+                    )
+                    GlassPillChip(
+                        label = if (isUrdu) "محفوظ شدہ" else "Archived",
+                        selected = showArchived,
+                        onClick = { showArchived = !showArchived },
+                        modifier = Modifier.testTag("business_parties_show_archived")
                     )
                 }
             }
 
             when (currentTab) {
                 BusinessPartiesTab.CUSTOMERS -> {
-                    val list = state.customerSummaries.filter {
-                        q.isBlank() || it.customer.name.contains(q, true) || it.customer.phone.contains(q, true)
+                    val list = state.customerSummaries.filter { summary ->
+                        val matchesArchive = showArchived || !summary.customer.isArchived
+                        val matchesQuery = q.isBlank() ||
+                            summary.customer.name.contains(q, true) ||
+                            summary.customer.phone.contains(q, true) ||
+                            summary.customer.address.contains(q, true)
+                        matchesArchive && matchesQuery
                     }
                     if (list.isEmpty()) {
                         item {
                             EmptyStateCard(
-                                title = "No customers yet",
-                                subtitle = "Add customers to track credit sales, partial payments, and PDF statements."
+                                title = if (isUrdu) "ابھی کوئی کسٹمر نہیں" else "No customers yet",
+                                subtitle = if (isUrdu) {
+                                    "ادھار فروخت، جزوی وصولی اور PDF کھاتہ اسٹیٹمنٹ کے لیے کسٹمر شامل کریں۔"
+                                } else {
+                                    "Add customers to track credit sales, partial payments, and PDF statements."
+                                }
                             )
                         }
                     } else {
                         items(list, key = { it.customer.id }) { summary ->
                             val c = summary.customer
-                            GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp, modifier = Modifier.testTag("customer_card_${c.id}")) {
+                            GlassCard(
+                                cornerRadius = 18.dp,
+                                contentPadding = 14.dp,
+                                secondary = c.isArchived,
+                                modifier = Modifier.testTag("customer_card_${c.id}")
+                            ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = c.name + (if (c.isArchived) (if (isUrdu) " (محفوظ شدہ)" else " (Archived)") else ""),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                         if (c.phone.isNotBlank() || c.address.isNotBlank()) {
                                             Text(
                                                 text = listOf(c.phone, c.address).filter { it.isNotBlank() }.joinToString(" • "),
@@ -219,7 +255,11 @@ fun BusinessPartiesScreen(
                                             color = if (summary.outstandingBalanceMinor > 0L) fin.warning else fin.income
                                         )
                                         Text(
-                                            text = if (summary.outstandingBalanceMinor > 0L) "Receivable" else "Settled",
+                                            text = if (summary.outstandingBalanceMinor > 0L) {
+                                                if (isUrdu) "وصول طلب" else "Receivable"
+                                            } else {
+                                                if (isUrdu) "بے باق" else "Settled"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -227,12 +267,16 @@ fun BusinessPartiesScreen(
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Opening: ${MoneyFormat.format(c.openingBalanceMinor, currency)} • Sales: ${MoneyFormat.format(summary.totalSalesMinor, currency)} • Paid: ${MoneyFormat.format(summary.totalPaymentsReceivedMinor, currency)}",
+                                    text = if (isUrdu) {
+                                        "ابتدائی: ${MoneyFormat.format(c.openingBalanceMinor, currency)} • فروخت: ${MoneyFormat.format(summary.totalSalesMinor, currency)} • وصول: ${MoneyFormat.format(summary.totalPaymentsReceivedMinor, currency)}"
+                                    } else {
+                                        "Opening: ${MoneyFormat.format(c.openingBalanceMinor, currency)} • Sales: ${MoneyFormat.format(summary.totalSalesMinor, currency)} • Paid: ${MoneyFormat.format(summary.totalPaymentsReceivedMinor, currency)}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedButton(
                                         onClick = { onCollectCustomerPayment(c) },
                                         modifier = Modifier.weight(1f).testTag("collect_customer_${c.id}")
@@ -250,7 +294,35 @@ fun BusinessPartiesScreen(
                                         Text(bStr.statementAndPdf, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     IconButton(onClick = { onAddOrEditCustomer(c) }) {
-                                        Icon(Icons.Outlined.Edit, contentDescription = "Edit customer")
+                                        Icon(Icons.Outlined.Edit, contentDescription = if (isUrdu) "کسٹمر ترمیم" else "Edit customer")
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleArchiveCustomer(c) },
+                                        modifier = Modifier.testTag("archive_customer_${c.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (c.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                            contentDescription = if (c.isArchived) {
+                                                if (isUrdu) "بحال کریں" else "Restore customer"
+                                            } else {
+                                                if (isUrdu) "آرکائیو کریں" else "Archive customer"
+                                            }
+                                        )
+                                    }
+                                }
+                                if (summary.outstandingBalanceMinor > 0L && !c.isArchived) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    FilledTonalButton(
+                                        onClick = { onRemindCustomer(summary) },
+                                        modifier = Modifier.fillMaxWidth().testTag("remind_customer_${c.id}")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (isUrdu) "واٹس ایپ / SMS ادائیگی یاددہانی بھیجیں" else "Send Payment Reminder (WhatsApp / SMS)",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -259,23 +331,41 @@ fun BusinessPartiesScreen(
                 }
 
                 BusinessPartiesTab.SUPPLIERS -> {
-                    val list = state.supplierSummaries.filter {
-                        q.isBlank() || it.supplier.name.contains(q, true) || it.supplier.phone.contains(q, true)
+                    val list = state.supplierSummaries.filter { summary ->
+                        val matchesArchive = showArchived || !summary.supplier.isArchived
+                        val matchesQuery = q.isBlank() ||
+                            summary.supplier.name.contains(q, true) ||
+                            summary.supplier.phone.contains(q, true) ||
+                            summary.supplier.address.contains(q, true)
+                        matchesArchive && matchesQuery
                     }
                     if (list.isEmpty()) {
                         item {
                             EmptyStateCard(
-                                title = "No suppliers yet",
-                                subtitle = "Add suppliers to track purchases, partial supplier payments, and payable ledgers."
+                                title = if (isUrdu) "ابھی کوئی سپلائر نہیں" else "No suppliers yet",
+                                subtitle = if (isUrdu) {
+                                    "خریداری، سپلائر ادائیگیاں اور واجب الادا کھاتہ ٹریک کرنے کے لیے سپلائر شامل کریں۔"
+                                } else {
+                                    "Add suppliers to track purchases, partial supplier payments, and payable ledgers."
+                                }
                             )
                         }
                     } else {
                         items(list, key = { it.supplier.id }) { summary ->
                             val s = summary.supplier
-                            GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp, modifier = Modifier.testTag("supplier_card_${s.id}")) {
+                            GlassCard(
+                                cornerRadius = 18.dp,
+                                contentPadding = 14.dp,
+                                secondary = s.isArchived,
+                                modifier = Modifier.testTag("supplier_card_${s.id}")
+                            ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = s.name + (if (s.isArchived) (if (isUrdu) " (محفوظ شدہ)" else " (Archived)") else ""),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                         if (s.phone.isNotBlank() || s.address.isNotBlank()) {
                                             Text(
                                                 text = listOf(s.phone, s.address).filter { it.isNotBlank() }.joinToString(" • "),
@@ -293,7 +383,11 @@ fun BusinessPartiesScreen(
                                             color = if (summary.outstandingPayableMinor > 0L) fin.expense else fin.income
                                         )
                                         Text(
-                                            text = if (summary.outstandingPayableMinor > 0L) "Payable" else "Settled",
+                                            text = if (summary.outstandingPayableMinor > 0L) {
+                                                if (isUrdu) "واجب الادا" else "Payable"
+                                            } else {
+                                                if (isUrdu) "بے باق" else "Settled"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -301,12 +395,16 @@ fun BusinessPartiesScreen(
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Opening: ${MoneyFormat.format(s.openingPayableMinor, currency)} • Purchases: ${MoneyFormat.format(summary.totalPurchasesMinor, currency)} • Paid: ${MoneyFormat.format(summary.totalPaymentsMadeMinor, currency)}",
+                                    text = if (isUrdu) {
+                                        "ابتدائی: ${MoneyFormat.format(s.openingPayableMinor, currency)} • خریداری: ${MoneyFormat.format(summary.totalPurchasesMinor, currency)} • ادائیگی: ${MoneyFormat.format(summary.totalPaymentsMadeMinor, currency)}"
+                                    } else {
+                                        "Opening: ${MoneyFormat.format(s.openingPayableMinor, currency)} • Purchases: ${MoneyFormat.format(summary.totalPurchasesMinor, currency)} • Paid: ${MoneyFormat.format(summary.totalPaymentsMadeMinor, currency)}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedButton(
                                         onClick = { onPaySupplier(s) },
                                         modifier = Modifier.weight(1f).testTag("pay_supplier_${s.id}")
@@ -324,7 +422,20 @@ fun BusinessPartiesScreen(
                                         Text(bStr.statementAndPdf, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     IconButton(onClick = { onAddOrEditSupplier(s) }) {
-                                        Icon(Icons.Outlined.Edit, contentDescription = "Edit supplier")
+                                        Icon(Icons.Outlined.Edit, contentDescription = if (isUrdu) "سپلائر ترمیم" else "Edit supplier")
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleArchiveSupplier(s) },
+                                        modifier = Modifier.testTag("archive_supplier_${s.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (s.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                            contentDescription = if (s.isArchived) {
+                                                if (isUrdu) "بحال کریں" else "Restore supplier"
+                                            } else {
+                                                if (isUrdu) "آرکائیو کریں" else "Archive supplier"
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -366,7 +477,16 @@ fun BusinessPartiesScreen(
                         }
                     }
 
-                    items(state.accounts, key = { it.id }) { acc ->
+                    val filteredAccounts = state.accounts.filter { acc ->
+                        val matchesArchive = showArchived || !acc.isArchived
+                        val matchesQuery = q.isBlank() ||
+                            acc.name.contains(q, true) ||
+                            acc.bankName.contains(q, true) ||
+                            acc.type.labelEn.contains(q, true)
+                        matchesArchive && matchesQuery
+                    }
+
+                    items(filteredAccounts, key = { it.id }) { acc ->
                         val alloc = allocationsById[acc.id]
                         val bal = alloc?.currentBalanceMinor ?: state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                         val received = alloc?.totalReceivedMinor ?: 0L
@@ -387,7 +507,7 @@ fun BusinessPartiesScreen(
                                         Text(
                                             text = (if (isUrdu) acc.type.labelUr else acc.type.labelEn) +
                                                 (if (acc.bankName.isNotBlank()) " • ${acc.bankName}" else "") +
-                                                (if (acc.isArchived) " (Archived)" else ""),
+                                                (if (acc.isArchived) (if (isUrdu) " (محفوظ شدہ)" else " (Archived)") else ""),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -422,10 +542,17 @@ fun BusinessPartiesScreen(
                                     Text(bStr.quickAdjustment, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = { onAddOrEditAccount(acc) }) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit business account")
+                                    Icon(Icons.Outlined.Edit, contentDescription = if (isUrdu) "اکاؤنٹ ترمیم" else "Edit business account")
                                 }
                                 IconButton(onClick = { onToggleArchiveAccount(acc) }) {
-                                    Icon(Icons.Outlined.Archive, contentDescription = "Archive account")
+                                    Icon(
+                                        imageVector = if (acc.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                        contentDescription = if (acc.isArchived) {
+                                            if (isUrdu) "بحال کریں" else "Restore account"
+                                        } else {
+                                            if (isUrdu) "آرکائیو کریں" else "Archive account"
+                                        }
+                                    )
                                 }
                             }
                         }

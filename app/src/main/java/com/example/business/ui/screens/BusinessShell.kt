@@ -69,6 +69,7 @@ import com.example.business.db.PurchaseEntity
 import com.example.business.db.SaleEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.repo.BusinessAnalytics
+import com.example.business.repo.CustomerSummary
 import com.example.business.ui.BusinessViewModel
 import com.example.business.ui.components.FullScreenReceiptDialog
 import com.example.i18n.LocalAppStrings
@@ -100,6 +101,8 @@ fun BusinessShell(
     var partiesInitialTab by remember { mutableStateOf(BusinessPartiesTab.CUSTOMERS) }
 
     var showSaleSheet by remember { mutableStateOf(false) }
+    var editingSale by remember { mutableStateOf<SaleEntity?>(null) }
+    var deletingSale by remember { mutableStateOf<SaleEntity?>(null) }
     var saleForReturn by remember { mutableStateOf<SaleEntity?>(null) }
     var showCustomerPayment by remember { mutableStateOf<Pair<Long?, Long?>?>(null) }
     var showPurchaseSheet by remember { mutableStateOf(false) }
@@ -119,6 +122,7 @@ fun BusinessShell(
     var voidingLedgerEntry by remember { mutableStateOf<BusinessLedgerEntryEntity?>(null) }
     var statementCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var statementSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
+    var reminderCustomer by remember { mutableStateOf<CustomerSummary?>(null) }
     var fullScreenReceiptUri by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -155,6 +159,14 @@ fun BusinessShell(
                 val pur = entry.linkedPurchaseId?.let { id -> state.purchases.firstOrNull { it.id == id } }
                 if (pur != null && !pur.isVoided) {
                     editingPurchase = pur
+                } else {
+                    editingLedgerEntry = entry
+                }
+            }
+            BusinessLedgerType.SALE_INVOICE -> {
+                val sale = entry.linkedSaleId?.let { id -> state.sales.firstOrNull { it.id == id } }
+                if (sale != null && !sale.isVoided) {
+                    editingSale = sale
                 } else {
                     editingLedgerEntry = entry
                 }
@@ -275,6 +287,10 @@ fun BusinessShell(
                             onEditPurchase = { pur -> editingPurchase = pur },
                             onDeletePurchase = { pur -> deletingPurchase = pur },
                             onRestorePurchase = viewModel::restoreDeletedPurchase,
+                            onExportPurchasePdf = viewModel::exportAndSharePurchaseInvoicePdf,
+                            onEditSale = { sale -> editingSale = sale },
+                            onDeleteSale = { sale -> deletingSale = sale },
+                            onRestoreSale = viewModel::restoreDeletedSale,
                             onRestoreLedgerEntry = viewModel::restoreVoidedLedgerEntry,
                             onViewReceipt = { fullScreenReceiptUri = it }
                         )
@@ -292,7 +308,10 @@ fun BusinessShell(
                             onToggleArchiveAccount = viewModel::toggleArchiveAccount,
                             onTransferAccounts = { showTransferSheet = true },
                             onAdjustAccountBalance = { a -> adjustAccount = a.id },
-                            onOpenAccountHistory = { acc -> historyAccount = acc }
+                            onOpenAccountHistory = { acc -> historyAccount = acc },
+                            onToggleArchiveCustomer = viewModel::toggleArchiveCustomer,
+                            onToggleArchiveSupplier = viewModel::toggleArchiveSupplier,
+                            onRemindCustomer = { summary -> reminderCustomer = summary },
                         )
 
                         BusinessTab.REPORTS -> BusinessReportsScreen(
@@ -312,11 +331,71 @@ fun BusinessShell(
     if (showSaleSheet) {
         SaleEntrySheet(
             state = state,
-            onSave = { custId, walkIn, dt, inv, desc, qty, price, disc, cogs, paid, accId, method, note ->
-                viewModel.recordSale(custId, walkIn, dt, inv, desc, qty, price, disc, cogs, paid, accId, method, note)
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onSave = { custId, walkIn, dt, inv, items, disc, paid, accId, method, receiptUri, desc, note, _ ->
+                viewModel.recordSaleWithItems(
+                    customerId = custId,
+                    customerNameOverride = walkIn,
+                    saleDateMillis = dt,
+                    invoiceNumberInput = inv,
+                    items = items,
+                    discountMinor = disc,
+                    paidMinor = paid,
+                    accountId = accId,
+                    paymentMethod = method,
+                    receiptUri = receiptUri,
+                    description = desc,
+                    note = note,
+                )
                 showSaleSheet = false
             },
             onDismiss = { showSaleSheet = false }
+        )
+    }
+
+    editingSale?.let { sale ->
+        val existingSaleItems = state.saleItemsBySaleId[sale.id].orEmpty()
+        SaleEntrySheet(
+            state = state,
+            editingSale = sale,
+            editingItems = existingSaleItems,
+            onViewReceipt = { fullScreenReceiptUri = it },
+            onSave = { custId, walkIn, dt, _, items, disc, paid, accId, method, receiptUri, desc, note, editReason ->
+                viewModel.editSaleWithItems(
+                    saleId = sale.id,
+                    customerId = custId,
+                    customerNameOverride = walkIn,
+                    saleDateMillis = dt,
+                    items = items,
+                    discountMinor = disc,
+                    paidMinor = paid,
+                    accountId = accId,
+                    paymentMethod = method,
+                    receiptUri = receiptUri,
+                    description = desc,
+                    note = note,
+                    editReason = editReason,
+                )
+                editingSale = null
+            },
+            onDismiss = { editingSale = null }
+        )
+    }
+
+    deletingSale?.let { sale ->
+        DeleteWithReasonDialog(
+            title = if (state.prefs.language.isUrdu) "فروخت حذف کریں" else "Delete Sale",
+            itemSummary = "${sale.invoiceNumber} • ${sale.customerNameSnapshot}",
+            quickReasons = if (state.prefs.language.isUrdu) {
+                listOf("فروخت کی غلط مقدار", "فروخت کی غلط قیمت", "ڈپلیکیٹ انوائس", "فروخت منسوخ")
+            } else {
+                listOf("Incorrect sale quantity", "Wrong sale price entered", "Duplicate invoice", "Sale cancelled")
+            },
+            onConfirmDelete = { reason ->
+                viewModel.deleteSale(sale.id, reason)
+                deletingSale = null
+            },
+            onDismiss = { deletingSale = null }
         )
     }
 
@@ -590,6 +669,16 @@ fun BusinessShell(
                 onDismiss = { statementSupplier = null }
             )
         }
+    }
+
+    reminderCustomer?.let { summary ->
+        CustomerPaymentReminderDialog(
+            summary = summary,
+            businessName = state.profile.businessName,
+            currencyCode = state.prefs.currencyCode,
+            isUrdu = state.prefs.language.isUrdu,
+            onDismiss = { reminderCustomer = null }
+        )
     }
 
     fullScreenReceiptUri?.let { uri ->

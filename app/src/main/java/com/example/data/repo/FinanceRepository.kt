@@ -205,6 +205,17 @@ class FinanceRepository(private val db: AppDatabase) {
         )
     }
 
+    suspend fun updateCustomCategory(category: CategoryEntity, newName: String) {
+        require(category.isCustom) { "Built-in categories cannot be renamed" }
+        require(newName.isNotBlank()) { "Category name cannot be blank" }
+        val trimmed = newName.trim()
+        categoryDao.update(category.copy(name = trimmed, nameUrdu = trimmed))
+    }
+
+    suspend fun deleteCustomCategory(categoryId: Long) {
+        categoryDao.deleteCustom(categoryId)
+    }
+
     // Transactions (Income, Expense, Transfer with optional fee, Splits, Receipt)
     suspend fun recordTransaction(
         type: TransactionType,
@@ -491,8 +502,8 @@ class FinanceRepository(private val db: AppDatabase) {
                     }
                 )
             }
+            txDao.deleteAttachmentsForTransaction(existing.id)
             if (!newReceiptUri.isNullOrBlank()) {
-                txDao.deleteAttachmentsForTransaction(existing.id)
                 txDao.insertAttachment(
                     AttachmentEntity(transactionId = existing.id, uri = newReceiptUri, caption = newNote.trim())
                 )
@@ -615,6 +626,40 @@ class FinanceRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun updateSavingsGoal(goal: SavingsGoalEntity) {
+        require(goal.name.isNotBlank()) { "Goal name required" }
+        require(goal.targetMinor > 0L) { "Target amount must be positive" }
+        budgetGoalDao.updateGoal(goal.copy(name = goal.name.trim()))
+    }
+
+    suspend fun withdrawFromSavingsGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
+        require(amountMinor > 0L) { "Withdrawal must be positive" }
+        db.withTransaction {
+            val goal = budgetGoalDao.getGoalById(goalId) ?: error("Goal not found")
+            val applied = amountMinor.coerceAtMost(goal.currentMinor)
+            require(applied > 0L) { "No saved funds available to withdraw" }
+            val txId = txDao.insert(
+                TransactionEntity(
+                    type = TransactionType.BALANCE_ADJUSTMENT,
+                    amountMinor = applied,
+                    accountId = accountId,
+                    note = note.ifBlank { "Savings withdrawal: ${goal.name}" },
+                    linkedEntityId = goalId,
+                    paymentMethod = "Savings Withdrawal"
+                )
+            )
+            budgetGoalDao.updateGoal(goal.copy(currentMinor = (goal.currentMinor - applied).coerceAtLeast(0L)))
+            txDao.insertAudit(
+                TransactionAuditEntity(
+                    transactionId = txId,
+                    action = "CREATE",
+                    summary = "Savings withdrawal from ${goal.name}",
+                    newAmountMinor = applied
+                )
+            )
+        }
+    }
+
     suspend fun deleteGoal(id: Long) = budgetGoalDao.deleteGoal(id)
 
     // Loans
@@ -700,6 +745,49 @@ class FinanceRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun updateLoan(loan: LoanEntity) {
+        require(loan.personName.isNotBlank()) { "Person name required" }
+        require(loan.principalMinor > 0L) { "Principal must be positive" }
+        db.withTransaction {
+            val existing = phase2Dao.getLoanById(loan.id) ?: error("Loan not found")
+            phase2Dao.updateLoan(
+                existing.copy(
+                    personName = loan.personName.trim(),
+                    principalMinor = loan.principalMinor.coerceAtLeast(existing.paidMinor),
+                    dueDateMillis = loan.dueDateMillis,
+                    note = loan.note.trim(),
+                )
+            )
+        }
+    }
+
+    suspend fun deleteLoan(loanId: Long) {
+        db.withTransaction {
+            val loan = phase2Dao.getLoanById(loanId) ?: return@withTransaction
+            val linkedTxs = txDao.getAllOnce().filter { tx ->
+                !tx.isDeleted && tx.linkedEntityId == loanId && (
+                    tx.type == TransactionType.LOAN_GIVEN ||
+                        tx.type == TransactionType.LOAN_RECEIVED ||
+                        tx.type == TransactionType.LOAN_REPAYMENT
+                    )
+            }
+            val now = System.currentTimeMillis()
+            for (tx in linkedTxs) {
+                txDao.softDelete(tx.id, now)
+                txDao.insertAudit(
+                    TransactionAuditEntity(
+                        transactionId = tx.id,
+                        action = "SOFT_DELETE",
+                        summary = "Loan deleted (${loan.personName}): ${tx.note}",
+                        previousAmountMinor = tx.amountMinor,
+                        newAmountMinor = 0L
+                    )
+                )
+            }
+            phase2Dao.deleteLoanById(loanId)
+        }
+    }
+
     // Bills
     suspend fun addBill(
         title: String,
@@ -751,6 +839,12 @@ class FinanceRepository(private val db: AppDatabase) {
                 )
             )
         }
+    }
+
+    suspend fun updateBill(bill: BillEntity) {
+        require(bill.title.isNotBlank()) { "Bill title required" }
+        require(bill.amountMinor > 0L) { "Amount must be positive" }
+        phase2Dao.updateBill(bill.copy(title = bill.title.trim()))
     }
 
     suspend fun deleteBill(id: Long) = phase2Dao.deleteBill(id)
@@ -834,6 +928,14 @@ class FinanceRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun updateInstallment(item: InstallmentEntity) {
+        require(item.title.isNotBlank()) { "Title required" }
+        require(item.monthlyInstallmentMinor > 0L && item.totalInstallments > 0) { "Invalid installment plan" }
+        phase2Dao.updateInstallment(item.copy(title = item.title.trim()))
+    }
+
+    suspend fun deleteInstallment(id: Long) = phase2Dao.deleteInstallmentById(id)
+
     // Pakistani Rotating Committees
     suspend fun addCommittee(
         name: String,
@@ -901,6 +1003,22 @@ class FinanceRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun updateCommittee(committee: CommitteeEntity) {
+        require(committee.name.isNotBlank()) { "Committee name required" }
+        require(committee.monthlyContributionMinor > 0L && committee.totalMembers > 1) { "Invalid committee values" }
+        val total = committee.monthlyContributionMinor * committee.totalMembers
+        phase2Dao.updateCommittee(
+            committee.copy(
+                name = committee.name.trim(),
+                totalAmountMinor = total,
+                receivingTurn = committee.receivingTurn.coerceIn(1, committee.totalMembers),
+                membersSummary = committee.membersSummary.trim(),
+            )
+        )
+    }
+
+    suspend fun deleteCommittee(id: Long) = phase2Dao.deleteCommitteeById(id)
+
     // Recurring Rules (auto-generation without duplicates via dedupeKey)
     suspend fun addRecurringRule(
         title: String,
@@ -926,6 +1044,17 @@ class FinanceRepository(private val db: AppDatabase) {
                 nextRunMillis = firstRunMillis
             )
         )
+    }
+
+    suspend fun updateRecurringRule(rule: RecurringRuleEntity) {
+        require(rule.title.isNotBlank()) { "Title required" }
+        require(rule.amountMinor > 0L) { "Amount must be positive" }
+        phase2Dao.updateRecurringRule(rule.copy(title = rule.title.trim()))
+    }
+
+    suspend fun setRecurringRuleActive(id: Long, active: Boolean) {
+        val current = phase2Dao.getAllRecurringOnce().firstOrNull { it.id == id } ?: return
+        phase2Dao.updateRecurringRule(current.copy(isActive = active))
     }
 
     suspend fun deleteRecurringRule(id: Long) = phase2Dao.deleteRecurringRule(id)
@@ -1001,6 +1130,18 @@ class FinanceRepository(private val db: AppDatabase) {
                 categoryLabel = categoryLabel.trim(),
                 valueMinor = valueMinor,
                 note = note.trim()
+            )
+        )
+    }
+
+    suspend fun updateAssetLiability(item: AssetLiabilityEntity) {
+        require(item.name.isNotBlank()) { "Name required" }
+        require(item.valueMinor >= 0L) { "Value must be non-negative" }
+        phase2Dao.updateAssetLiability(
+            item.copy(
+                name = item.name.trim(),
+                categoryLabel = item.categoryLabel.trim(),
+                note = item.note.trim(),
             )
         )
     }

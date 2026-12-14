@@ -873,20 +873,39 @@ fun HomeDashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Surface(
-                            color = finColors.softBlue,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = if (budgetSummary != null) "$usedPct% ${glassStr.budgetUsedSuffix}" else strings.setBudget,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = InterFontFamily,
-                                    fontFeatureSettings = "tnum",
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (budgetSummary?.alertLevel == BudgetAlertLevel.OVER_100) finColors.expense else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                        val budgetAlertCount = remember(state.budgetStatuses) {
+                            state.budgetStatuses.count { it.alertLevel != BudgetAlertLevel.NONE }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (budgetAlertCount > 0) {
+                                Surface(
+                                    color = finColors.expenseContainer,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "$budgetAlertCount ${strings.personalUpgrade.budgetAlertsCountSuffix}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = finColors.expense,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = finColors.softBlue,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (budgetSummary != null) "$usedPct% ${glassStr.budgetUsedSuffix}" else strings.setBudget,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = InterFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (budgetSummary?.alertLevel == BudgetAlertLevel.OVER_100) finColors.expense else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
 

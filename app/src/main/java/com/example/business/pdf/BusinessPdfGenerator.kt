@@ -12,7 +12,10 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.business.db.PurchaseEntity
+import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.SaleEntity
+import com.example.business.db.SaleItemEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.repo.BusinessFinancialReports
 import com.example.business.repo.CustomerStatementReport
@@ -61,6 +64,7 @@ object BusinessPdfGenerator {
         returns: List<SaleReturnEntity>,
         currencyCode: String,
         isUrdu: Boolean,
+        items: List<SaleItemEntity> = emptyList(),
     ): File {
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
@@ -75,6 +79,7 @@ object BusinessPdfGenerator {
         val headerFill = Paint().apply { color = brandBlue; style = Paint.Style.FILL }
         val cardFill = Paint().apply { color = tintSurface; style = Paint.Style.FILL }
         val strokePaint = Paint().apply { color = borderGray; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val tableHeaderFill = Paint().apply { color = tableHeaderTint; style = Paint.Style.FILL }
 
         var y = 32f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 76f), 10f, 10f, headerFill)
@@ -125,45 +130,76 @@ object BusinessPdfGenerator {
         canvas.drawText("Paid: ${MoneyFormat.format(sale.paidMinor, currencyCode)}", PAGE_WIDTH - MARGIN_X - 16f, y + 30f, rightStatPaint.apply { color = greenInk })
         canvas.drawText("Balance Due: ${MoneyFormat.format(balanceDue, currencyCode)}", PAGE_WIDTH - MARGIN_X - 16f, y + 54f, rightStatPaint.apply { color = if (balanceDue > 0L) redInk else slate900 })
 
-        y += 104f
+        y += 100f
+
+        val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 10.5f; typeface = bodyFont }
+        val valPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 10.5f; typeface = boldFont }
+        val divider = Paint().apply { color = borderGray; strokeWidth = 0.8f }
+
+        if (items.isNotEmpty()) {
+            canvas.drawRect(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 22f, tableHeaderFill)
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.8f; typeface = boldFont }
+            val hpR = Paint(hp).apply { textAlign = Paint.Align.RIGHT }
+            canvas.drawText(if (isUrdu) "پروڈکٹ" else "Product / Item", MARGIN_X + 6f, y + 14f, hp)
+            canvas.drawText(if (isUrdu) "مقدار" else "Qty", MARGIN_X + 305f, y + 14f, hpR)
+            canvas.drawText(if (isUrdu) "ریٹ" else "Rate", MARGIN_X + 405f, y + 14f, hpR)
+            canvas.drawText(if (isUrdu) "کل" else "Line Total", PAGE_WIDTH - MARGIN_X - 6f, y + 14f, hpR)
+            y += 26f
+
+            val itemP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9.2f; typeface = bodyFont }
+            val itemMonoR = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9.2f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+            items.take(12).forEach { item ->
+                canvas.drawText(item.productName.take(36), MARGIN_X + 6f, y + 12f, itemP)
+                canvas.drawText("${trimQty(item.quantity)} ${item.unit}", MARGIN_X + 305f, y + 12f, itemMonoR)
+                canvas.drawText(MoneyFormat.minorToEditString(item.unitPriceMinor), MARGIN_X + 405f, y + 12f, itemMonoR)
+                canvas.drawText(MoneyFormat.format(item.lineTotalMinor, currencyCode), PAGE_WIDTH - MARGIN_X - 6f, y + 12f, itemMonoR)
+                canvas.drawLine(MARGIN_X, y + 18f, PAGE_WIDTH - MARGIN_X, y + 18f, divider)
+                y += 21f
+            }
+            if (items.size > 12) {
+                canvas.drawText("+${items.size - 12} more items...", MARGIN_X + 6f, y + 12f, keyPaint)
+                y += 18f
+            }
+            y += 10f
+        }
 
         val rows = mutableListOf(
             (if (isUrdu) "انوائس نمبر" else "Invoice Number") to sale.invoiceNumber,
             (if (isUrdu) "کسٹمر" else "Customer") to sale.customerNameSnapshot,
             (if (isUrdu) "تاریخ" else "Sale Date") to DateFormatUtil.formatDateTime(sale.saleDateMillis, isUrdu),
             (if (isUrdu) "تفصیل" else "Description") to sale.description,
-            (if (isUrdu) "مقدار × قیمت" else "Qty x Unit Price") to "${trimQty(sale.quantity)} x ${MoneyFormat.format(sale.unitPriceMinor, currencyCode)}",
-            (if (isUrdu) "رعایت (ڈسکاؤنٹ)" else "Discount") to MoneyFormat.format(sale.discountMinor, currencyCode),
-            (if (isUrdu) "کل رقم" else "Total Amount") to MoneyFormat.format(sale.totalAmountMinor, currencyCode),
-            (if (isUrdu) "وصول شدہ رقم" else "Paid Amount") to MoneyFormat.format(sale.paidMinor, currencyCode),
-            (if (isUrdu) "ادائیگی کا طریقہ" else "Payment Method") to sale.paymentMethod,
         )
+        if (items.isEmpty()) {
+            rows.add((if (isUrdu) "مقدار × قیمت" else "Qty x Unit Price") to "${trimQty(sale.quantity)} x ${MoneyFormat.format(sale.unitPriceMinor, currencyCode)}")
+        }
+        if (sale.discountMinor > 0L) {
+            rows.add((if (isUrdu) "رعایت (ڈسکاؤنٹ)" else "Discount") to MoneyFormat.format(sale.discountMinor, currencyCode))
+        }
+        rows.add((if (isUrdu) "کل رقم" else "Total Amount") to MoneyFormat.format(sale.totalAmountMinor, currencyCode))
+        rows.add((if (isUrdu) "وصول شدہ رقم" else "Paid Amount") to MoneyFormat.format(sale.paidMinor, currencyCode))
+        rows.add((if (isUrdu) "ادائیگی کا طریقہ" else "Payment Method") to sale.paymentMethod)
         if (totalReturns > 0L) {
             rows.add((if (isUrdu) "واپسی / ایڈجسٹمنٹ" else "Sales Returns") to MoneyFormat.format(totalReturns, currencyCode))
         }
         rows.add((if (isUrdu) "بقیہ بیلنس" else "Remaining Balance") to MoneyFormat.format(balanceDue, currencyCode))
 
-        val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 10.5f; typeface = bodyFont }
-        val valPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 10.5f; typeface = boldFont }
-        val divider = Paint().apply { color = borderGray; strokeWidth = 0.8f }
-
         for ((k, v) in rows) {
             val layout = StaticLayout.Builder.obtain(v, 0, v.length, valPaint, (CONTENT_WIDTH * 0.56f).toInt())
                 .setAlignment(Layout.Alignment.ALIGN_OPPOSITE)
                 .build()
-            val rowH = maxOf(22f, layout.height + 10f)
-            canvas.drawText(k, MARGIN_X + 6f, y + 14f, keyPaint)
+            val rowH = maxOf(20f, layout.height + 8f)
+            canvas.drawText(k, MARGIN_X + 6f, y + 13f, keyPaint)
             canvas.save()
-            canvas.translate(MARGIN_X + CONTENT_WIDTH * 0.44f, y + 3f)
+            canvas.translate(MARGIN_X + CONTENT_WIDTH * 0.44f, y + 2f)
             layout.draw(canvas)
             canvas.restore()
             canvas.drawLine(MARGIN_X, y + rowH, PAGE_WIDTH - MARGIN_X, y + rowH, divider)
-            y += rowH + 4f
+            y += rowH + 3f
         }
 
         if (sale.note.isNotBlank()) {
-            y += 12f
-            canvas.drawText("Notes: ${sale.note}", MARGIN_X + 6f, y + 12f, keyPaint)
+            y += 10f
+            canvas.drawText("${if (isUrdu) "نوٹ" else "Notes"}: ${sale.note}", MARGIN_X + 6f, y + 12f, keyPaint)
         }
 
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9f; typeface = bodyFont }
@@ -184,6 +220,163 @@ object BusinessPdfGenerator {
         doc.finishPage(page)
         val safeInv = sale.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val outFile = File(pdfDir(context), "business_invoice_${safeInv}.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+        return outFile
+    }
+
+    fun generatePurchaseInvoicePdf(
+        context: Context,
+        businessName: String,
+        purchase: PurchaseEntity,
+        items: List<PurchaseItemEntity>,
+        currencyCode: String,
+        isUrdu: Boolean,
+    ): File {
+        val doc = PdfDocument()
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
+        val canvas = page.canvas
+
+        val bodyFont = loadTypeface(context, isUrdu, bold = false)
+        val boldFont = loadTypeface(context, isUrdu, bold = true)
+        val monoFont = loadMonoTypeface(context, bold = true)
+
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), Paint().apply { color = Color.WHITE })
+
+        val headerFill = Paint().apply { color = brandBlue; style = Paint.Style.FILL }
+        val cardFill = Paint().apply { color = tintSurface; style = Paint.Style.FILL }
+        val strokePaint = Paint().apply { color = borderGray; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val tableHeaderFill = Paint().apply { color = tableHeaderTint; style = Paint.Style.FILL }
+        val divider = Paint().apply { color = borderGray; strokeWidth = 0.8f }
+
+        var y = 32f
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 76f), 10f, 10f, headerFill)
+        canvas.drawText(
+            businessName.ifBlank { "Aadi-ERP Business" },
+            MARGIN_X + 18f,
+            y + 32f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 19f; typeface = boldFont }
+        )
+        canvas.drawText(
+            if (isUrdu) "کاروباری خریداری بل / واؤچر" else "OFFICIAL PURCHASE VOUCHER & BILL",
+            MARGIN_X + 18f,
+            y + 54f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255); textSize = 10.5f; typeface = bodyFont }
+        )
+        val rightHeader = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 11f; typeface = monoFont; textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(purchase.invoiceNumber, PAGE_WIDTH - MARGIN_X - 18f, y + 32f, rightHeader)
+        canvas.drawText(purchase.status.labelEn.uppercase(Locale.US), PAGE_WIDTH - MARGIN_X - 18f, y + 52f, rightHeader.apply { textSize = 9.5f })
+
+        y += 94f
+
+        val payableDue = (purchase.totalAmountMinor - purchase.paidMinor).coerceAtLeast(0L)
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 84f), 10f, 10f, cardFill)
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 84f), 10f, 10f, strokePaint)
+
+        canvas.drawText(
+            if (isUrdu) "کل خریداری رقم" else "PURCHASE TOTAL",
+            MARGIN_X + 16f,
+            y + 24f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 10f; typeface = boldFont }
+        )
+        canvas.drawText(
+            MoneyFormat.format(purchase.totalAmountMinor, currencyCode),
+            MARGIN_X + 16f,
+            y + 56f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = brandBlue; textSize = 23f; typeface = monoFont }
+        )
+
+        val rightStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slate900; textSize = 10.5f; typeface = monoFont; textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("Paid: ${MoneyFormat.format(purchase.paidMinor, currencyCode)}", PAGE_WIDTH - MARGIN_X - 16f, y + 30f, rightStatPaint.apply { color = greenInk })
+        canvas.drawText("Payable Due: ${MoneyFormat.format(payableDue, currencyCode)}", PAGE_WIDTH - MARGIN_X - 16f, y + 54f, rightStatPaint.apply { color = if (payableDue > 0L) redInk else slate900 })
+
+        y += 100f
+
+        val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 10.5f; typeface = bodyFont }
+        val valPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 10.5f; typeface = boldFont }
+
+        if (items.isNotEmpty()) {
+            canvas.drawRect(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 22f, tableHeaderFill)
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.8f; typeface = boldFont }
+            val hpR = Paint(hp).apply { textAlign = Paint.Align.RIGHT }
+            canvas.drawText(if (isUrdu) "پروڈکٹ" else "Product / Item", MARGIN_X + 6f, y + 14f, hp)
+            canvas.drawText(if (isUrdu) "مقدار" else "Qty", MARGIN_X + 305f, y + 14f, hpR)
+            canvas.drawText(if (isUrdu) "ریٹ" else "Rate", MARGIN_X + 405f, y + 14f, hpR)
+            canvas.drawText(if (isUrdu) "کل" else "Line Total", PAGE_WIDTH - MARGIN_X - 6f, y + 14f, hpR)
+            y += 26f
+
+            val itemP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9.2f; typeface = bodyFont }
+            val itemMonoR = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9.2f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+            items.take(12).forEach { item ->
+                canvas.drawText(item.productName.take(36), MARGIN_X + 6f, y + 12f, itemP)
+                canvas.drawText("${trimQty(item.quantity)} ${item.unit}", MARGIN_X + 305f, y + 12f, itemMonoR)
+                canvas.drawText(MoneyFormat.minorToEditString(item.unitPriceMinor), MARGIN_X + 405f, y + 12f, itemMonoR)
+                canvas.drawText(MoneyFormat.format(item.lineTotalMinor, currencyCode), PAGE_WIDTH - MARGIN_X - 6f, y + 12f, itemMonoR)
+                canvas.drawLine(MARGIN_X, y + 18f, PAGE_WIDTH - MARGIN_X, y + 18f, divider)
+                y += 21f
+            }
+            if (items.size > 12) {
+                canvas.drawText("+${items.size - 12} more items...", MARGIN_X + 6f, y + 12f, keyPaint)
+                y += 18f
+            }
+            y += 10f
+        }
+
+        val rows = mutableListOf(
+            (if (isUrdu) "بل نمبر" else "Purchase Invoice") to purchase.invoiceNumber,
+            (if (isUrdu) "سپلائر" else "Supplier") to purchase.supplierNameSnapshot,
+            (if (isUrdu) "تاریخ" else "Purchase Date") to DateFormatUtil.formatDateTime(purchase.purchaseDateMillis, isUrdu),
+            (if (isUrdu) "تفصیل" else "Description") to purchase.description,
+        )
+        if (purchase.additionalExpenseMinor > 0L) {
+            rows.add((if (isUrdu) "اضافی اخراجات" else "Additional Expenses") to MoneyFormat.format(purchase.additionalExpenseMinor, currencyCode))
+        }
+        rows.add((if (isUrdu) "کل رقم" else "Total Amount") to MoneyFormat.format(purchase.totalAmountMinor, currencyCode))
+        rows.add((if (isUrdu) "ادا شدہ رقم" else "Paid Amount") to MoneyFormat.format(purchase.paidMinor, currencyCode))
+        rows.add((if (isUrdu) "واجب الادا" else "Remaining Payable") to MoneyFormat.format(payableDue, currencyCode))
+        rows.add((if (isUrdu) "ادائیگی کا طریقہ" else "Payment Method") to purchase.paymentMethod)
+
+        for ((k, v) in rows) {
+            val layout = StaticLayout.Builder.obtain(v, 0, v.length, valPaint, (CONTENT_WIDTH * 0.56f).toInt())
+                .setAlignment(Layout.Alignment.ALIGN_OPPOSITE)
+                .build()
+            val rowH = maxOf(20f, layout.height + 8f)
+            canvas.drawText(k, MARGIN_X + 6f, y + 13f, keyPaint)
+            canvas.save()
+            canvas.translate(MARGIN_X + CONTENT_WIDTH * 0.44f, y + 2f)
+            layout.draw(canvas)
+            canvas.restore()
+            canvas.drawLine(MARGIN_X, y + rowH, PAGE_WIDTH - MARGIN_X, y + rowH, divider)
+            y += rowH + 3f
+        }
+
+        if (purchase.note.isNotBlank()) {
+            y += 10f
+            canvas.drawText("${if (isUrdu) "نوٹ" else "Notes"}: ${purchase.note}", MARGIN_X + 6f, y + 12f, keyPaint)
+        }
+
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9f; typeface = bodyFont }
+        canvas.drawLine(MARGIN_X, PAGE_HEIGHT - 52f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 52f, divider)
+        canvas.drawText(
+            "Aadi-ERP Business • ${DateFormatUtil.formatDateTime(System.currentTimeMillis(), isUrdu)}",
+            MARGIN_X,
+            PAGE_HEIGHT - 32f,
+            footerPaint
+        )
+        canvas.drawText(
+            "Offline Verified Voucher",
+            PAGE_WIDTH - MARGIN_X,
+            PAGE_HEIGHT - 32f,
+            footerPaint.apply { textAlign = Paint.Align.RIGHT }
+        )
+
+        doc.finishPage(page)
+        val safeInv = purchase.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val outFile = File(pdfDir(context), "business_purchase_${safeInv}.pdf")
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
         return outFile

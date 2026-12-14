@@ -19,6 +19,7 @@ import com.example.business.db.PurchaseEntity
 import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.PurchaseUnit
 import com.example.business.db.SaleEntity
+import com.example.business.db.SaleItemEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.db.SupplierPaymentEntity
@@ -46,7 +47,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
     suspend fun exportBusinessJsonObject(): JSONObject {
         val root = JSONObject()
         root.put("backupScope", "BUSINESS")
-        root.put("schemaVersion", 2)
+        root.put("schemaVersion", 3)
         root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
@@ -137,9 +138,26 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("paidMinor", s.paidMinor)
                     put("status", s.status.name)
                     put("paymentMethod", s.paymentMethod)
+                    put("receiptUri", s.receiptUri ?: JSONObject.NULL)
                     put("note", s.note)
                     put("isVoided", s.isVoided)
                     put("createdAt", s.createdAt)
+                })
+            }
+        })
+
+        root.put("saleItems", JSONArray().apply {
+            db.saleDao().getAllItemsOnce().forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id)
+                    put("businessId", item.businessId)
+                    put("saleId", item.saleId)
+                    put("productName", item.productName)
+                    put("quantity", item.quantity)
+                    put("unit", item.unit)
+                    put("unitPriceMinor", item.unitPriceMinor)
+                    put("lineTotalMinor", item.lineTotalMinor)
+                    put("sortOrder", item.sortOrder)
                 })
             }
         })
@@ -468,6 +486,8 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                 val invNo = o.getString("invoiceNumber")
                 if (!replaceExisting && invNo in existingInvoiceNumbers) continue
                 val mappedCustId = if (o.isNull("customerId")) null else custMap[o.optLong("customerId")]
+                val rawReceipt = if (o.isNull("receiptUri")) null else o.optString("receiptUri").takeIf { it.isNotBlank() }
+                val remappedReceipt = rawReceipt?.let { uriRemap[it] ?: it }
                 val newId = db.saleDao().insert(
                     SaleEntity(
                         invoiceNumber = invNo,
@@ -483,6 +503,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                         paidMinor = o.optLong("paidMinor", 0L),
                         status = runCatching { InvoiceStatus.valueOf(o.optString("status")) }.getOrDefault(InvoiceStatus.UNPAID),
                         paymentMethod = o.optString("paymentMethod", "Cash"),
+                        receiptUri = remappedReceipt,
                         note = o.optString("note", ""),
                         isVoided = o.optBoolean("isVoided", false),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
@@ -491,6 +512,27 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                 saleMap[oldId] = newId
                 existingInvoiceNumbers.add(invNo)
                 salesCount++
+            }
+
+            val saleItemsArr = root.optJSONArray("saleItems") ?: JSONArray()
+            val saleItemsToInsert = mutableListOf<SaleItemEntity>()
+            for (i in 0 until saleItemsArr.length()) {
+                val o = saleItemsArr.getJSONObject(i)
+                val mappedSaleId = saleMap[o.getLong("saleId")] ?: continue
+                saleItemsToInsert.add(
+                    SaleItemEntity(
+                        saleId = mappedSaleId,
+                        productName = o.optString("productName", "Product"),
+                        quantity = o.optDouble("quantity", 1.0),
+                        unit = o.optString("unit", PurchaseUnit.PIECE.labelEn),
+                        unitPriceMinor = o.optLong("unitPriceMinor", 0L),
+                        lineTotalMinor = o.optLong("lineTotalMinor", 0L),
+                        sortOrder = o.optInt("sortOrder", i),
+                    )
+                )
+            }
+            if (saleItemsToInsert.isNotEmpty()) {
+                db.saleDao().insertItems(saleItemsToInsert)
             }
 
             val retArr = root.optJSONArray("saleReturns") ?: JSONArray()

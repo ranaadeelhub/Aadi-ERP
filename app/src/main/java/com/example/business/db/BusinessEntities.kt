@@ -133,13 +133,30 @@ data class SaleEntity(
     val unitPriceMinor: Long,
     val discountMinor: Long = 0L,
     val totalAmountMinor: Long,
-    val cogsMinor: Long = 0L, // Cost of goods sold for meaningful accrual P&L without inventory
+    val cogsMinor: Long = 0L, // Kept in schema for non-destructive backward compatibility; unused in UI
     val paidMinor: Long = 0L,
     val status: InvoiceStatus = InvoiceStatus.UNPAID,
     val paymentMethod: String = "Cash",
+    val receiptUri: String? = null,
     val note: String = "",
     val isVoided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "sale_items",
+    indices = [Index("businessId"), Index("saleId")]
+)
+data class SaleItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val businessId: Long = 1L,
+    val saleId: Long,
+    val productName: String,
+    val quantity: Double = 1.0,
+    val unit: String = PurchaseUnit.PIECE.labelEn,
+    val unitPriceMinor: Long = 0L,
+    val lineTotalMinor: Long = 0L,
+    val sortOrder: Int = 0,
 )
 
 @Entity(

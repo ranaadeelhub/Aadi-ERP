@@ -79,6 +79,66 @@ object SecurityManager {
         return SecretKeySpec(bytes, "AES")
     }
 
+    fun normalizeRecoveryAnswer(answer: String): String =
+        answer.trim().lowercase(java.util.Locale.ROOT)
+
+    fun sealWithKeystore(plainText: String, fallbackKeySeed: String? = null): String {
+        val ksKey = getOrCreateKeystoreSecretKey()
+        if (ksKey != null) {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, ksKey)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            return listOf(
+                "FFAUTO1",
+                Base64.encodeToString(iv, Base64.NO_WRAP),
+                Base64.encodeToString(cipherBytes, Base64.NO_WRAP),
+            ).joinToString(":")
+        }
+        val seed = fallbackKeySeed?.takeIf { it.isNotBlank() }
+            ?: error("AndroidKeyStore unavailable and no fallback seed supplied")
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val key = deriveAesKey(seed, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        return listOf(
+            "FFAUTO2",
+            Base64.encodeToString(salt, Base64.NO_WRAP),
+            Base64.encodeToString(iv, Base64.NO_WRAP),
+            Base64.encodeToString(cipherBytes, Base64.NO_WRAP),
+        ).joinToString(":")
+    }
+
+    fun unsealWithKeystore(payload: String, fallbackKeySeed: String? = null): String {
+        val parts = payload.trim().split(":")
+        return when (parts.firstOrNull()) {
+            "FFAUTO1" -> {
+                require(parts.size == 3) { "Invalid auto-backup payload" }
+                val ksKey = getOrCreateKeystoreSecretKey() ?: error("Keystore key unavailable")
+                val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+                val cipherBytes = Base64.decode(parts[2], Base64.NO_WRAP)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, ksKey, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+            "FFAUTO2" -> {
+                require(parts.size == 4) { "Invalid auto-backup payload" }
+                val seed = fallbackKeySeed?.takeIf { it.isNotBlank() }
+                    ?: error("Fallback key seed required")
+                val salt = Base64.decode(parts[1], Base64.NO_WRAP)
+                val iv = Base64.decode(parts[2], Base64.NO_WRAP)
+                val cipherBytes = Base64.decode(parts[3], Base64.NO_WRAP)
+                val key = deriveAesKey(seed, salt)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+            else -> error("Unsupported auto-backup format")
+        }
+    }
+
     fun getOrCreateKeystoreSecretKey(): SecretKey? {
         return runCatching {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

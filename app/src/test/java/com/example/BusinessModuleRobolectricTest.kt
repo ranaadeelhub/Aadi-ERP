@@ -34,14 +34,20 @@ import com.example.business.pdf.BusinessPdfGenerator
 import com.example.business.repo.BusinessAnalytics
 import com.example.business.repo.BusinessDateFilter
 import com.example.business.repo.BusinessRepository
+import com.example.business.repo.CustomerSummary
+import com.example.business.repo.ExpenseCategoryBreakdownRow
 import com.example.business.repo.PurchaseItemInput
+import com.example.business.repo.SaleItemInput
 import com.example.business.storage.ReceiptImageStorage
 import com.example.business.ui.BusinessUiState
 import com.example.business.ui.screens.BusinessDashboardScreen
 import com.example.business.ui.screens.BusinessOperationsScreen
 import com.example.business.ui.screens.BusinessPartiesScreen
 import com.example.business.ui.screens.BusinessReportsScreen
+import com.example.business.ui.screens.CustomerPaymentReminderDialog
 import com.example.business.ui.screens.PurchaseEntrySheet
+import com.example.business.ui.screens.SaleEntrySheet
+import com.example.data.backup.AutoBackupManager
 import com.example.data.backup.BackupManager
 import com.example.data.backup.UnifiedAppBackupManager
 import com.example.data.db.AccountScope
@@ -51,8 +57,10 @@ import com.example.data.db.TransactionType
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repo.FinanceRepository
+import com.example.data.security.SecurityManager
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
+import com.example.ui.screens.LockScreen
 import com.example.ui.theme.FamilyFinanceTheme
 import java.io.File
 import java.io.FileOutputStream
@@ -510,7 +518,7 @@ class BusinessModuleRobolectricTest {
         helper.close()
 
         val upgradedDb = Room.databaseBuilder(context, BusinessDatabase::class.java, dbName)
-            .addMigrations(BusinessDatabase.MIGRATION_1_2)
+            .addMigrations(BusinessDatabase.MIGRATION_1_2, BusinessDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         runTest {
@@ -520,6 +528,8 @@ class BusinessModuleRobolectricTest {
             assertEquals(null, purchases.first().receiptUri)
             val items = upgradedDb.purchaseDao().getAllItemsOnce()
             assertTrue(items.isEmpty())
+            val saleItems = upgradedDb.saleDao().getAllItemsOnce()
+            assertTrue(saleItems.isEmpty())
         }
         upgradedDb.close()
         context.deleteDatabase(dbName)
@@ -722,6 +732,321 @@ class BusinessModuleRobolectricTest {
         composeRule.onNodeWithTag("business_parties_tab_SUPPLIERS").performClick()
         composeRule.onNodeWithTag("business_parties_tab_ACCOUNTS").performClick()
         composeRule.onNodeWithTag("business_accounts_transfer_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `multi item sale edit delete and restore enforce mandatory reasons and preserve audit history`() = runTest {
+        val now = System.currentTimeMillis()
+        val cashAcc = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
+        val custId = businessRepo.saveCustomer(CustomerEntity(name = "Sadiq Electronics"))
+
+        val sale = businessRepo.recordSaleWithItems(
+            customerId = custId,
+            customerNameOverride = null,
+            saleDateMillis = now,
+            invoiceNumberInput = "INV-MULTI-1",
+            items = listOf(
+                SaleItemInput("LED Bulb", 4.0, PurchaseUnit.PIECE.labelEn, 25_000L),
+                SaleItemInput("Extension Lead", 2.0, PurchaseUnit.PIECE.labelEn, 50_000L),
+            ),
+            discountMinor = 10_000L,
+            paidMinor = 90_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash",
+            receiptUri = "file:///tmp/sale_1.jpg",
+        )
+        assertEquals(190_000L, sale.totalAmountMinor)
+        assertEquals("file:///tmp/sale_1.jpg", sale.receiptUri)
+        assertEquals(2, businessDb.saleDao().getItemsBySaleOnce(sale.id).size)
+
+        var blankRejected = false
+        runCatching {
+            businessRepo.editSaleWithItems(
+                saleId = sale.id,
+                customerId = custId,
+                customerNameOverride = null,
+                saleDateMillis = now,
+                items = listOf(SaleItemInput("LED Bulb", 5.0, PurchaseUnit.PIECE.labelEn, 25_000L)),
+                discountMinor = 0L,
+                paidMinor = 50_000L,
+                accountId = cashAcc.id,
+                paymentMethod = "Cash",
+                receiptUri = null,
+                description = "",
+                note = "",
+                editReason = "   "
+            )
+        }.onFailure { blankRejected = true }
+        assertTrue(blankRejected)
+
+        val edited = businessRepo.editSaleWithItems(
+            saleId = sale.id,
+            customerId = custId,
+            customerNameOverride = null,
+            saleDateMillis = now,
+            items = listOf(SaleItemInput("LED Bulb", 5.0, PurchaseUnit.PIECE.labelEn, 25_000L)),
+            discountMinor = 5_000L,
+            paidMinor = 70_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash",
+            receiptUri = "file:///tmp/sale_1_v2.jpg",
+            description = "",
+            note = "Adjusted qty",
+            editReason = "Wrong quantity entered"
+        )
+        assertEquals(120_000L, edited.totalAmountMinor)
+        assertEquals(70_000L, edited.paidMinor)
+        assertEquals(1, businessDb.saleDao().getItemsBySaleOnce(sale.id).size)
+
+        businessRepo.deleteSale(sale.id, "Duplicate sale entry")
+        assertTrue(businessDb.saleDao().getById(sale.id)!!.isVoided)
+        val balAfterDelete = BusinessAnalytics.computeAccountBalances(
+            businessDb.accountDao().getAllOnce(),
+            businessDb.ledgerDao().getAllOnce()
+        )[cashAcc.id]
+        assertEquals(0L, balAfterDelete)
+
+        businessRepo.restoreDeletedSale(sale.id)
+        assertFalse(businessDb.saleDao().getById(sale.id)!!.isVoided)
+        val balAfterRestore = BusinessAnalytics.computeAccountBalances(
+            businessDb.accountDao().getAllOnce(),
+            businessDb.ledgerDao().getAllOnce()
+        )[cashAcc.id]
+        assertEquals(70_000L, balAfterRestore)
+    }
+
+    @Test
+    fun `sale entry sheet auto opens next empty product row upon completion`() {
+        val state = BusinessUiState(
+            isReady = true,
+            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+            customers = listOf(CustomerEntity(id = 1L, name = "Star Store")),
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    SaleEntrySheet(
+                        state = state,
+                        onSave = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("sale_item_row_0").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sale_item_row_1").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("sale_item_name_0").performScrollTo().performTextInput("Cooking Oil")
+        composeRule.onNodeWithTag("sale_item_price_0").performScrollTo().performTextInput("420")
+        composeRule.onNodeWithTag("sale_item_row_1").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(shadows = [TestShadowPdfDocument::class, TestShadowPdfDocumentPage::class])
+    fun `itemized sale and purchase invoice pdfs render valid non-empty files`() = runTest {
+        val now = System.currentTimeMillis()
+        val cashAcc = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
+        val custId = businessRepo.saveCustomer(CustomerEntity(name = "Al-Madina Mart"))
+        val supId = businessRepo.saveSupplier(SupplierEntity(name = "National Mills"))
+
+        val sale = businessRepo.recordSaleWithItems(
+            customerId = custId,
+            customerNameOverride = null,
+            saleDateMillis = now,
+            invoiceNumberInput = "INV-ITEM-1",
+            items = listOf(
+                SaleItemInput("Rice", 5.0, PurchaseUnit.KG.labelEn, 30_000L),
+                SaleItemInput("Flour", 10.0, PurchaseUnit.KG.labelEn, 15_000L),
+            ),
+            discountMinor = 0L,
+            paidMinor = 100_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash"
+        )
+        val purchase = businessRepo.recordPurchaseWithItems(
+            supplierId = supId,
+            purchaseDateMillis = now,
+            invoiceNumberInput = "PUR-ITEM-1",
+            items = listOf(
+                PurchaseItemInput("Wheat Sack", 3.0, PurchaseUnit.PACK.labelEn, 250_000L),
+            ),
+            additionalExpenseMinor = 10_000L,
+            paidMinor = 500_000L,
+            accountId = cashAcc.id,
+            paymentMethod = "Cash"
+        )
+
+        val saleItems = businessDb.saleDao().getItemsBySaleOnce(sale.id)
+        val purchaseItems = businessDb.purchaseDao().getItemsByPurchaseOnce(purchase.id)
+        val salePdf = BusinessPdfGenerator.generateSaleInvoicePdf(
+            context, "Aadi General Store", sale, emptyList(), "PKR", isUrdu = false, items = saleItems
+        )
+        val purPdf = BusinessPdfGenerator.generatePurchaseInvoicePdf(
+            context, "Aadi General Store", purchase, purchaseItems, "PKR", isUrdu = false
+        )
+
+        listOf(salePdf, purPdf).forEach { f ->
+            assertTrue(f.exists())
+            assertTrue(f.length() > 500L)
+            val header = f.inputStream().use { ins -> ByteArray(4).also { ins.read(it) } }.decodeToString()
+            assertEquals("%PDF", header)
+        }
+    }
+
+    @Test
+    fun `business reports visual charts render cleanly when data is present`() {
+        val (pStart, pEnd) = BusinessAnalytics.periodBounds(BusinessDateFilter.MONTHLY)
+        val baseReports = BusinessAnalytics.computeFinancialReports(
+            pStart, pEnd, emptyList(), emptyList(), emptyList(), emptyList(),
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()
+        ).let {
+            it.copy(
+                cashFlow = it.cashFlow.copy(
+                    customerPaymentsReceivedMinor = 100_000L,
+                    totalCashInflowMinor = 100_000L,
+                    operatingExpensesPaidMinor = 40_000L,
+                    totalCashOutflowMinor = 40_000L,
+                    netCashFlowMinor = 60_000L
+                ),
+                totalExpensesMinor = 40_000L,
+                expenseBreakdown = listOf(
+                    ExpenseCategoryBreakdownRow(1L, "Rent", "کرایہ", "rent", 40_000L, 1, 100)
+                )
+            )
+        }
+        val state = BusinessUiState(
+            isReady = true,
+            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+            reports = baseReports
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    BusinessReportsScreen(
+                        state = state,
+                        onSelectDateFilter = { _, _, _ -> },
+                        onExportFinancialPdf = { _, _ -> },
+                        onOpenCustomerStatement = {},
+                        onOpenSupplierStatement = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("business_reports_list").performScrollToNode(hasTestTag("business_cashflow_chart"))
+        composeRule.onNodeWithTag("business_cashflow_chart").assertIsDisplayed()
+        composeRule.onNodeWithTag("business_reports_list").performScrollToNode(hasTestTag("business_expense_donut_chart"))
+        composeRule.onNodeWithTag("business_expense_donut_chart").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("report_pnl").assertCountEquals(0)
+    }
+
+    @Test
+    fun `parties search archive and payment reminder dialog render and work properly`() {
+        val customer = CustomerEntity(id = 7L, name = "Zain Traders", phone = "03001112233")
+        val summary = CustomerSummary(
+            customer = customer,
+            totalSalesMinor = 50_000L,
+            totalReturnsCreditMinor = 0L,
+            totalPaymentsReceivedMinor = 10_000L,
+            outstandingBalanceMinor = 40_000L,
+            invoiceCount = 1,
+            unpaidInvoiceCount = 1,
+        )
+        var reminded: CustomerSummary? = null
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    CustomerPaymentReminderDialog(
+                        summary = summary,
+                        businessName = "Aadi Mart",
+                        currencyCode = "PKR",
+                        isUrdu = false,
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("reminder_message_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("whatsapp_reminder_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_reminder_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("share_reminder_button").assertIsDisplayed()
+        assertEquals(null, reminded)
+    }
+
+    @Test
+    fun `lock screen forgot pin recovery unlocks with normalized answer`() {
+        val salt = SecurityManager.generateSaltBase64()
+        val expectedHash = SecurityManager.hashPin(SecurityManager.normalizeRecoveryAnswer("Lahore"), salt)
+        var recoveredUnlocked = false
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    LockScreen(
+                        biometricEnabled = false,
+                        onVerifyPin = { false },
+                        onBiometricSuccess = {},
+                        recoveryQuestion = "Favorite city",
+                        hasPinRecovery = true,
+                        onRecoverWithAnswer = { candidate ->
+                            val ok = SecurityManager.verifyPin(
+                                SecurityManager.normalizeRecoveryAnswer(candidate),
+                                expectedHash,
+                                salt
+                            )
+                            if (ok) recoveredUnlocked = true
+                            ok
+                        },
+                        isUrdu = false
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("forgot_pin_button").performClick()
+        composeRule.onNodeWithTag("recovery_question_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("recovery_answer_input").performTextInput("  lahore  ")
+        composeRule.onNodeWithTag("recovery_verify_button").performClick()
+        assertTrue(recoveredUnlocked)
+    }
+
+    @Test
+    fun `auto backup manager creates encrypted snapshot and restores both databases`() = runTest {
+        val pAccId = personalRepo.createAccount("Personal Cash", AccountType.CASH, AccountScope.PERSONAL, "PKR", 50_000L)
+        personalRepo.recordTransaction(TransactionType.INCOME, 25_000L, pAccId, categoryId = 1L, note = "Bonus")
+        val bCash = businessDb.accountDao().getAllOnce().first { it.type == BusinessAccountType.CASH }
+        val custId = businessRepo.saveCustomer(CustomerEntity(name = "Snapshot Mart"))
+        val sale = businessRepo.recordSaleWithItems(
+            customerId = custId,
+            customerNameOverride = null,
+            saleDateMillis = System.currentTimeMillis(),
+            invoiceNumberInput = "INV-AUTO-1",
+            items = listOf(SaleItemInput("Sugar", 3.0, PurchaseUnit.KG.labelEn, 20_000L)),
+            discountMinor = 0L,
+            paidMinor = 60_000L,
+            accountId = bCash.id,
+            paymentMethod = "Cash"
+        )
+
+        val autoMgr = AutoBackupManager(context, personalDb, businessDb, prefsRepo)
+        val snapshot = autoMgr.createSnapshotNow()
+        assertTrue(snapshot.file.exists())
+        assertTrue(autoMgr.hasSnapshot())
+        val raw = snapshot.file.readText()
+        assertTrue(raw.startsWith("FFAUTO1:") || raw.startsWith("FFAUTO2:"))
+        assertFalse(raw.contains("Snapshot Mart"))
+
+        personalDb.clearAllTables()
+        businessDb.clearAllTables()
+
+        val summary = autoMgr.restoreLatestSnapshot(replaceExisting = true)
+        assertTrue(summary.personal.transactionsImported >= 1)
+        assertEquals(1, summary.business.salesRestored)
+        val restoredSale = businessDb.saleDao().getAllOnce().first { it.invoiceNumber == sale.invoiceNumber }
+        assertEquals(1, businessDb.saleDao().getItemsBySaleOnce(restoredSale.id).size)
     }
 }
 

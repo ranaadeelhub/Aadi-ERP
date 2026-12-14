@@ -44,6 +44,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.i18n.LocalAppStrings
 import com.example.ui.theme.LocalFinanceColors
 
@@ -52,6 +62,10 @@ fun LockScreen(
     biometricEnabled: Boolean,
     onVerifyPin: (String) -> Boolean,
     onBiometricSuccess: () -> Unit,
+    recoveryQuestion: String = "",
+    hasPinRecovery: Boolean = false,
+    onRecoverWithAnswer: (String) -> Boolean = { false },
+    isUrdu: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
@@ -59,6 +73,9 @@ fun LockScreen(
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
+    var showRecoveryDialog by remember { mutableStateOf(false) }
+    var recoveryAnswer by remember { mutableStateOf("") }
+    var recoveryError by remember { mutableStateOf(false) }
 
     fun triggerBiometric() {
         val activity = context as? FragmentActivity ?: return
@@ -206,6 +223,110 @@ fun LockScreen(
                 Icon(Icons.Filled.Fingerprint, contentDescription = null)
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(strings.unlockWithBiometric)
+            }
+        }
+
+        if (hasPinRecovery) {
+            Spacer(modifier = Modifier.height(10.dp))
+            TextButton(
+                onClick = {
+                    recoveryAnswer = ""
+                    recoveryError = false
+                    showRecoveryDialog = true
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("forgot_pin_button")
+            ) {
+                Icon(Icons.Filled.LockReset, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(if (isUrdu) "پن بھول گئے؟" else "Forgot PIN?")
+            }
+        }
+    }
+
+    if (showRecoveryDialog && hasPinRecovery) {
+        Dialog(
+            onDismissRequest = { showRecoveryDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, fin.glassBorder),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isUrdu) "پن بحال کریں" else "Recover PIN Access",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isUrdu) "اپنے حفاظتی سوال کا جواب درج کریں:" else "Answer your saved security question:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = recoveryQuestion,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("recovery_question_text")
+                    )
+                    OutlinedTextField(
+                        value = recoveryAnswer,
+                        onValueChange = {
+                            recoveryAnswer = it
+                            recoveryError = false
+                        },
+                        label = { Text(if (isUrdu) "جواب" else "Your Answer") },
+                        singleLine = true,
+                        isError = recoveryError,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recovery_answer_input")
+                    )
+                    if (recoveryError) {
+                        Text(
+                            text = if (isUrdu) "جواب غلط ہے، دوبارہ کوشش کریں۔" else "Incorrect answer. Please try again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("recovery_error_text")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showRecoveryDialog = false }) {
+                            Text(strings.cancel)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = recoveryAnswer.trim().isNotEmpty(),
+                            onClick = {
+                                val ok = onRecoverWithAnswer(recoveryAnswer)
+                                if (ok) {
+                                    showRecoveryDialog = false
+                                } else {
+                                    recoveryError = true
+                                }
+                            },
+                            modifier = Modifier.testTag("recovery_verify_button")
+                        ) {
+                            Text(if (isUrdu) "تصدیق اور ان لاک" else "Verify & Reset PIN")
+                        }
+                    }
+                }
             }
         }
     }

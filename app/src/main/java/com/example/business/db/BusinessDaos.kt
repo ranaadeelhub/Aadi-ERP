@@ -56,6 +56,9 @@ interface CustomerDao {
 
     @Update
     suspend fun update(customer: CustomerEntity)
+
+    @Query("UPDATE customers SET isArchived = :archived WHERE id = :id")
+    suspend fun setArchived(id: Long, archived: Boolean)
 }
 
 @Dao
@@ -74,6 +77,9 @@ interface SupplierDao {
 
     @Update
     suspend fun update(supplier: SupplierEntity)
+
+    @Query("UPDATE suppliers SET isArchived = :archived WHERE id = :id")
+    suspend fun setArchived(id: Long, archived: Boolean)
 }
 
 @Dao
@@ -119,6 +125,21 @@ interface SaleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReturn(ret: SaleReturnEntity): Long
+
+    @Query("SELECT * FROM sale_items WHERE businessId = :businessId ORDER BY saleId DESC, sortOrder ASC, id ASC")
+    fun observeAllItems(businessId: Long = 1L): Flow<List<SaleItemEntity>>
+
+    @Query("SELECT * FROM sale_items WHERE businessId = :businessId ORDER BY saleId ASC, sortOrder ASC, id ASC")
+    suspend fun getAllItemsOnce(businessId: Long = 1L): List<SaleItemEntity>
+
+    @Query("SELECT * FROM sale_items WHERE saleId = :saleId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getItemsBySaleOnce(saleId: Long): List<SaleItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItems(items: List<SaleItemEntity>)
+
+    @Query("DELETE FROM sale_items WHERE saleId = :saleId")
+    suspend fun deleteItemsBySale(saleId: Long)
 }
 
 @Dao

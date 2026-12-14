@@ -487,4 +487,80 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithText("Going to: HBL Savings", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Rs. 4,000", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun `reports screen renders six month cashflow chart pdf export buttons and calendar navigation`() {
+        val now = System.currentTimeMillis()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    com.example.ui.screens.ReportsScreen(
+                        state = FinanceUiState(
+                            isReady = true,
+                            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+                            accounts = listOf(sampleAccount),
+                            accountBalances = mapOf(1L to 500_000L),
+                            categories = DefaultSeedData.allDefaultCategories,
+                            transactions = listOf(sampleTx.copy(id = 10L, timestamp = now)),
+                            monthlyExpenseMinor = 125_000L,
+                            monthlyIncomeMinor = 500_000L,
+                            totalBalanceMinor = 500_000L
+                        ),
+                        onSaveBudget = { _, _, _ -> },
+                        onDeleteBudget = {},
+                        onAddGoal = { _, _, _, _, _ -> },
+                        onContributeGoal = { _, _, _, _ -> },
+                        onDeleteGoal = {},
+                        onAddAssetLiability = { _, _, _, _, _ -> },
+                        onDeleteAssetLiability = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("reports_print_pdf_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("reports_share_pdf_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_six_month_cashflow_card"))
+        composeRule.onNodeWithTag("analytics_six_month_cashflow_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("analytics_list").performScrollToNode(hasTestTag("analytics_calendar_button"))
+        composeRule.onNodeWithTag("analytics_calendar_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reports_calendar_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_prev_month_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_next_month_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_prev_month_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("calendar_month_label").assertIsDisplayed()
+    }
+
+    @Test
+    fun `transactions screen export menu and accounts statement buttons are accessible`() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides EnglishStrings) {
+                FamilyFinanceTheme {
+                    com.example.ui.screens.TransactionsScreen(
+                        state = FinanceUiState(
+                            isReady = true,
+                            prefs = UserPreferences(onboardingCompleted = true, currencyCode = "PKR"),
+                            accounts = listOf(sampleAccount),
+                            categories = DefaultSeedData.allDefaultCategories,
+                            transactions = listOf(sampleTx)
+                        ),
+                        onEditTransaction = {},
+                        onOpenReceipt = {},
+                        onRestoreTransaction = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("tx_export_menu_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tx_export_pdf_item").assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_print_pdf_item").assertIsDisplayed()
+        composeRule.onNodeWithTag("tx_export_csv_item").assertIsDisplayed()
+    }
 }

@@ -2,12 +2,16 @@ package com.example.pdf
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -27,6 +31,7 @@ import com.example.data.db.CategoryEntity
 import com.example.data.db.FamilyMemberEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
+import com.example.data.repo.AccountLedgerSummary
 import com.example.data.repo.BalanceSnapshot
 import com.example.data.repo.FinanceAnalytics
 import com.example.data.repo.MemberStatementEntry
@@ -51,6 +56,7 @@ data class TransactionReceiptData(
     val currencyCode: String,
     val isUrdu: Boolean,
     val generatedAtMillis: Long = System.currentTimeMillis(),
+    val attachmentUri: String? = null,
 ) {
     companion object {
         fun buildReceiptNumber(tx: TransactionEntity): String {
@@ -59,6 +65,18 @@ data class TransactionReceiptData(
         }
     }
 }
+
+data class PersonalCategoryPdfRow(
+    val name: String,
+    val amountMinor: Long,
+    val shareRatio: Float,
+)
+
+data class PersonalAccountPdfRow(
+    val name: String,
+    val typeLabel: String,
+    val balanceMinor: Long,
+)
 
 object PdfReportGenerator {
     private const val PAGE_WIDTH = 595
@@ -302,10 +320,75 @@ object PdfReportGenerator {
         )
 
         doc.finishPage(page)
+
+        // Optional Page 2: Attached receipt photo
+        val attachedBitmap = loadScaledBitmap(context, data.attachmentUri, maxW = 1040, maxH = 1400)
+        if (attachedBitmap != null) {
+            val page2 = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 2).create())
+            val c2 = page2.canvas
+            c2.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+            c2.drawRoundRect(RectF(MARGIN_X, 32f, PAGE_WIDTH - MARGIN_X, 92f), 10f, 10f, headerFill)
+            c2.drawText("Aadi-ERP", MARGIN_X + 18f, 58f, brandPaint)
+            c2.drawText(
+                if (isUrdu) "منسلک رسید کی تصویر" else "ATTACHED RECEIPT PHOTOGRAPH",
+                MARGIN_X + 18f,
+                77f,
+                subtitlePaint
+            )
+            c2.drawText(data.receiptNumber, PAGE_WIDTH - MARGIN_X - 18f, 62f, rightHeaderPaint)
+
+            val availW = CONTENT_WIDTH - 16f
+            val availH = PAGE_HEIGHT - 170f
+            val scale = minOf(availW / attachedBitmap.width.toFloat(), availH / attachedBitmap.height.toFloat(), 1f)
+            val drawW = attachedBitmap.width * scale
+            val drawH = attachedBitmap.height * scale
+            val left = MARGIN_X + (CONTENT_WIDTH - drawW) / 2f
+            val top = 112f
+            c2.drawRoundRect(RectF(left - 4f, top - 4f, left + drawW + 4f, top + drawH + 4f), 8f, 8f, strokePaint)
+            c2.drawBitmap(
+                attachedBitmap,
+                Rect(0, 0, attachedBitmap.width, attachedBitmap.height),
+                RectF(left, top, left + drawW, top + drawH),
+                null
+            )
+            attachedBitmap.recycle()
+            c2.drawText(
+                "Aadi-ERP • ${data.receiptNumber}",
+                MARGIN_X,
+                PAGE_HEIGHT - 30f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9f; typeface = bodyFont }
+            )
+            doc.finishPage(page2)
+        }
+
         val outFile = File(pdfDir(context), "receipt_${data.receiptNumber}.pdf")
         FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
         doc.close()
         return outFile
+    }
+
+    private fun loadScaledBitmap(context: Context, uriString: String?, maxW: Int, maxH: Int): Bitmap? {
+        if (uriString.isNullOrBlank()) return null
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            fun openStream() = when {
+                uri.scheme == null || uri.scheme == "file" -> {
+                    val path = uri.path ?: uriString
+                    val file = File(path)
+                    if (file.exists()) FileInputStream(file) else null
+                }
+                else -> context.contentResolver.openInputStream(uri)
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > maxW || bounds.outHeight / sample > maxH) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+            openStream()?.use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull()
     }
 
     fun generateMemberStatementPdf(
@@ -504,6 +587,482 @@ object PdfReportGenerator {
         FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
         doc.close()
         return outFile
+    }
+
+    fun generatePersonalSummaryPdf(
+        context: Context,
+        periodLabel: String,
+        incomeMinor: Long,
+        expenseMinor: Long,
+        categoryRows: List<PersonalCategoryPdfRow>,
+        accountRows: List<PersonalAccountPdfRow>,
+        transactions: List<TransactionEntity>,
+        accountsById: Map<Long, AccountEntity>,
+        categoriesById: Map<Long, CategoryEntity>,
+        currencyCode: String,
+        isUrdu: Boolean,
+    ): File {
+        val doc = PdfDocument()
+        val bodyFont = loadTypeface(context, isUrdu, bold = false)
+        val boldFont = loadTypeface(context, isUrdu, bold = true)
+        val monoFont = loadMonoTypeface(context, bold = true)
+
+        val emerald = Color.rgb(15, 92, 77)
+        val slate900 = Color.rgb(15, 23, 42)
+        val slate600 = Color.rgb(71, 85, 105)
+        val borderGray = Color.rgb(220, 226, 232)
+        val tintSurface = Color.rgb(245, 248, 247)
+        val greenInk = Color.rgb(21, 128, 61)
+        val redInk = Color.rgb(185, 28, 28)
+
+        val bgWhite = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val headerFill = Paint().apply { color = emerald; style = Paint.Style.FILL }
+        val cardFill = Paint().apply { color = tintSurface; style = Paint.Style.FILL }
+        val strokePaint = Paint().apply { color = borderGray; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val barTrack = Paint().apply { color = Color.rgb(226, 232, 240); style = Paint.Style.FILL }
+        val barFill = Paint().apply { color = emerald; style = Paint.Style.FILL }
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+        var canvas = page.canvas
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+
+        var y = 30f
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 66f), 8f, 8f, headerFill)
+        canvas.drawText(
+            "Aadi-ERP",
+            MARGIN_X + 16f,
+            y + 28f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 18f; typeface = boldFont }
+        )
+        canvas.drawText(
+            if (isUrdu) "ذاتی و گھریلو مالیاتی رپورٹ" else "PERSONAL FINANCE FINANCIAL SUMMARY",
+            MARGIN_X + 16f,
+            y + 48f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255); textSize = 10f; typeface = bodyFont }
+        )
+        val rightHdr = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 9.5f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        canvas.drawText(periodLabel, PAGE_WIDTH - MARGIN_X - 16f, y + 28f, rightHdr)
+        canvas.drawText(DateFormatUtil.formatDate(System.currentTimeMillis(), isUrdu), PAGE_WIDTH - MARGIN_X - 16f, y + 46f, rightHdr)
+        y += 80f
+
+        val netMinor = incomeMinor - expenseMinor
+        val savingsRate = if (incomeMinor > 0L) ((netMinor * 100.0) / incomeMinor).toInt() else 0
+        val kpis = listOf(
+            Triple(if (isUrdu) "کل آمدنی" else "Total Income", MoneyFormat.format(incomeMinor, currencyCode), greenInk),
+            Triple(if (isUrdu) "کل اخراجات" else "Total Expenses", MoneyFormat.format(expenseMinor, currencyCode), redInk),
+            Triple(if (isUrdu) "خالص بچت" else "Net Cashflow", MoneyFormat.format(netMinor, currencyCode), if (netMinor >= 0L) emerald else redInk),
+            Triple(if (isUrdu) "بچت کی شرح" else "Savings Rate", "$savingsRate%", slate900),
+        )
+        val kpiW = (CONTENT_WIDTH - 24f) / 4f
+        kpis.forEachIndexed { idx, (lbl, v, col) ->
+            val cx = MARGIN_X + idx * (kpiW + 8f)
+            canvas.drawRoundRect(RectF(cx, y, cx + kpiW, y + 46f), 6f, 6f, cardFill)
+            canvas.drawRoundRect(RectF(cx, y, cx + kpiW, y + 46f), 6f, 6f, strokePaint)
+            canvas.drawText(lbl, cx + 8f, y + 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8f; typeface = bodyFont })
+            canvas.drawText(v, cx + 8f, y + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col; textSize = 10f; typeface = monoFont })
+        }
+        y += 62f
+
+        val secPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 11f; typeface = boldFont }
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9f; typeface = bodyFont }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8f; typeface = bodyFont }
+        val amtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+
+        fun footer(c: Canvas, p: Int) {
+            val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
+            c.drawLine(MARGIN_X, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 38f, strokePaint)
+            c.drawText("Aadi-ERP • Personal Finance Summary ($periodLabel)", MARGIN_X, PAGE_HEIGHT - 22f, fp)
+            c.drawText("Page $p", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 22f, fp.apply { textAlign = Paint.Align.RIGHT })
+        }
+
+        fun ensureSpace(needed: Float) {
+            if (y + needed > PAGE_HEIGHT - 48f) {
+                footer(canvas, pageNum)
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+                canvas = page.canvas
+                canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+                y = 32f
+            }
+        }
+
+        if (categoryRows.isNotEmpty()) {
+            canvas.drawText(if (isUrdu) "کیٹیگری کے مطابق خرچ" else "EXPENSE BY CATEGORY", MARGIN_X, y + 12f, secPaint)
+            y += 20f
+            for (row in categoryRows.take(12)) {
+                ensureSpace(26f)
+                val pct = (row.shareRatio * 100f).toInt()
+                canvas.drawText("${row.name} ($pct%)", MARGIN_X, y + 10f, cellPaint)
+                canvas.drawText(MoneyFormat.format(row.amountMinor, currencyCode), PAGE_WIDTH - MARGIN_X, y + 10f, amtPaint)
+                canvas.drawRoundRect(RectF(MARGIN_X, y + 14f, PAGE_WIDTH - MARGIN_X, y + 20f), 3f, 3f, barTrack)
+                val fillW = (CONTENT_WIDTH * row.shareRatio.coerceIn(0f, 1f)).coerceAtLeast(4f)
+                canvas.drawRoundRect(RectF(MARGIN_X, y + 14f, MARGIN_X + fillW, y + 20f), 3f, 3f, barFill)
+                y += 26f
+            }
+            y += 8f
+        }
+
+        if (accountRows.isNotEmpty()) {
+            ensureSpace(44f)
+            canvas.drawText(if (isUrdu) "کھاتوں کا بیلنس" else "ACCOUNT BALANCES", MARGIN_X, y + 12f, secPaint)
+            y += 20f
+            for (acc in accountRows) {
+                ensureSpace(22f)
+                canvas.drawText("${acc.name} (${acc.typeLabel})", MARGIN_X + 4f, y + 12f, cellPaint)
+                canvas.drawText(MoneyFormat.format(acc.balanceMinor, currencyCode), PAGE_WIDTH - MARGIN_X - 4f, y + 12f, amtPaint)
+                canvas.drawLine(MARGIN_X, y + 18f, PAGE_WIDTH - MARGIN_X, y + 18f, strokePaint)
+                y += 20f
+            }
+            y += 10f
+        }
+
+        ensureSpace(44f)
+        canvas.drawText(
+            if (isUrdu) "مدت کے لین دین (${transactions.size})" else "PERIOD TRANSACTIONS (${transactions.size})",
+            MARGIN_X,
+            y + 12f,
+            secPaint
+        )
+        y += 20f
+        val dateFmt = SimpleDateFormat("dd MMM yy", Locale.US)
+        for (tx in transactions.take(100)) {
+            ensureSpace(24f)
+            val accName = accountsById[tx.accountId]?.name ?: "#${tx.accountId}"
+            val catName = tx.categoryId?.let { categoriesById[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } }
+            val (tEn, tUr) = FinanceAnalytics.transactionTypeLabels(tx.type)
+            val title = tx.note.ifBlank { if (isUrdu) tUr else tEn }
+            val shortTitle = if (title.length > 42) title.take(39) + "..." else title
+            canvas.drawText(dateFmt.format(Date(tx.timestamp)), MARGIN_X + 2f, y + 11f, subPaint)
+            canvas.drawText(shortTitle, MARGIN_X + 64f, y + 11f, cellPaint)
+            canvas.drawText(listOfNotNull(catName, accName).joinToString(" • "), MARGIN_X + 64f, y + 20f, subPaint)
+            val amtColor = when (tx.type) {
+                TransactionType.INCOME, TransactionType.BALANCE_ADJUSTMENT, TransactionType.COMMITTEE_PAYOUT -> greenInk
+                TransactionType.EXPENSE, TransactionType.SAVINGS_CONTRIBUTION, TransactionType.COMMITTEE_CONTRIBUTION -> redInk
+                else -> slate900
+            }
+            canvas.drawText(
+                MoneyFormat.format(tx.amountMinor, currencyCode),
+                PAGE_WIDTH - MARGIN_X - 2f,
+                y + 13f,
+                Paint(amtPaint).apply { color = amtColor }
+            )
+            canvas.drawLine(MARGIN_X, y + 23f, PAGE_WIDTH - MARGIN_X, y + 23f, strokePaint)
+            y += 25f
+        }
+
+        footer(canvas, pageNum)
+        doc.finishPage(page)
+
+        val outFile = File(pdfDir(context), "personal_summary_${System.currentTimeMillis()}.pdf")
+        FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
+        doc.close()
+        return outFile
+    }
+
+    fun generateAccountStatementPdf(
+        context: Context,
+        account: AccountEntity,
+        summary: AccountLedgerSummary,
+        currencyCode: String,
+        isUrdu: Boolean,
+    ): File {
+        val doc = PdfDocument()
+        val bodyFont = loadTypeface(context, isUrdu, bold = false)
+        val boldFont = loadTypeface(context, isUrdu, bold = true)
+        val monoFont = loadMonoTypeface(context, bold = true)
+
+        val emerald = Color.rgb(15, 92, 77)
+        val slate900 = Color.rgb(15, 23, 42)
+        val slate600 = Color.rgb(71, 85, 105)
+        val borderGray = Color.rgb(220, 226, 232)
+        val tintSurface = Color.rgb(245, 248, 247)
+        val greenInk = Color.rgb(21, 128, 61)
+        val redInk = Color.rgb(185, 28, 28)
+
+        val bgWhite = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val headerFill = Paint().apply { color = emerald; style = Paint.Style.FILL }
+        val cardFill = Paint().apply { color = tintSurface; style = Paint.Style.FILL }
+        val strokePaint = Paint().apply { color = borderGray; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val tableHeaderFill = Paint().apply { color = Color.rgb(235, 241, 240); style = Paint.Style.FILL }
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+        var canvas = page.canvas
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+
+        var y = 30f
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 66f), 8f, 8f, headerFill)
+        canvas.drawText(
+            "Aadi-ERP",
+            MARGIN_X + 16f,
+            y + 28f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 18f; typeface = boldFont }
+        )
+        canvas.drawText(
+            if (isUrdu) "کھاتے کا مکمل اسٹیٹمنٹ" else "OFFICIAL ACCOUNT STATEMENT",
+            MARGIN_X + 16f,
+            y + 48f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255); textSize = 10f; typeface = bodyFont }
+        )
+        val rPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 9.5f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        canvas.drawText("ACC #${account.id}", PAGE_WIDTH - MARGIN_X - 16f, y + 28f, rPaint)
+        canvas.drawText(DateFormatUtil.formatDate(System.currentTimeMillis(), isUrdu), PAGE_WIDTH - MARGIN_X - 16f, y + 46f, rPaint)
+        y += 78f
+
+        val subtitle = buildString {
+            append(if (isUrdu) account.type.labelUr else account.type.labelEn)
+            if (account.bankName.isNotBlank()) append(" • ${account.bankName}")
+        }
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 48f), 8f, 8f, cardFill)
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 48f), 8f, 8f, strokePaint)
+        canvas.drawText(account.name, MARGIN_X + 14f, y + 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 12f; typeface = boldFont })
+        canvas.drawText(subtitle, MARGIN_X + 14f, y + 36f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9.5f; typeface = bodyFont })
+        y += 58f
+
+        val summaryBoxes = listOf(
+            (if (isUrdu) "ابتدائی بیلنس" else "Opening Balance") to MoneyFormat.format(account.openingBalanceMinor, currencyCode),
+            (if (isUrdu) "کل وصولی" else "Total Money In") to MoneyFormat.format(summary.totalInflowMinor, currencyCode),
+            (if (isUrdu) "کل ادائیگی" else "Total Money Out") to MoneyFormat.format(summary.totalOutflowMinor, currencyCode),
+            (if (isUrdu) "موجودہ بیلنس" else "Closing Balance") to MoneyFormat.format(summary.closingBalanceMinor, currencyCode),
+        )
+        val boxW = (CONTENT_WIDTH - 24f) / 4f
+        summaryBoxes.forEachIndexed { idx, (lbl, valStr) ->
+            val cx = MARGIN_X + idx * (boxW + 8f)
+            canvas.drawRoundRect(RectF(cx, y, cx + boxW, y + 42f), 6f, 6f, cardFill)
+            canvas.drawRoundRect(RectF(cx, y, cx + boxW, y + 42f), 6f, 6f, strokePaint)
+            canvas.drawText(lbl, cx + 6f, y + 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8f; typeface = bodyFont })
+            canvas.drawText(valStr, cx + 6f, y + 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 9.5f; typeface = monoFont })
+        }
+        y += 54f
+
+        fun drawHdr(atY: Float): Float {
+            canvas.drawRect(MARGIN_X, atY, PAGE_WIDTH - MARGIN_X, atY + 22f, tableHeaderFill)
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.5f; typeface = boldFont }
+            canvas.drawText("Date", MARGIN_X + 4f, atY + 14f, hp)
+            canvas.drawText("TX", MARGIN_X + 70f, atY + 14f, hp)
+            canvas.drawText("Description", MARGIN_X + 104f, atY + 14f, hp)
+            val hpR = Paint(hp).apply { textAlign = Paint.Align.RIGHT }
+            canvas.drawText("In", MARGIN_X + 382f, atY + 14f, hpR)
+            canvas.drawText("Out", MARGIN_X + 448f, atY + 14f, hpR)
+            canvas.drawText("Balance", PAGE_WIDTH - MARGIN_X - 4f, atY + 14f, hpR)
+            return atY + 24f
+        }
+
+        fun drawFtr(c: Canvas, p: Int) {
+            val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
+            c.drawLine(MARGIN_X, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 38f, strokePaint)
+            c.drawText("Aadi-ERP • Account Statement (${account.name})", MARGIN_X, PAGE_HEIGHT - 22f, fp)
+            c.drawText("Page $p", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 22f, fp.apply { textAlign = Paint.Align.RIGHT })
+        }
+
+        y = drawHdr(y)
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.3f; typeface = bodyFont }
+        val cellSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 7.5f; typeface = bodyFont }
+        val numInPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = greenInk; textSize = 8.3f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        val numOutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = redInk; textSize = 8.3f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        val numBalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.3f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        val dateOnlyFmt = SimpleDateFormat("dd MMM yy", Locale.US)
+
+        for (entry in summary.entries) {
+            if (y + 28f > PAGE_HEIGHT - 48f) {
+                drawFtr(canvas, pageNum)
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+                canvas = page.canvas
+                canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+                y = 32f
+                y = drawHdr(y)
+            }
+            canvas.drawText(dateOnlyFmt.format(Date(entry.transaction.timestamp)), MARGIN_X + 4f, y + 12f, cellPaint)
+            canvas.drawText("#${entry.transaction.id}", MARGIN_X + 70f, y + 12f, cellPaint)
+            val desc = if (entry.description.length > 36) entry.description.take(33) + "..." else entry.description
+            canvas.drawText(desc, MARGIN_X + 104f, y + 11f, cellPaint)
+            canvas.drawText(if (isUrdu) entry.typeLabelUr else entry.typeLabelEn, MARGIN_X + 104f, y + 20f, cellSubPaint)
+            canvas.drawText(if (entry.moneyInMinor > 0L) MoneyFormat.minorToEditString(entry.moneyInMinor) else "-", MARGIN_X + 382f, y + 14f, numInPaint)
+            canvas.drawText(if (entry.moneyOutMinor > 0L) MoneyFormat.minorToEditString(entry.moneyOutMinor) else "-", MARGIN_X + 448f, y + 14f, numOutPaint)
+            canvas.drawText(MoneyFormat.minorToEditString(entry.runningBalanceMinor), PAGE_WIDTH - MARGIN_X - 4f, y + 14f, numBalPaint)
+            canvas.drawLine(MARGIN_X, y + 24f, PAGE_WIDTH - MARGIN_X, y + 24f, strokePaint)
+            y += 26f
+        }
+
+        drawFtr(canvas, pageNum)
+        doc.finishPage(page)
+        val safeName = account.name.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "account" }
+        val outFile = File(pdfDir(context), "account_statement_${safeName}_${account.id}.pdf")
+        FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
+        doc.close()
+        return outFile
+    }
+
+    fun generateTransactionsLedgerPdf(
+        context: Context,
+        filterLabel: String,
+        transactions: List<TransactionEntity>,
+        accountsById: Map<Long, AccountEntity>,
+        categoriesById: Map<Long, CategoryEntity>,
+        membersById: Map<Long, FamilyMemberEntity>,
+        currencyCode: String,
+        isUrdu: Boolean,
+    ): File {
+        val doc = PdfDocument()
+        val bodyFont = loadTypeface(context, isUrdu, bold = false)
+        val boldFont = loadTypeface(context, isUrdu, bold = true)
+        val monoFont = loadMonoTypeface(context, bold = true)
+
+        val emerald = Color.rgb(15, 92, 77)
+        val slate900 = Color.rgb(15, 23, 42)
+        val slate600 = Color.rgb(71, 85, 105)
+        val borderGray = Color.rgb(220, 226, 232)
+        val greenInk = Color.rgb(21, 128, 61)
+        val redInk = Color.rgb(185, 28, 28)
+
+        val bgWhite = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val headerFill = Paint().apply { color = emerald; style = Paint.Style.FILL }
+        val strokePaint = Paint().apply { color = borderGray; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val tableHeaderFill = Paint().apply { color = Color.rgb(235, 241, 240); style = Paint.Style.FILL }
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+        var canvas = page.canvas
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+
+        var y = 30f
+        canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 60f), 8f, 8f, headerFill)
+        canvas.drawText("Aadi-ERP", MARGIN_X + 16f, y + 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 18f; typeface = boldFont })
+        canvas.drawText(
+            if (isUrdu) "لین دین کا مکمل ریکارڈ" else "TRANSACTIONS LEDGER ($filterLabel)",
+            MARGIN_X + 16f,
+            y + 46f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255); textSize = 10f; typeface = bodyFont }
+        )
+        canvas.drawText(
+            "${transactions.size} ${if (isUrdu) "اندراجات" else "entries"}",
+            PAGE_WIDTH - MARGIN_X - 16f,
+            y + 36f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+        )
+        y += 72f
+
+        fun drawHdr(atY: Float): Float {
+            canvas.drawRect(MARGIN_X, atY, PAGE_WIDTH - MARGIN_X, atY + 22f, tableHeaderFill)
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.5f; typeface = boldFont }
+            canvas.drawText("Date", MARGIN_X + 4f, atY + 14f, hp)
+            canvas.drawText("Account / Member", MARGIN_X + 74f, atY + 14f, hp)
+            canvas.drawText("Note / Category", MARGIN_X + 220f, atY + 14f, hp)
+            canvas.drawText("Amount", PAGE_WIDTH - MARGIN_X - 4f, atY + 14f, Paint(hp).apply { textAlign = Paint.Align.RIGHT })
+            return atY + 24f
+        }
+
+        fun drawFtr(c: Canvas, p: Int) {
+            val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
+            c.drawLine(MARGIN_X, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 38f, strokePaint)
+            c.drawText("Aadi-ERP • Personal Ledger Export", MARGIN_X, PAGE_HEIGHT - 22f, fp)
+            c.drawText("Page $p", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 22f, fp.apply { textAlign = Paint.Align.RIGHT })
+        }
+
+        y = drawHdr(y)
+        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate900; textSize = 8.3f; typeface = bodyFont }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 7.5f; typeface = bodyFont }
+        val dateOnlyFmt = SimpleDateFormat("dd MMM yy", Locale.US)
+
+        for (tx in transactions) {
+            if (y + 28f > PAGE_HEIGHT - 48f) {
+                drawFtr(canvas, pageNum)
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
+                canvas = page.canvas
+                canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
+                y = 32f
+                y = drawHdr(y)
+            }
+            val accName = accountsById[tx.accountId]?.name ?: "#${tx.accountId}"
+            val memName = tx.memberId?.let { membersById[it]?.name } ?: ""
+            val catName = tx.categoryId?.let { categoriesById[it]?.let { c -> if (isUrdu) c.nameUrdu else c.name } } ?: ""
+            val (tEn, tUr) = FinanceAnalytics.transactionTypeLabels(tx.type)
+            val noteText = tx.note.ifBlank { if (isUrdu) tUr else tEn }
+            val shortNote = if (noteText.length > 34) noteText.take(31) + "..." else noteText
+
+            canvas.drawText(dateOnlyFmt.format(Date(tx.timestamp)), MARGIN_X + 4f, y + 12f, cellPaint)
+            canvas.drawText(accName.take(22), MARGIN_X + 74f, y + 11f, cellPaint)
+            if (memName.isNotBlank()) canvas.drawText(memName.take(22), MARGIN_X + 74f, y + 20f, subPaint)
+            canvas.drawText(shortNote, MARGIN_X + 220f, y + 11f, cellPaint)
+            canvas.drawText(listOf(if (isUrdu) tUr else tEn, catName).filter { it.isNotBlank() }.joinToString(" • "), MARGIN_X + 220f, y + 20f, subPaint)
+            val amtColor = when (tx.type) {
+                TransactionType.INCOME, TransactionType.BALANCE_ADJUSTMENT, TransactionType.COMMITTEE_PAYOUT -> greenInk
+                TransactionType.EXPENSE, TransactionType.SAVINGS_CONTRIBUTION, TransactionType.COMMITTEE_CONTRIBUTION -> redInk
+                else -> slate900
+            }
+            canvas.drawText(
+                MoneyFormat.format(tx.amountMinor, currencyCode),
+                PAGE_WIDTH - MARGIN_X - 4f,
+                y + 14f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = amtColor; textSize = 8.5f; typeface = monoFont; textAlign = Paint.Align.RIGHT }
+            )
+            canvas.drawLine(MARGIN_X, y + 24f, PAGE_WIDTH - MARGIN_X, y + 24f, strokePaint)
+            y += 26f
+        }
+
+        drawFtr(canvas, pageNum)
+        doc.finishPage(page)
+        val outFile = File(pdfDir(context), "transactions_ledger_${System.currentTimeMillis()}.pdf")
+        FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
+        doc.close()
+        return outFile
+    }
+
+    fun generateTransactionsCsvFile(
+        context: Context,
+        transactions: List<TransactionEntity>,
+        accountsById: Map<Long, AccountEntity>,
+        categoriesById: Map<Long, CategoryEntity>,
+        membersById: Map<Long, FamilyMemberEntity>,
+        currencyCode: String,
+    ): File {
+        val sb = StringBuilder()
+        sb.appendLine("id,date,type,amount,currency,account,to_account,category,member,note")
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        fun esc(v: String): String = "\"${v.replace("\"", "\"\"")}\""
+        for (tx in transactions) {
+            val acc = accountsById[tx.accountId]?.name ?: ""
+            val toAcc = tx.toAccountId?.let { accountsById[it]?.name } ?: ""
+            val cat = tx.categoryId?.let { categoriesById[it]?.name } ?: ""
+            val mem = tx.memberId?.let { membersById[it]?.name } ?: ""
+            sb.appendLine(
+                listOf(
+                    tx.id.toString(),
+                    esc(isoFmt.format(Date(tx.timestamp))),
+                    tx.type.name,
+                    MoneyFormat.minorToEditString(tx.amountMinor),
+                    currencyCode,
+                    esc(acc),
+                    esc(toAcc),
+                    esc(cat),
+                    esc(mem),
+                    esc(tx.note),
+                ).joinToString(",")
+            )
+        }
+        val outFile = File(pdfDir(context), "transactions_ledger_${System.currentTimeMillis()}.csv")
+        outFile.writeText(sb.toString(), Charsets.UTF_8)
+        return outFile
+    }
+
+    fun shareCsvFile(context: Context, file: File, chooserTitle: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 
     fun sharePdfFile(context: Context, file: File, chooserTitle: String) {

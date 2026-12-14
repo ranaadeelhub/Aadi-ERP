@@ -18,6 +18,7 @@ import com.example.business.db.PurchaseEntity
 import com.example.business.db.PurchaseItemEntity
 import com.example.business.db.PurchaseUnit
 import com.example.business.db.SaleEntity
+import com.example.business.db.SaleItemEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.db.SupplierPaymentEntity
@@ -30,6 +31,13 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 data class PurchaseItemInput(
+    val productName: String,
+    val quantity: Double,
+    val unit: String = PurchaseUnit.PIECE.labelEn,
+    val unitPriceMinor: Long,
+)
+
+data class SaleItemInput(
     val productName: String,
     val quantity: Double,
     val unit: String = PurchaseUnit.PIECE.labelEn,
@@ -153,6 +161,14 @@ class BusinessRepository(private val db: BusinessDatabase) {
         id
     }
 
+    suspend fun setCustomerArchived(id: Long, archived: Boolean) {
+        db.customerDao().setArchived(id, archived)
+    }
+
+    suspend fun setSupplierArchived(id: Long, archived: Boolean) {
+        db.supplierDao().setArchived(id, archived)
+    }
+
     suspend fun addCustomCategory(name: String, type: BusinessCategoryType, iconKey: String = "custom"): Long {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "Category name cannot be empty" }
@@ -167,24 +183,40 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
     }
 
-    suspend fun recordSale(
+    suspend fun recordSaleWithItems(
         customerId: Long?,
         customerNameOverride: String?,
         saleDateMillis: Long,
         invoiceNumberInput: String?,
-        description: String,
-        quantity: Double,
-        unitPriceMinor: Long,
-        discountMinor: Long,
-        cogsMinor: Long,
-        paidMinor: Long,
-        accountId: Long?,
-        paymentMethod: String,
+        items: List<SaleItemInput>,
+        discountMinor: Long = 0L,
+        cogsMinor: Long = 0L,
+        paidMinor: Long = 0L,
+        accountId: Long? = null,
+        paymentMethod: String = "Cash",
+        receiptUri: String? = null,
+        description: String = "",
         note: String = "",
     ): SaleEntity = db.withTransaction {
-        require(quantity > 0.0) { "Quantity must be positive" }
-        require(unitPriceMinor >= 0L) { "Unit price cannot be negative" }
-        val gross = (quantity * unitPriceMinor.toDouble()).roundToLong()
+        require(items.isNotEmpty()) { "At least one product item is required" }
+        val normalizedItems = items.mapIndexed { idx, raw ->
+            val pName = raw.productName.trim()
+            require(pName.isNotEmpty()) { "Product name is required for row ${idx + 1}" }
+            require(raw.quantity > 0.0) { "Quantity must be positive for $pName" }
+            require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
+            val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
+            SaleItemEntity(
+                saleId = 0L,
+                productName = pName,
+                quantity = raw.quantity,
+                unit = raw.unit.trim().ifBlank { PurchaseUnit.PIECE.labelEn },
+                unitPriceMinor = raw.unitPriceMinor,
+                lineTotalMinor = lineTotal,
+                sortOrder = idx,
+            )
+        }
+
+        val gross = normalizedItems.sumOf { it.lineTotalMinor }
         val cleanDiscount = discountMinor.coerceIn(0L, gross)
         val total = (gross - cleanDiscount).coerceAtLeast(0L)
         val cleanPaid = paidMinor.coerceIn(0L, total)
@@ -202,26 +234,35 @@ class BusinessRepository(private val db: BusinessDatabase) {
             "INV-$ym-$seq"
         }
 
+        val autoDesc = buildSaleItemsSummary(normalizedItems)
+        val finalDesc = description.trim().ifBlank { autoDesc.ifBlank { "Sale $invoiceNo" } }
+        val firstItem = normalizedItems.first()
+        val totalQty = normalizedItems.sumOf { it.quantity }
+        val summaryUnitPrice = if (normalizedItems.size == 1) firstItem.unitPriceMinor else gross
+        val cleanReceipt = receiptUri?.takeIf { it.isNotBlank() }
+
         val sale = SaleEntity(
             invoiceNumber = invoiceNo,
             customerId = customerId,
             customerNameSnapshot = resolvedCustomerName,
             saleDateMillis = saleDateMillis,
-            description = description.trim().ifBlank { "Sale $invoiceNo" },
-            quantity = quantity,
-            unitPriceMinor = unitPriceMinor,
+            description = finalDesc,
+            quantity = totalQty,
+            unitPriceMinor = summaryUnitPrice,
             discountMinor = cleanDiscount,
             totalAmountMinor = total,
             cogsMinor = cleanCogs,
             paidMinor = cleanPaid,
             status = BusinessAnalytics.computeInvoiceStatus(total, cleanPaid),
             paymentMethod = paymentMethod.ifBlank { "Cash" },
+            receiptUri = cleanReceipt,
             note = note.trim(),
         )
         val saleId = db.saleDao().insert(sale)
         val savedSale = sale.copy(id = saleId)
 
-        // 1. Accrual Sale Invoice ledger row (for unified history & sales tracking)
+        db.saleDao().insertItems(normalizedItems.map { it.copy(saleId = saleId) })
+
         db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
                 timestamp = saleDateMillis,
@@ -236,12 +277,12 @@ class BusinessRepository(private val db: BusinessDatabase) {
                 debitMinor = total,
                 creditMinor = 0L,
                 cogsMinor = cleanCogs,
+                receiptUri = cleanReceipt,
                 reference = invoiceNo,
                 paymentMethod = savedSale.paymentMethod,
             )
         )
 
-        // 2. If any cash/bank payment was received at sale time, post payment & update cash/bank account
         if (cleanPaid > 0L) {
             val targetAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
             require(targetAccId != null) { "Payment account is required for paid amount" }
@@ -258,6 +299,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     amountMinor = cleanPaid,
                     debitMinor = 0L,
                     creditMinor = cleanPaid,
+                    receiptUri = cleanReceipt,
                     reference = invoiceNo,
                     paymentMethod = savedSale.paymentMethod,
                 )
@@ -284,11 +326,358 @@ class BusinessRepository(private val db: BusinessDatabase) {
                 entityType = "SALE",
                 entityId = saleId,
                 action = "CREATE",
-                summary = "Created $invoiceNo ($resolvedCustomerName): total=$total, paid=$cleanPaid",
+                summary = "Created $invoiceNo ($resolvedCustomerName): $autoDesc",
+                updatedValues = formatSaleAuditSnapshot(resolvedCustomerName, normalizedItems, total, cleanPaid, cleanReceipt != null),
                 newAmountMinor = total,
             )
         )
         savedSale
+    }
+
+    suspend fun recordSale(
+        customerId: Long?,
+        customerNameOverride: String?,
+        saleDateMillis: Long,
+        invoiceNumberInput: String?,
+        description: String,
+        quantity: Double,
+        unitPriceMinor: Long,
+        discountMinor: Long,
+        cogsMinor: Long,
+        paidMinor: Long,
+        accountId: Long?,
+        paymentMethod: String,
+        note: String = "",
+        receiptUri: String? = null,
+    ): SaleEntity = recordSaleWithItems(
+        customerId = customerId,
+        customerNameOverride = customerNameOverride,
+        saleDateMillis = saleDateMillis,
+        invoiceNumberInput = invoiceNumberInput,
+        items = listOf(
+            SaleItemInput(
+                productName = description.trim().ifBlank { "Sold Item" },
+                quantity = quantity,
+                unit = PurchaseUnit.PIECE.labelEn,
+                unitPriceMinor = unitPriceMinor,
+            )
+        ),
+        discountMinor = discountMinor,
+        cogsMinor = cogsMinor,
+        paidMinor = paidMinor,
+        accountId = accountId,
+        paymentMethod = paymentMethod,
+        receiptUri = receiptUri,
+        description = description,
+        note = note,
+    )
+
+    suspend fun editSaleWithItems(
+        saleId: Long,
+        customerId: Long?,
+        customerNameOverride: String?,
+        saleDateMillis: Long,
+        items: List<SaleItemInput>,
+        discountMinor: Long = 0L,
+        paidMinor: Long? = null,
+        accountId: Long? = null,
+        paymentMethod: String,
+        receiptUri: String?,
+        description: String,
+        note: String,
+        editReason: String,
+    ): SaleEntity = db.withTransaction {
+        val cleanReason = editReason.trim()
+        require(cleanReason.length >= 4) { "Edit reason is required (at least 4 characters)" }
+        val existing = db.saleDao().getById(saleId) ?: error("Sale not found")
+        require(!existing.isVoided) { "Cannot edit a deleted sale. Restore it first." }
+        require(items.isNotEmpty()) { "At least one product item is required" }
+
+        val oldItems = db.saleDao().getItemsBySaleOnce(saleId)
+        val oldSnapshot = if (oldItems.isNotEmpty()) {
+            formatSaleAuditSnapshot(existing.customerNameSnapshot, oldItems, existing.totalAmountMinor, existing.paidMinor, existing.receiptUri != null)
+        } else {
+            "${existing.customerNameSnapshot} | ${existing.description} | Total: ${MoneyFormat.minorToEditString(existing.totalAmountMinor)} | Paid: ${MoneyFormat.minorToEditString(existing.paidMinor)}"
+        }
+
+        val normalizedItems = items.mapIndexed { idx, raw ->
+            val pName = raw.productName.trim()
+            require(pName.isNotEmpty()) { "Product name is required for row ${idx + 1}" }
+            require(raw.quantity > 0.0) { "Quantity must be positive for $pName" }
+            require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
+            val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
+            SaleItemEntity(
+                saleId = saleId,
+                productName = pName,
+                quantity = raw.quantity,
+                unit = raw.unit.trim().ifBlank { PurchaseUnit.PIECE.labelEn },
+                unitPriceMinor = raw.unitPriceMinor,
+                lineTotalMinor = lineTotal,
+                sortOrder = idx,
+            )
+        }
+
+        val resolvedCustomerName = if (customerId != null) {
+            db.customerDao().getById(customerId)?.name ?: "Customer #$customerId"
+        } else {
+            customerNameOverride?.trim().orEmpty().ifBlank { "Walk-in Customer" }
+        }
+
+        val gross = normalizedItems.sumOf { it.lineTotalMinor }
+        val cleanDiscount = discountMinor.coerceIn(0L, gross)
+        val newTotal = (gross - cleanDiscount).coerceAtLeast(0L)
+        val targetPaid = (paidMinor ?: existing.paidMinor).coerceIn(0L, newTotal)
+        val autoDesc = buildSaleItemsSummary(normalizedItems)
+        val finalDesc = description.trim().ifBlank { autoDesc.ifBlank { existing.description } }
+        val firstItem = normalizedItems.first()
+        val totalQty = normalizedItems.sumOf { it.quantity }
+        val summaryUnitPrice = if (normalizedItems.size == 1) firstItem.unitPriceMinor else gross
+        val cleanReceipt = receiptUri?.takeIf { it.isNotBlank() }
+
+        db.saleDao().deleteItemsBySale(saleId)
+        db.saleDao().insertItems(normalizedItems)
+
+        val allLedger = db.ledgerDao().getAllOnce()
+        val invoiceLedger = allLedger.firstOrNull {
+            !it.isVoided && it.type == BusinessLedgerType.SALE_INVOICE && it.linkedSaleId == saleId
+        }
+        if (invoiceLedger != null) {
+            db.ledgerDao().update(
+                invoiceLedger.copy(
+                    timestamp = saleDateMillis,
+                    description = "${existing.invoiceNumber} • $finalDesc",
+                    partyType = if (customerId != null) BusinessPartyType.CUSTOMER else null,
+                    partyId = customerId,
+                    partyName = resolvedCustomerName,
+                    amountMinor = newTotal,
+                    debitMinor = newTotal,
+                    receiptUri = cleanReceipt,
+                    paymentMethod = paymentMethod.ifBlank { existing.paymentMethod },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+        }
+
+        if (paidMinor != null) {
+            val activePaymentLedgers = allLedger.filter {
+                !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == saleId
+            }
+            val activeCustPayments = db.partyPaymentDao().getAllCustomerPaymentsOnce()
+                .filter { !it.isVoided && it.saleId == saleId }
+
+            if (activePaymentLedgers.size == 1) {
+                val le = activePaymentLedgers.first()
+                val newAccId = accountId ?: le.accountId
+                if (targetPaid == 0L) {
+                    db.ledgerDao().update(le.copy(isVoided = true, updatedAt = System.currentTimeMillis()))
+                    activeCustPayments.firstOrNull { it.ledgerEntryId == le.id }?.let {
+                        db.partyPaymentDao().voidCustomerPayment(it.id)
+                    }
+                } else {
+                    db.ledgerDao().update(
+                        le.copy(
+                            timestamp = saleDateMillis,
+                            partyType = if (customerId != null) BusinessPartyType.CUSTOMER else null,
+                            partyId = customerId,
+                            partyName = resolvedCustomerName,
+                            accountId = newAccId,
+                            amountMinor = targetPaid,
+                            creditMinor = targetPaid,
+                            receiptUri = cleanReceipt,
+                            paymentMethod = paymentMethod.ifBlank { le.paymentMethod },
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    )
+                    val matchingCp = activeCustPayments.firstOrNull { it.ledgerEntryId == le.id }
+                    if (matchingCp != null) {
+                        if (customerId != null) {
+                            db.partyPaymentDao().insertCustomerPayment(
+                                matchingCp.copy(
+                                    customerId = customerId,
+                                    accountId = newAccId ?: matchingCp.accountId,
+                                    amountMinor = targetPaid,
+                                    paymentDateMillis = saleDateMillis,
+                                    paymentMethod = paymentMethod.ifBlank { matchingCp.paymentMethod },
+                                )
+                            )
+                        } else {
+                            db.partyPaymentDao().voidCustomerPayment(matchingCp.id)
+                        }
+                    } else if (customerId != null && newAccId != null) {
+                        db.partyPaymentDao().insertCustomerPayment(
+                            CustomerPaymentEntity(
+                                customerId = customerId,
+                                saleId = saleId,
+                                accountId = newAccId,
+                                amountMinor = targetPaid,
+                                paymentDateMillis = saleDateMillis,
+                                paymentMethod = paymentMethod.ifBlank { "Cash" },
+                                reference = existing.invoiceNumber,
+                                note = "Initial payment on ${existing.invoiceNumber}",
+                                ledgerEntryId = le.id,
+                            )
+                        )
+                    }
+                }
+            } else if (activePaymentLedgers.isEmpty() && targetPaid > 0L) {
+                val targetAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
+                if (targetAccId != null) {
+                    val ledgerId = db.ledgerDao().insert(
+                        BusinessLedgerEntryEntity(
+                            timestamp = saleDateMillis,
+                            type = BusinessLedgerType.CUSTOMER_PAYMENT,
+                            description = "Payment for ${existing.invoiceNumber}",
+                            partyType = if (customerId != null) BusinessPartyType.CUSTOMER else null,
+                            partyId = customerId,
+                            partyName = resolvedCustomerName,
+                            accountId = targetAccId,
+                            linkedSaleId = saleId,
+                            amountMinor = targetPaid,
+                            debitMinor = 0L,
+                            creditMinor = targetPaid,
+                            receiptUri = cleanReceipt,
+                            reference = existing.invoiceNumber,
+                            paymentMethod = paymentMethod.ifBlank { "Cash" },
+                        )
+                    )
+                    if (customerId != null) {
+                        db.partyPaymentDao().insertCustomerPayment(
+                            CustomerPaymentEntity(
+                                customerId = customerId,
+                                saleId = saleId,
+                                accountId = targetAccId,
+                                amountMinor = targetPaid,
+                                paymentDateMillis = saleDateMillis,
+                                paymentMethod = paymentMethod.ifBlank { "Cash" },
+                                reference = existing.invoiceNumber,
+                                note = "Payment updated on ${existing.invoiceNumber}",
+                                ledgerEntryId = ledgerId,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val recomputedPaid = db.ledgerDao().getAllOnce()
+            .filter { !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == saleId }
+            .sumOf { it.amountMinor }
+            .coerceAtMost(newTotal)
+
+        val updatedSale = existing.copy(
+            customerId = customerId,
+            customerNameSnapshot = resolvedCustomerName,
+            saleDateMillis = saleDateMillis,
+            description = finalDesc,
+            quantity = totalQty,
+            unitPriceMinor = summaryUnitPrice,
+            discountMinor = cleanDiscount,
+            totalAmountMinor = newTotal,
+            paidMinor = recomputedPaid,
+            status = BusinessAnalytics.computeInvoiceStatus(newTotal, recomputedPaid),
+            paymentMethod = paymentMethod.ifBlank { existing.paymentMethod },
+            receiptUri = cleanReceipt,
+            note = note.trim(),
+        )
+        db.saleDao().update(updatedSale)
+
+        val newSnapshot = formatSaleAuditSnapshot(resolvedCustomerName, normalizedItems, newTotal, recomputedPaid, cleanReceipt != null)
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                entityType = "SALE",
+                entityId = saleId,
+                action = "EDIT",
+                summary = "Edited ${existing.invoiceNumber} ($resolvedCustomerName)",
+                reason = cleanReason,
+                previousValues = oldSnapshot,
+                updatedValues = newSnapshot,
+                previousAmountMinor = existing.totalAmountMinor,
+                newAmountMinor = newTotal,
+            )
+        )
+        updatedSale
+    }
+
+    suspend fun deleteSale(saleId: Long, reason: String) = db.withTransaction {
+        val cleanReason = reason.trim()
+        require(cleanReason.length >= 4) { "Deletion reason must be at least 4 characters" }
+        val existing = db.saleDao().getById(saleId) ?: error("Sale not found")
+        if (existing.isVoided) return@withTransaction
+
+        val items = db.saleDao().getItemsBySaleOnce(saleId)
+        val oldSnapshot = if (items.isNotEmpty()) {
+            formatSaleAuditSnapshot(existing.customerNameSnapshot, items, existing.totalAmountMinor, existing.paidMinor, existing.receiptUri != null)
+        } else {
+            "${existing.customerNameSnapshot} | ${existing.description} | Total: ${MoneyFormat.minorToEditString(existing.totalAmountMinor)}"
+        }
+
+        db.saleDao().update(existing.copy(isVoided = true))
+
+        val now = System.currentTimeMillis()
+        db.ledgerDao().getAllOnce()
+            .filter { !it.isVoided && it.linkedSaleId == saleId && (it.type == BusinessLedgerType.SALE_INVOICE || it.type == BusinessLedgerType.CUSTOMER_PAYMENT) }
+            .forEach { entry ->
+                val marker = if (entry.type == BusinessLedgerType.SALE_INVOICE) " [VOID: $cleanReason]" else " [VOID: Sale deleted]"
+                db.ledgerDao().update(entry.copy(isVoided = true, description = "${entry.description}$marker", updatedAt = now))
+            }
+        db.partyPaymentDao().getAllCustomerPaymentsOnce()
+            .filter { !it.isVoided && it.saleId == saleId }
+            .forEach { db.partyPaymentDao().voidCustomerPayment(it.id) }
+
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                entityType = "SALE",
+                entityId = saleId,
+                action = "DELETE",
+                summary = "Deleted ${existing.invoiceNumber} (${existing.customerNameSnapshot})",
+                reason = cleanReason,
+                previousValues = oldSnapshot,
+                updatedValues = "Moved to recoverable audit history",
+                previousAmountMinor = existing.totalAmountMinor,
+                newAmountMinor = 0L,
+            )
+        )
+    }
+
+    suspend fun restoreDeletedSale(saleId: Long, reason: String = "Restored from Audit History") = db.withTransaction {
+        val existing = db.saleDao().getById(saleId) ?: error("Sale not found")
+        if (!existing.isVoided) return@withTransaction
+
+        db.saleDao().update(existing.copy(isVoided = false))
+
+        val now = System.currentTimeMillis()
+        val allLedger = db.ledgerDao().getAllOnce()
+        val restoredLedgerIds = mutableSetOf<Long>()
+        allLedger.filter { it.isVoided && it.linkedSaleId == saleId && (it.type == BusinessLedgerType.SALE_INVOICE || it.type == BusinessLedgerType.CUSTOMER_PAYMENT) }
+            .forEach { entry ->
+                val strippedDesc = entry.description
+                    .replace(Regex("""\s*\[VOID: [^\]]*\]$"""), "")
+                    .trim()
+                db.ledgerDao().update(entry.copy(isVoided = false, description = strippedDesc, updatedAt = now))
+                restoredLedgerIds.add(entry.id)
+            }
+
+        db.partyPaymentDao().getAllCustomerPaymentsOnce()
+            .filter { it.isVoided && it.saleId == saleId && (it.ledgerEntryId in restoredLedgerIds || it.ledgerEntryId == 0L) }
+            .forEach { pay ->
+                db.partyPaymentDao().insertCustomerPayment(pay.copy(isVoided = false))
+            }
+
+        recalculateSalePaidStatus(saleId)
+
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                entityType = "SALE",
+                entityId = saleId,
+                action = "RESTORE",
+                summary = "Restored ${existing.invoiceNumber} (${existing.customerNameSnapshot})",
+                reason = reason.trim().ifBlank { "Restored from Audit History" },
+                previousValues = "Deleted",
+                updatedValues = "Active (${MoneyFormat.minorToEditString(existing.totalAmountMinor)})",
+                previousAmountMinor = 0L,
+                newAmountMinor = existing.totalAmountMinor,
+            )
+        )
     }
 
     suspend fun recordCustomerPayment(
@@ -1249,6 +1638,10 @@ class BusinessRepository(private val db: BusinessDatabase) {
             deletePurchase(existing.linkedPurchaseId, cleanReason)
             return@withTransaction
         }
+        if (existing.type == BusinessLedgerType.SALE_INVOICE && existing.linkedSaleId != null) {
+            deleteSale(existing.linkedSaleId, cleanReason)
+            return@withTransaction
+        }
 
         val prevSnapshot = "${existing.description} • Amount: ${MoneyFormat.minorToEditString(existing.amountMinor)}"
 
@@ -1307,6 +1700,10 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         if (existing.type == BusinessLedgerType.PURCHASE_INVOICE && existing.linkedPurchaseId != null) {
             restoreDeletedPurchase(existing.linkedPurchaseId, reason)
+            return@withTransaction
+        }
+        if (existing.type == BusinessLedgerType.SALE_INVOICE && existing.linkedSaleId != null) {
+            restoreDeletedSale(existing.linkedSaleId, reason)
             return@withTransaction
         }
 
@@ -1400,6 +1797,17 @@ class BusinessRepository(private val db: BusinessDatabase) {
         }
     }
 
+    private fun buildSaleItemsSummary(items: List<SaleItemEntity>): String {
+        if (items.isEmpty()) return ""
+        val first = items.first()
+        val qtyLabel = trimQty(first.quantity)
+        return if (items.size == 1) {
+            "${first.productName} ($qtyLabel ${first.unit})"
+        } else {
+            "${first.productName} ($qtyLabel ${first.unit}) +${items.size - 1} items"
+        }
+    }
+
     private fun formatPurchaseAuditSnapshot(
         supplierName: String,
         items: List<PurchaseItemEntity>,
@@ -1412,6 +1820,20 @@ class BusinessRepository(private val db: BusinessDatabase) {
         } + if (items.size > 4) " +${items.size - 4} more" else ""
         val receiptTag = if (hasReceipt) " | Receipt attached" else ""
         return "Supplier: $supplierName | Items: $itemText | Total: ${MoneyFormat.minorToEditString(totalMinor)} | Paid: ${MoneyFormat.minorToEditString(paidMinor)}$receiptTag"
+    }
+
+    private fun formatSaleAuditSnapshot(
+        customerName: String,
+        items: List<SaleItemEntity>,
+        totalMinor: Long,
+        paidMinor: Long,
+        hasReceipt: Boolean,
+    ): String {
+        val itemText = items.take(4).joinToString(", ") {
+            "${it.productName} (${trimQty(it.quantity)} ${it.unit} x ${MoneyFormat.minorToEditString(it.unitPriceMinor)})"
+        } + if (items.size > 4) " +${items.size - 4} more" else ""
+        val receiptTag = if (hasReceipt) " | Receipt attached" else ""
+        return "Customer: $customerName | Items: $itemText | Total: ${MoneyFormat.minorToEditString(totalMinor)} | Paid: ${MoneyFormat.minorToEditString(paidMinor)}$receiptTag"
     }
 
     private fun trimQty(qty: Double): String {

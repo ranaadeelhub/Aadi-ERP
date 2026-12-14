@@ -72,6 +72,12 @@ interface CategoryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(categories: List<CategoryEntity>)
+
+    @Update
+    suspend fun update(category: CategoryEntity)
+
+    @Query("DELETE FROM categories WHERE id = :id AND isCustom = 1")
+    suspend fun deleteCustom(id: Long)
 }
 
 @Dao
@@ -194,6 +200,9 @@ interface Phase2Dao {
     @Update
     suspend fun updateLoan(loan: LoanEntity)
 
+    @Query("DELETE FROM loans WHERE id = :id")
+    suspend fun deleteLoanById(id: Long)
+
     @Query("SELECT * FROM loan_repayments ORDER BY timestamp DESC")
     fun observeRepayments(): Flow<List<LoanRepaymentEntity>>
 
@@ -238,6 +247,9 @@ interface Phase2Dao {
     @Update
     suspend fun updateInstallment(item: InstallmentEntity)
 
+    @Query("DELETE FROM installments WHERE id = :id")
+    suspend fun deleteInstallmentById(id: Long)
+
     // Committees
     @Query("SELECT * FROM committees ORDER BY id DESC")
     fun observeCommittees(): Flow<List<CommitteeEntity>>
@@ -253,6 +265,9 @@ interface Phase2Dao {
 
     @Update
     suspend fun updateCommittee(committee: CommitteeEntity)
+
+    @Query("DELETE FROM committees WHERE id = :id")
+    suspend fun deleteCommitteeById(id: Long)
 
     @Query("SELECT * FROM committee_payments ORDER BY timestamp DESC")
     fun observeCommitteePayments(): Flow<List<CommitteePaymentEntity>>
@@ -291,6 +306,9 @@ interface Phase2Dao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAssetLiability(item: AssetLiabilityEntity): Long
+
+    @Update
+    suspend fun updateAssetLiability(item: AssetLiabilityEntity)
 
     @Query("DELETE FROM assets_liabilities WHERE id = :id")
     suspend fun deleteAssetLiability(id: Long)

@@ -93,6 +93,7 @@ import com.example.data.prefs.AppSection
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
+import com.example.ui.BudgetAlertLevel
 import com.example.ui.FinanceUiState
 import com.example.ui.FinanceViewModel
 import com.example.ui.components.AadiGlassBackground
@@ -210,7 +211,11 @@ fun FamilyFinanceApp(
                     LockScreen(
                         biometricEnabled = state.prefs.biometricEnabled,
                         onVerifyPin = viewModel::verifyAndUnlockPin,
-                        onBiometricSuccess = viewModel::unlockWithBiometricSuccess
+                        onBiometricSuccess = viewModel::unlockWithBiometricSuccess,
+                        recoveryQuestion = state.prefs.pinRecoveryQuestion,
+                        hasPinRecovery = state.prefs.hasPinRecovery,
+                        onRecoverWithAnswer = viewModel::recoverAndResetPin,
+                        isUrdu = isUrdu,
                     )
                     return@AadiGlassBackground
                 }
@@ -463,7 +468,8 @@ private fun MainShell(
                             },
                             onOpenReceipt = { tx -> showReceiptForTx = tx },
                             onRestoreTransaction = viewModel::restoreTransaction,
-                            onBack = { showTransactionsScreen = false }
+                            onBack = { showTransactionsScreen = false },
+                            onMessage = viewModel::showMessage
                         )
                     } else {
                         when (currentTab) {
@@ -520,7 +526,12 @@ private fun MainShell(
                                 onDeleteAssetLiability = viewModel::deleteAssetLiability,
                                 initialTab = initialReportsTab,
                                 onBack = { currentTab = AppTab.HOME },
-                                onOpenTransactions = { showTransactionsScreen = true }
+                                onOpenTransactions = { showTransactionsScreen = true },
+                                onUpdateGoal = viewModel::updateSavingsGoal,
+                                onWithdrawGoal = viewModel::withdrawGoal,
+                                onUpdateAssetLiability = viewModel::updateAssetLiability,
+                                onOpenTransaction = { tx -> showReceiptForTx = tx },
+                                onMessage = viewModel::showMessage
                             )
 
                             AppTab.WALLET -> AccountsScreen(
@@ -535,7 +546,8 @@ private fun MainShell(
                                 },
                                 onOpenReceipt = { tx -> showReceiptForTx = tx },
                                 onOpenMoveMoney = { showMoneyMoveOutSheet = true },
-                                onBack = null
+                                onBack = null,
+                                onMessage = viewModel::showMessage
                             )
 
                             AppTab.SETTINGS -> SettingsScreen(
@@ -556,7 +568,11 @@ private fun MainShell(
                                 onAutoUpdateCheckChange = viewModel::setAutoUpdateCheckEnabled,
                                 onPrepareAutoImportUri = viewModel::prepareImportFromUriAuto,
                                 onOpenAccounts = { currentTab = AppTab.WALLET },
-                                onUpdateUserName = viewModel::setUserName
+                                onUpdateUserName = viewModel::setUserName,
+                                onSetupPinWithRecovery = viewModel::setupPinWithRecovery,
+                                onAutoBackupEnabledChange = viewModel::setAutoBackupEnabled,
+                                onRunAutoBackupNow = viewModel::runAutoBackupNow,
+                                onRestoreLatestAutoBackup = viewModel::restoreLatestAutoBackup,
                             )
                         }
                     }
@@ -575,6 +591,11 @@ private fun MainShell(
             onOpenBills = {
                 showNotificationsSheet = false
                 activeModuleSheet = ModuleSheetType.BILLS
+            },
+            onOpenBudgets = {
+                showNotificationsSheet = false
+                initialReportsTab = ReportsTab.BUDGETS
+                currentTab = AppTab.ANALYTICS
             },
             onDismiss = { showNotificationsSheet = false }
         )
@@ -629,7 +650,9 @@ private fun MainShell(
             initialCategoryId = initialCategoryIdForEntry,
             onDelete = viewModel::deleteTransaction,
             transactions = state.transactions,
-            splitsByTxId = state.splitsByTxId
+            splitsByTxId = state.splitsByTxId,
+            onUpdateCustomCategory = viewModel::updateCustomCategory,
+            onDeleteCustomCategory = viewModel::deleteCustomCategory
         )
     }
 
@@ -669,7 +692,17 @@ private fun MainShell(
                 activeModuleSheet = null
                 showReceiptForTx = tx
             },
-            onMessage = viewModel::showMessage
+            onMessage = viewModel::showMessage,
+            onUpdateLoan = viewModel::updateLoan,
+            onDeleteLoan = viewModel::deleteLoan,
+            onUpdateBill = viewModel::updateBill,
+            onUpdateInstallment = viewModel::updateInstallment,
+            onDeleteInstallment = viewModel::deleteInstallment,
+            onUpdateCommittee = viewModel::updateCommittee,
+            onDeleteCommittee = viewModel::deleteCommittee,
+            onAddRecurringWithDate = viewModel::addRecurringRule,
+            onUpdateRecurring = viewModel::updateRecurringRule,
+            onSetRecurringActive = viewModel::setRecurringRuleActive
         )
     }
 
@@ -839,6 +872,7 @@ private fun NotificationsCenterSheet(
     state: FinanceUiState,
     onOpenUpdateSheet: () -> Unit,
     onOpenBills: () -> Unit,
+    onOpenBudgets: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -846,6 +880,7 @@ private fun NotificationsCenterSheet(
     val fin = LocalFinanceColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val unpaidBills = state.bills.filter { !it.isPaid }
+    val budgetAlerts = state.budgetStatuses.filter { it.alertLevel != BudgetAlertLevel.NONE }
     val rel = state.updateState.availableRelease
 
     ModalBottomSheet(
@@ -916,7 +951,35 @@ private fun NotificationsCenterSheet(
                 }
             }
 
-            if (rel == null && unpaidBills.isEmpty()) {
+            if (budgetAlerts.isNotEmpty()) {
+                GlassCard(onClick = onOpenBudgets) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "${strings.budgetsTitle} (${budgetAlerts.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        budgetAlerts.take(4).forEach { bStatus ->
+                            val statusColor = if (bStatus.alertLevel == BudgetAlertLevel.OVER_100) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                fin.warning
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(bStatus.label, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${bStatus.percent}% (${MoneyFormat.format(bStatus.spentMinor, state.prefs.currencyCode)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (rel == null && unpaidBills.isEmpty() && budgetAlerts.isEmpty()) {
                 GlassCard(secondary = true) {
                     Text(
                         text = glassStr.noNotificationsHint,

@@ -37,8 +37,19 @@ data class UserPreferences(
     val snoozeUntilMillis: Long = 0L,
     val lastNotifiedUpdateTag: String? = null,
     val hideBalances: Boolean = false,
+    val pinRecoveryQuestion: String = "",
+    val pinRecoveryAnswerHash: String? = null,
+    val pinRecoveryAnswerSalt: String? = null,
+    val autoBackupEnabled: Boolean = true,
+    val lastAutoBackupAtMillis: Long = 0L,
+    val lastAutoBackupError: String = "",
 ) {
     val isPinEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
+    val hasPinRecovery: Boolean
+        get() = isPinEnabled &&
+            pinRecoveryQuestion.isNotBlank() &&
+            !pinRecoveryAnswerHash.isNullOrBlank() &&
+            !pinRecoveryAnswerSalt.isNullOrBlank()
 }
 
 class UserPreferencesRepository(private val context: Context) {
@@ -61,6 +72,12 @@ class UserPreferencesRepository(private val context: Context) {
         val SNOOZE_UNTIL_AT = longPreferencesKey("snooze_until_at")
         val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
         val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
+        val PIN_RECOVERY_QUESTION = stringPreferencesKey("pin_recovery_question")
+        val PIN_RECOVERY_HASH = stringPreferencesKey("pin_recovery_hash")
+        val PIN_RECOVERY_SALT = stringPreferencesKey("pin_recovery_salt")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
+        val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -86,6 +103,12 @@ class UserPreferencesRepository(private val context: Context) {
             snoozeUntilMillis = prefs[Keys.SNOOZE_UNTIL_AT] ?: 0L,
             lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG],
             hideBalances = prefs[Keys.HIDE_BALANCES] ?: false,
+            pinRecoveryQuestion = prefs[Keys.PIN_RECOVERY_QUESTION] ?: "",
+            pinRecoveryAnswerHash = prefs[Keys.PIN_RECOVERY_HASH],
+            pinRecoveryAnswerSalt = prefs[Keys.PIN_RECOVERY_SALT],
+            autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: true,
+            lastAutoBackupAtMillis = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
+            lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR] ?: "",
         )
     }
 
@@ -127,11 +150,41 @@ class UserPreferencesRepository(private val context: Context) {
             if (hash == null || salt == null) {
                 prefs.remove(Keys.PIN_HASH)
                 prefs.remove(Keys.PIN_SALT)
+                prefs.remove(Keys.PIN_RECOVERY_QUESTION)
+                prefs.remove(Keys.PIN_RECOVERY_HASH)
+                prefs.remove(Keys.PIN_RECOVERY_SALT)
                 prefs[Keys.BIOMETRIC_ENABLED] = false
             } else {
                 prefs[Keys.PIN_HASH] = hash
                 prefs[Keys.PIN_SALT] = salt
             }
+        }
+    }
+
+    suspend fun setPinRecovery(question: String?, hash: String?, salt: String?) {
+        context.dataStore.edit { prefs ->
+            if (question.isNullOrBlank() || hash.isNullOrBlank() || salt.isNullOrBlank()) {
+                prefs.remove(Keys.PIN_RECOVERY_QUESTION)
+                prefs.remove(Keys.PIN_RECOVERY_HASH)
+                prefs.remove(Keys.PIN_RECOVERY_SALT)
+            } else {
+                prefs[Keys.PIN_RECOVERY_QUESTION] = question.trim()
+                prefs[Keys.PIN_RECOVERY_HASH] = hash
+                prefs[Keys.PIN_RECOVERY_SALT] = salt
+            }
+        }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
+    }
+
+    suspend fun recordAutoBackupResult(atMillis: Long, error: String = "") {
+        context.dataStore.edit { prefs ->
+            if (atMillis > 0L) {
+                prefs[Keys.LAST_AUTO_BACKUP_AT] = atMillis
+            }
+            prefs[Keys.LAST_AUTO_BACKUP_ERROR] = error
         }
     }
 

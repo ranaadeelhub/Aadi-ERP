@@ -164,7 +164,11 @@ fun BusinessDashboardScreen(
                         },
                         modifier = Modifier.testTag("business_edit_name_button")
                     ) {
-                        Icon(Icons.Outlined.Edit, contentDescription = "Edit business name", tint = MaterialTheme.colorScheme.primary)
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = if (isUrdu) "کاروبار کا نام تبدیل کریں" else "Edit business name",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -457,7 +461,11 @@ fun BusinessDashboardScreen(
                 item {
                     EmptyStateCard(
                         title = bStr.noEntriesYet,
-                        subtitle = "Create a Sale, Purchase, Expense or Receipt above to start your Business ledger.",
+                        subtitle = if (isUrdu) {
+                            "اپنا کاروباری کھاتہ شروع کرنے کے لیے اوپر سے فروخت، خریداری، خرچ یا وصولی درج کریں۔"
+                        } else {
+                            "Create a Sale, Purchase, Expense or Receipt above to start your Business ledger."
+                        },
                         icon = Icons.AutoMirrored.Outlined.ReceiptLong
                     )
                 }
@@ -526,12 +534,12 @@ fun BusinessDashboardScreen(
     if (showEditNameDialog) {
         AlertDialog(
             onDismissRequest = { showEditNameDialog = false },
-            title = { Text("Business Name") },
+            title = { Text(if (isUrdu) "کاروبار کا نام" else "Business Name") },
             text = {
                 OutlinedTextField(
                     value = editedName,
                     onValueChange = { editedName = it },
-                    label = { Text("Shop / Business Name") },
+                    label = { Text(if (isUrdu) "دکان / کاروبار کا نام" else "Shop / Business Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

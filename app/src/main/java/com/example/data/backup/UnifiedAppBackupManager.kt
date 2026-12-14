@@ -44,7 +44,7 @@ class UnifiedAppBackupManager(
 
         val root = JSONObject()
         root.put("backupScope", "UNIFIED_AADI_ERP")
-        root.put("schemaVersion", 2)
+        root.put("schemaVersion", 3)
         root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
@@ -62,6 +62,9 @@ class UnifiedAppBackupManager(
 
         // Embed all unique receipt/attachment files referenced across Personal and Business
         val candidateUris = linkedSetOf<String>()
+        businessDb.saleDao().getAllOnce().mapNotNull { it.receiptUri }.forEach {
+            if (it.isNotBlank()) candidateUris.add(it)
+        }
         businessDb.purchaseDao().getAllOnce().mapNotNull { it.receiptUri }.forEach {
             if (it.isNotBlank()) candidateUris.add(it)
         }
