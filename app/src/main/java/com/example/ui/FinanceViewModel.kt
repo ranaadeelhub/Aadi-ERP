@@ -54,6 +54,7 @@ import com.example.ui.theme.AppIconManager
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.CustomThemeConfig
+import com.example.ui.theme.LedgerDesignConfig
 import com.example.ui.theme.ThemeMode
 import com.example.updater.ApkDownloadAndVerifyManager
 import com.example.updater.AppUpdateUiState
@@ -581,6 +582,20 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setLedgerDesign(config: LedgerDesignConfig) {
+        viewModelScope.launch {
+            prefsRepo.setLedgerDesign(config)
+            showMessage("Ledger design applied")
+        }
+    }
+
+    fun resetLedgerDesign() {
+        viewModelScope.launch {
+            prefsRepo.resetLedgerDesign()
+            showMessage("Ledger design reset to default")
+        }
+    }
+
     fun applyAppIcon(icon: BatvioAppIcon) {
         viewModelScope.launch {
             val applied = AppIconManager.applyLauncherIcon(getApplication(), icon)
@@ -859,6 +874,19 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.softDeleteTransaction(tx)
             showMessage("Moved to trash")
+        }
+    }
+
+    fun deleteTransactionWithReason(tx: TransactionEntity, reason: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching {
+                repo.softDeleteTransactionWithReason(tx, reason)
+            }.onSuccess {
+                showMessage("Transaction deleted & recorded in audit log")
+                onDeleted()
+            }.onFailure { e ->
+                showMessage(e.message ?: "Could not delete transaction")
+            }
         }
     }
 

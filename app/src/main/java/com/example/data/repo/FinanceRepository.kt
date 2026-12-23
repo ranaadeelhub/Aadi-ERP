@@ -521,15 +521,28 @@ class FinanceRepository(private val db: AppDatabase) {
     }
 
     suspend fun softDeleteTransaction(tx: TransactionEntity) {
+        softDeleteTransactionWithReason(tx, reason = "Moved to trash")
+    }
+
+    suspend fun softDeleteTransactionWithReason(tx: TransactionEntity, reason: String) {
+        val cleanReason = reason.trim()
+        require(cleanReason.length >= 3) { "A valid deletion reason is required." }
         db.withTransaction {
-            txDao.softDelete(tx.id, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            txDao.softDelete(tx.id, now)
+            val refText = buildString {
+                append("#TX-${tx.id}")
+                if (tx.reference.isNotBlank()) append(" (Ref: ${tx.reference})")
+                if (tx.transferReference.isNotBlank()) append(" (Transfer: ${tx.transferReference})")
+            }
             txDao.insertAudit(
                 TransactionAuditEntity(
                     transactionId = tx.id,
                     action = "SOFT_DELETE",
-                    summary = "Deleted ${tx.type.name}: ${tx.note}",
+                    summary = "Deleted $refText • ${tx.type.name}: ${tx.note} • Reason: $cleanReason",
                     previousAmountMinor = tx.amountMinor,
-                    newAmountMinor = 0L
+                    newAmountMinor = 0L,
+                    timestamp = now,
                 )
             )
         }

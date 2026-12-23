@@ -35,17 +35,21 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.ElectricBolt
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Handshake
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.LocalGasStation
+import androidx.compose.material.icons.outlined.MedicalServices
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -116,7 +120,7 @@ private data class QuickCategoryShortcut(
     val isSavings: Boolean = false,
 )
 
-private const val MASKED_AMOUNT = "••••••"
+private const val MASKED_AMOUNT = "••••••••"
 
 @Composable
 fun HomeDashboardScreen(
@@ -136,6 +140,8 @@ fun HomeDashboardScreen(
     onOpenBudgets: () -> Unit = onOpenSavings,
     onOpenNotifications: () -> Unit = onOpenUpdateSheet,
     onOpenAssistant: () -> Unit = {},
+    onOpenCategoryLedger: (CategoryEntity) -> Unit = { cat -> onQuickCategoryExpense(cat.id) },
+    onOpenReceipt: (TransactionEntity) -> Unit = onEditTransaction,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -235,20 +241,32 @@ fun HomeDashboardScreen(
             findCat("food", "Food").let { cat ->
                 QuickCategoryShortcut("food", cat?.name ?: "Food", cat?.nameUrdu ?: "کھانا پینا", Icons.Outlined.Restaurant, cat?.id)
             },
-            findCat("gas", "Fuel").let { cat ->
-                QuickCategoryShortcut("fuel", cat?.name ?: "Petrol", cat?.nameUrdu ?: "پیٹرول", Icons.Outlined.LocalGasStation, cat?.id)
-            },
-            findCat("bolt", "Electricity").let { cat ->
-                QuickCategoryShortcut("electricity", cat?.name ?: "Electricity", cat?.nameUrdu ?: "بجلی بل", Icons.Outlined.ElectricBolt, cat?.id)
-            },
-            findCat("fire", "Gas").let { cat ->
-                QuickCategoryShortcut("gas_bill", cat?.name ?: "Gas Bill", cat?.nameUrdu ?: "گیس بل", Icons.Outlined.LocalFireDepartment, cat?.id)
-            },
             findCat("cart", "Grocery").let { cat ->
                 QuickCategoryShortcut("grocery", cat?.name ?: "Grocery", cat?.nameUrdu ?: "راشن", Icons.Outlined.ShoppingCart, cat?.id)
             },
             findCat("bag", "Shopping").let { cat ->
                 QuickCategoryShortcut("shopping", cat?.name ?: "Shopping", cat?.nameUrdu ?: "خریداری", Icons.Outlined.ShoppingBag, cat?.id)
+            },
+            findCat("bus", "Transportation").let { cat ->
+                QuickCategoryShortcut("transport", cat?.name ?: "Transport", cat?.nameUrdu ?: "ٹرانسپورٹ", Icons.Outlined.DirectionsBus, cat?.id)
+            },
+            findCat("gas", "Fuel").let { cat ->
+                QuickCategoryShortcut("fuel", cat?.name ?: "Fuel", cat?.nameUrdu ?: "پیٹرول", Icons.Outlined.LocalGasStation, cat?.id)
+            },
+            findCat("bolt", "Electricity").let { cat ->
+                QuickCategoryShortcut("electricity", cat?.name ?: "Electricity", cat?.nameUrdu ?: "بجلی بل", Icons.Outlined.ElectricBolt, cat?.id)
+            },
+            findCat("medical", "Medical").let { cat ->
+                QuickCategoryShortcut("medical", cat?.name ?: "Medical", cat?.nameUrdu ?: "علاج / دوائی", Icons.Outlined.MedicalServices, cat?.id)
+            },
+            findCat("school", "Education").let { cat ->
+                QuickCategoryShortcut("education", cat?.name ?: "Education", cat?.nameUrdu ?: "تعلیم / فیس", Icons.Outlined.School, cat?.id)
+            },
+            findCat("fire", "Gas").let { cat ->
+                QuickCategoryShortcut("gas_bill", cat?.name ?: "Gas Bill", cat?.nameUrdu ?: "گیس بل", Icons.Outlined.LocalFireDepartment, cat?.id)
+            },
+            findCat("other", "Other").let { cat ->
+                QuickCategoryShortcut("other", cat?.name ?: "Other", cat?.nameUrdu ?: "دیگر اخراجات", Icons.Outlined.Category, cat?.id)
             },
             QuickCategoryShortcut("bills", "Bills", "بلز", Icons.AutoMirrored.Outlined.ReceiptLong, isBills = true),
             QuickCategoryShortcut("savings", strings.redesign.savingsLabel, strings.redesign.savingsLabel, Icons.Outlined.Savings, isSavings = true)
@@ -598,14 +616,14 @@ fun HomeDashboardScreen(
                                     IconButton(
                                         onClick = { onToggleHideBalances(!hideBalances) },
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(48.dp)
                                             .testTag("dashboard_toggle_balance_visibility")
                                     ) {
                                         Icon(
                                             imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                             contentDescription = if (hideBalances) strings.redesign.showBalance else strings.redesign.hideBalance,
-                                            tint = Color.White.copy(alpha = 0.90f),
-                                            modifier = Modifier.size(18.dp)
+                                            tint = Color.White.copy(alpha = 0.92f),
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
@@ -628,69 +646,73 @@ fun HomeDashboardScreen(
 
                             Spacer(modifier = Modifier.height(6.dp))
 
+                            val formattedBalance = remember(state.totalBalanceMinor, currency) {
+                                MoneyFormat.format(state.totalBalanceMinor, currency)
+                            }
+                            val balanceFontSp = remember(formattedBalance) {
+                                when {
+                                    formattedBalance.length <= 12 -> 31f
+                                    formattedBalance.length <= 15 -> 26f
+                                    formattedBalance.length <= 18 -> 22f
+                                    formattedBalance.length <= 22 -> 19f
+                                    else -> 16f
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Box(modifier = Modifier.weight(1f)) {
                                     if (hideBalances) {
                                         Text(
                                             text = MASKED_AMOUNT,
-                                            style = MaterialTheme.typography.displaySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            modifier = Modifier.testTag("dashboard_total_balance")
-                                        )
-                                    } else {
-                                        AmountText(
-                                            amountMinor = state.totalBalanceMinor,
-                                            currencyCode = currency,
                                             style = MaterialTheme.typography.displaySmall.copy(
-                                                fontSize = 31.sp,
+                                                fontSize = 30.sp,
+                                                letterSpacing = 2.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.testTag("dashboard_total_balance")
+                                        )
+                                    } else {
+                                        Text(
+                                            text = formattedBalance,
+                                            style = MaterialTheme.typography.displaySmall.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontSize = balanceFontSp.sp,
+                                                lineHeight = (balanceFontSp + 6f).sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 2,
+                                            softWrap = true,
                                             modifier = Modifier.testTag("dashboard_total_balance")
                                         )
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
 
                                 // Frosted glass wallet emblem on blue gradient
-                                Box(
-                                    modifier = Modifier.size(56.dp),
-                                    contentAlignment = Alignment.Center
+                                Surface(
+                                    onClick = onOpenAccounts,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)),
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .background(
-                                                Brush.radialGradient(
-                                                    listOf(
-                                                        Color.White.copy(alpha = 0.28f),
-                                                        Color.Transparent
-                                                    )
-                                                ),
-                                                CircleShape
-                                            )
-                                    )
-                                    Surface(
-                                        onClick = onOpenAccounts,
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color.White.copy(alpha = 0.20f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)),
-                                        modifier = Modifier.size(46.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.AccountBalanceWallet,
-                                                contentDescription = glassStr.walletTitle,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(23.dp)
-                                            )
-                                        }
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AccountBalanceWallet,
+                                            contentDescription = glassStr.walletTitle,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(23.dp)
+                                        )
                                     }
                                 }
                             }
@@ -788,7 +810,7 @@ fun HomeDashboardScreen(
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(state.monthlyIncomeMinor, currency),
+                            text = MoneyFormat.format(state.monthlyIncomeMinor, currency),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = InterFontFamily,
                                 fontFeatureSettings = "tnum",
@@ -835,7 +857,7 @@ fun HomeDashboardScreen(
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(state.monthlyExpenseMinor, currency),
+                            text = MoneyFormat.format(state.monthlyExpenseMinor, currency),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = InterFontFamily,
                                 fontFeatureSettings = "tnum",
@@ -945,12 +967,12 @@ fun HomeDashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${strings.spent}: ${if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(budgetSummary.spentMinor, currency)}",
+                                text = "${strings.spent}: ${MoneyFormat.format(budgetSummary.spentMinor, currency)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "${strings.remaining}: ${if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(budgetSummary.remainingMinor, currency)}",
+                                text = "${strings.remaining}: ${MoneyFormat.format(budgetSummary.remainingMinor, currency)}",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (budgetSummary.remainingMinor < 0) finColors.expense else finColors.income
                             )
@@ -1059,7 +1081,11 @@ fun HomeDashboardScreen(
                                     when {
                                         shortcut.isBills -> onOpenModule(ModuleSheetType.BILLS)
                                         shortcut.isSavings -> onOpenSavings()
-                                        shortcut.categoryId != null -> onQuickCategoryExpense(shortcut.categoryId)
+                                        shortcut.categoryId != null -> {
+                                            val cat = catMap[shortcut.categoryId]
+                                            if (cat != null) onOpenCategoryLedger(cat)
+                                            else onQuickCategoryExpense(shortcut.categoryId)
+                                        }
                                         else -> onQuickAction(TransactionType.EXPENSE)
                                     }
                                 },
@@ -1123,7 +1149,7 @@ fun HomeDashboardScreen(
                                 member = tx.memberId?.let { memberMap[it] },
                                 hasAttachment = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true,
                                 hasSplits = state.splitsByTxId[tx.id]?.isNotEmpty() == true,
-                                onClick = { onEditTransaction(tx) },
+                                onClick = { onOpenReceipt(tx) },
                                 wrapInGlassCard = false
                             )
                             if (idx < recentList.lastIndex) {

@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -88,10 +89,14 @@ import com.example.data.db.RecurrenceFrequency
 import com.example.data.db.RecurringRuleEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
+import com.example.data.repo.FinanceAnalytics
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.PersonalUpgradeStrings
 import com.example.ui.FinanceUiState
 import com.example.ui.components.AmountText
+import com.example.ui.components.FamilyMemberAvatar
+import com.example.ui.components.FamilyRelationType
+import com.example.ui.components.FamilyRelationshipPicker
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
@@ -268,63 +273,188 @@ private fun FamilyMembersSection(
     Spacer(Modifier.height(10.dp))
 
     if (!showDeletedTab) {
-        LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val finColors = LocalFinanceColors.current
+        val allSplits = remember(state.splitsByTxId) { state.splitsByTxId.values.flatten() }
+        LazyColumn(modifier = Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(state.members, key = { it.id }) { m ->
-                val spent = state.memberMonthlySpending[m.id] ?: 0L
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (m.photoUri != null) {
-                            AsyncImage(
-                                model = m.photoUri,
-                                contentDescription = m.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(44.dp).clip(CircleShape)
-                            )
-                        } else {
-                            Surface(modifier = Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                                Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.padding(10.dp))
+                val relation = remember(m.relationship) { FamilyRelationType.fromRelationship(m.relationship) }
+                val memberReport = remember(m.id, state.accounts, state.transactions, allSplits, state.loans) {
+                    FinanceAnalytics.computeMemberStatement(
+                        member = m,
+                        startMillis = null,
+                        endMillis = null,
+                        accounts = state.accounts,
+                        transactions = state.transactions,
+                        splits = allSplits,
+                        loans = state.loans
+                    )
+                }
+                val givenMinor = memberReport.totalPaidMinor
+                val receivedMinor = memberReport.totalReceivedMinor
+                val balanceMinor = memberReport.closingBalanceMinor
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { statementMember = m }
+                        .testTag("member_card_${m.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FamilyMemberAvatar(member = m, size = 50.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = m.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "#MEM-${m.id}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = m.relationship.ifBlank { if (isUrdu) relation.labelUr else relation.labelEn },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    "#MEM-${m.id}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    color = MaterialTheme.colorScheme.primary
+                            IconButton(
+                                onClick = {
+                                    editingMember = m
+                                    showMemberDialog = true
+                                },
+                                modifier = Modifier.testTag("member_edit_${m.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = "${pStr.editMember} ${m.name}",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
-                                Text("${m.name} (${m.relationship})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             }
-                            Text("${strings.spent}: ${MoneyFormat.format(spent, currency)}", style = MaterialTheme.typography.bodySmall)
+                            IconButton(
+                                onClick = { deleteTarget = m },
+                                modifier = Modifier.testTag("member_delete_btn_${m.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "${strings.confirmDeleteMemberTitle} ${m.name}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
-                        TextButton(
-                            onClick = { statementMember = m },
-                            modifier = Modifier.testTag("member_statement_${m.id}")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(strings.memberStatement)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = finColors.expenseContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = if (isUrdu) "دیا گیا" else "Given",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = MoneyFormat.format(givenMinor, currency),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = finColors.expense,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = finColors.incomeContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = if (isUrdu) "وصول کیا" else "Received",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = MoneyFormat.format(receivedMinor, currency),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = finColors.income,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = if (isUrdu) "بیلنس" else "Balance",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = MoneyFormat.format(balanceMinor, currency),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
-                        IconButton(
-                            onClick = {
-                                editingMember = m
-                                showMemberDialog = true
-                            },
-                            modifier = Modifier.testTag("member_edit_${m.id}")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = "${pStr.editMember} ${m.name}",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = { deleteTarget = m },
-                            modifier = Modifier.testTag("member_delete_btn_${m.id}")
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = "${strings.confirmDeleteMemberTitle} ${m.name}",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                            TextButton(
+                                onClick = { statementMember = m },
+                                modifier = Modifier.testTag("member_statement_${m.id}")
+                            ) {
+                                Text(if (isUrdu) "مکمل لیجر اور اسٹیٹمنٹ دیکھیں" else "View Ledger & Statement")
+                            }
                         }
                     }
                 }
@@ -353,9 +483,10 @@ private fun FamilyMembersSection(
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                FamilyMemberAvatar(member = m, size = 40.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         "#MEM-${m.id} • ${m.name} (${m.relationship})",
@@ -411,6 +542,14 @@ private fun FamilyMembersSection(
                 }
             }
         }
+        val previewMember = remember(existing?.id, name, rel, photoUri) {
+            FamilyMemberEntity(
+                id = existing?.id ?: 0L,
+                name = name.ifBlank { if (isUrdu) "رکن" else "Member" },
+                relationship = rel,
+                photoUri = photoUri
+            )
+        }
         AlertDialog(
             onDismissRequest = {
                 showMemberDialog = false
@@ -418,20 +557,64 @@ private fun FamilyMembersSection(
             },
             title = { Text(if (existing == null) strings.addFamilyMember else pStr.editMember) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FamilyMemberAvatar(member = previewMember, size = 56.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.testTag("member_pick_photo_button")
+                            ) {
+                                Text(
+                                    if (photoUri != null) {
+                                        if (isUrdu) "تصویر تبدیل کریں" else "Change Photo"
+                                    } else {
+                                        strings.pickPhoto
+                                    }
+                                )
+                            }
+                            if (photoUri != null) {
+                                TextButton(onClick = { photoUri = null }) {
+                                    Text(if (isUrdu) "آئیکن استعمال کریں" else "Use Vector Icon")
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (isUrdu) "رشتہ منتخب کریں" else "Select Relationship Icon",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FamilyRelationshipPicker(
+                        selectedRelationship = rel,
+                        isUrdu = isUrdu,
+                        onSelect = { selected -> rel = selected }
+                    )
+
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text(strings.memberNameLabel) },
                         singleLine = true,
-                        modifier = Modifier.testTag("member_name_input")
+                        modifier = Modifier.fillMaxWidth().testTag("member_name_input")
                     )
                     OutlinedTextField(
                         value = rel,
                         onValueChange = { rel = it },
                         label = { Text(strings.relationshipLabel) },
                         singleLine = true,
-                        modifier = Modifier.testTag("member_rel_input")
+                        modifier = Modifier.fillMaxWidth().testTag("member_rel_input")
                     )
                     OutlinedTextField(
                         value = budgetText,
@@ -439,11 +622,8 @@ private fun FamilyMembersSection(
                         label = { Text(strings.memberBudgetLabel) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        modifier = Modifier.testTag("member_budget_input")
+                        modifier = Modifier.fillMaxWidth().testTag("member_budget_input")
                     )
-                    OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                        Text(if (photoUri != null) strings.receiptAttached else strings.pickPhoto)
-                    }
                 }
             },
             confirmButton = {

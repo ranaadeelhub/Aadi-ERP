@@ -64,6 +64,8 @@ import com.example.data.repo.FinanceAnalytics
 import com.example.i18n.LocalAppStrings
 import com.example.pdf.PdfReportGenerator
 import com.example.ui.FinanceUiState
+import com.example.ui.components.FamilyMemberAvatar
+import com.example.ui.components.FamilyRelationType
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
@@ -146,15 +148,16 @@ fun MemberStatementDialog(
                         .fillMaxWidth()
                         .background(
                             androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                listOf(com.example.ui.theme.DeepBlue, com.example.ui.theme.PrimaryBlue)
+                                listOf(finColors.heroStart, finColors.heroEnd)
                             )
                         )
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        FamilyMemberAvatar(member = member, size = 48.dp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "${strings.redesign.glass.brandTitle} • ${strings.memberStatement}",
@@ -162,10 +165,19 @@ fun MemberStatementDialog(
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Text(
-                                "${member.name} (#MEM-${member.id})",
+                                member.name,
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
+                            )
+                            val relLabel = member.relationship.ifBlank {
+                                val relType = FamilyRelationType.fromRelationship(member.relationship)
+                                if (isUrdu) relType.labelUr else relType.labelEn
+                            }
+                            Text(
+                                "$relLabel • #MEM-${member.id}",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
                         IconButton(onClick = onDismiss) {
@@ -309,20 +321,34 @@ fun MemberStatementDialog(
                     }
                 }
 
-                // Financial Summary Grid
+                // Financial Summary Grid — prominently shows Money Given, Received & Outstanding Balance
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StatementStatBox(
-                                label = strings.openingBalance,
-                                value = MoneyFormat.format(report.openingBalanceMinor, currency),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                label = if (isUrdu) "دی گئی رقم" else "Money Given",
+                                value = MoneyFormat.format(report.totalPaidMinor, currency),
+                                color = finColors.expense,
                                 modifier = Modifier.weight(1f)
                             )
                             StatementStatBox(
-                                label = strings.closingBalanceLabel,
+                                label = if (isUrdu) "وصول شدہ رقم" else "Money Received",
+                                value = MoneyFormat.format(report.totalReceivedMinor, currency),
+                                color = finColors.income,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatementStatBox(
+                                label = if (isUrdu) "بقایا / کل بیلنس" else "Outstanding Balance",
                                 value = MoneyFormat.format(report.closingBalanceMinor, currency),
                                 color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatementStatBox(
+                                label = strings.openingBalance,
+                                value = MoneyFormat.format(report.openingBalanceMinor, currency),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -336,20 +362,6 @@ fun MemberStatementDialog(
                             StatementStatBox(
                                 label = strings.totalExpensesLabel,
                                 value = MoneyFormat.format(report.totalExpensesMinor, currency),
-                                color = finColors.expense,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatementStatBox(
-                                label = strings.moneyReceivedLabel,
-                                value = MoneyFormat.format(report.totalReceivedMinor, currency),
-                                color = finColors.income,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatementStatBox(
-                                label = strings.moneyPaidLabel,
-                                value = MoneyFormat.format(report.totalPaidMinor, currency),
                                 color = finColors.expense,
                                 modifier = Modifier.weight(1f)
                             )

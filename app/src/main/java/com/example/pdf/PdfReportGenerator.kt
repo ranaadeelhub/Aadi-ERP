@@ -113,7 +113,7 @@ object PdfReportGenerator {
         val bgWhite = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgWhite)
 
-        val emerald = Color.rgb(15, 92, 77)
+        val emerald = Color.rgb(20, 82, 216) // BATVIO brand blue
         val slate900 = Color.rgb(15, 23, 42)
         val slate600 = Color.rgb(71, 85, 105)
         val borderGray = Color.rgb(226, 232, 240)
@@ -1069,6 +1069,107 @@ object PdfReportGenerator {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    fun generateTransactionReceiptImage(context: Context, data: TransactionReceiptData): File {
+        val width = 1080
+        val height = 1480
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val bgPaint = Paint().apply { color = Color.rgb(237, 241, 252); style = Paint.Style.FILL }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+        val tx = data.transaction
+        val isUrdu = data.isUrdu
+        val boldFont = loadTypeface(context, isUrdu, bold = true)
+        val bodyFont = loadTypeface(context, isUrdu, bold = false)
+        val monoFont = loadMonoTypeface(context, bold = true)
+
+        val cardRect = RectF(60f, 60f, width - 60f, height - 60f)
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        canvas.drawRoundRect(cardRect, 42f, 42f, cardPaint)
+
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(20, 82, 216) }
+        val headerRect = RectF(60f, 60f, width - 60f, 270f)
+        canvas.drawRoundRect(headerRect, 42f, 42f, headerPaint)
+        canvas.drawRect(60f, 210f, width - 60f, 270f, headerPaint)
+
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = boldFont; textSize = 54f }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(220, 232, 255); typeface = bodyFont; textSize = 30f }
+        canvas.drawText("BATVIO", 110f, 155f, whiteBold)
+        canvas.drawText(if (isUrdu) "ڈیجیٹل رسید" else "DIGITAL TRANSACTION RECEIPT", 110f, 210f, whiteSub)
+
+        val (typeEn, typeUr) = FinanceAnalytics.transactionTypeLabels(tx.type)
+        val typeLabel = if (isUrdu) typeUr else typeEn
+        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(235, 242, 255) }
+        canvas.drawRect(60f, 270f, width - 60f, 460f, tintPaint)
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(90, 107, 137); typeface = bodyFont; textSize = 30f }
+        val amountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (tx.type == TransactionType.INCOME) Color.rgb(5, 150, 105) else Color.rgb(20, 82, 216)
+            typeface = monoFont
+            textSize = 68f
+            textAlign = Paint.Align.CENTER
+        }
+        val centeredLabel = Paint(labelPaint).apply { textAlign = Paint.Align.CENTER }
+        canvas.drawText(typeLabel.uppercase(Locale.US), width / 2f, 340f, centeredLabel)
+        canvas.drawText(MoneyFormat.format(tx.amountMinor, data.currencyCode), width / 2f, 420f, amountPaint)
+
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 23, 42)
+            typeface = boldFont
+            textSize = 32f
+            textAlign = Paint.Align.RIGHT
+        }
+        val divPaint = Paint().apply { color = Color.rgb(226, 232, 240); strokeWidth = 2f }
+
+        var y = 550f
+        fun drawRow(label: String, value: String) {
+            canvas.drawText(label, 110f, y, labelPaint)
+            val safeVal = if (value.length > 34) value.take(31) + "..." else value
+            canvas.drawText(safeVal, width - 110f, y, valPaint)
+            y += 28f
+            canvas.drawLine(110f, y, width - 110f, y, divPaint)
+            y += 60f
+        }
+
+        drawRow(if (isUrdu) "رسید نمبر" else "Receipt No", data.receiptNumber)
+        drawRow(if (isUrdu) "لین دین آئی ڈی" else "Transaction ID", "#TX-${tx.id}")
+        drawRow(if (isUrdu) "تاریخ" else "Date", DateFormatUtil.formatDate(tx.timestamp, isUrdu))
+        drawRow(if (isUrdu) "وقت" else "Time", SimpleDateFormat("hh:mm a", Locale.US).format(Date(tx.timestamp)))
+        drawRow(if (isUrdu) "کیٹیگری" else "Category", data.category?.let { if (isUrdu) it.nameUrdu else it.name } ?: typeLabel)
+        drawRow(if (isUrdu) "اکاؤنٹ" else "Account", data.account?.name ?: "Account #${tx.accountId}")
+        if (tx.reference.isNotBlank()) drawRow(if (isUrdu) "حوالہ" else "Reference", tx.reference)
+        if (tx.note.isNotBlank()) drawRow(if (isUrdu) "نوٹ" else "Notes", tx.note)
+
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(100, 116, 139)
+            typeface = bodyFont
+            textSize = 26f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("BATVIO — Your Money, Clearly.", width / 2f, height - 110f, footerPaint)
+
+        val outFile = File(pdfDir(context), "batvio_receipt_${tx.id}.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
+        }
+        bitmap.recycle()
+        return outFile
+    }
+
+    fun shareImageFile(context: Context, file: File, chooserTitle: String) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

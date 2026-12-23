@@ -242,6 +242,7 @@ fun SettingsScreen(
                     ThemeMode.DARK -> strings.themeDark
                 }
                 val iconLabel = if (isUrdu) activeIcon.labelUr else activeIcon.labelEn
+                val ledgerLabel = if (isUrdu) state.prefs.ledgerDesign.preset.labelUr else state.prefs.ledgerDesign.preset.labelEn
                 GlassCard(
                     cornerRadius = 22.dp,
                     onClick = onOpenAppearance,
@@ -279,7 +280,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "$activeThemeLabel • $modeLabel • $iconLabel",
+                                text = "$activeThemeLabel • $modeLabel • $iconLabel • $ledgerLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

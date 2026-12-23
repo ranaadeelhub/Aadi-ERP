@@ -82,6 +82,7 @@ import com.example.ui.components.GlassPillChip
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.CustomThemeConfig
+import com.example.ui.theme.LedgerDesignConfig
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeColorUtils
 import com.example.ui.theme.ThemeMode
@@ -90,7 +91,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class AppearanceTab {
-    THEMES, CUSTOM, ICONS
+    THEMES, CUSTOM, ICONS, LEDGER
 }
 
 private enum class CustomColorRole(val labelEn: String, val labelUr: String) {
@@ -116,10 +117,16 @@ fun AppearanceSettingsScreen(
     onApplyAppIcon: (BatvioAppIcon) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    openLedgerTabInitially: Boolean = false,
+    currencyCode: String = "PKR",
+    onApplyLedgerDesign: (LedgerDesignConfig) -> Unit = {},
+    onResetLedgerDesign: () -> Unit = {},
 ) {
     BackHandler { onBack() }
 
-    var activeTab by remember { mutableStateOf(AppearanceTab.THEMES) }
+    var activeTab by remember(openLedgerTabInitially) {
+        mutableStateOf(if (openLedgerTabInitially) AppearanceTab.LEDGER else AppearanceTab.THEMES)
+    }
     var draftPreset by remember(prefs.themePreset) { mutableStateOf(prefs.themePreset) }
     var draftMode by remember(prefs.themeMode) { mutableStateOf(prefs.themeMode) }
     var draftCustom by remember(prefs.activeCustomTheme) {
@@ -214,11 +221,17 @@ fun AppearanceSettingsScreen(
                         onClick = { activeTab = AppearanceTab.ICONS },
                         modifier = Modifier.testTag("appearance_tab_icons")
                     )
+                    GlassPillChip(
+                        label = if (isUrdu) "لیجر ڈیزائن" else "Ledger Design",
+                        selected = activeTab == AppearanceTab.LEDGER,
+                        onClick = { activeTab = AppearanceTab.LEDGER },
+                        modifier = Modifier.testTag("appearance_tab_ledger")
+                    )
                 }
             }
 
             // Mode selector (shown on Themes & Custom tabs)
-            if (activeTab != AppearanceTab.ICONS) {
+            if (activeTab == AppearanceTab.THEMES || activeTab == AppearanceTab.CUSTOM) {
                 item {
                     GlassCard(cornerRadius = 20.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -499,6 +512,17 @@ fun AppearanceSettingsScreen(
                                 draftIcon = BatvioAppIcon.CLASSIC_B
                                 onApplyAppIcon(BatvioAppIcon.CLASSIC_B)
                             }
+                        )
+                    }
+                }
+                AppearanceTab.LEDGER -> {
+                    item {
+                        LedgerDesignCustomizationCard(
+                            savedConfig = prefs.ledgerDesign,
+                            currencyCode = currencyCode,
+                            isUrdu = isUrdu,
+                            onApply = onApplyLedgerDesign,
+                            onReset = onResetLedgerDesign
                         )
                     }
                 }

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.CustomThemeConfig
+import com.example.ui.theme.LedgerDesignConfig
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -49,6 +50,7 @@ data class UserPreferences(
     val customThemes: List<CustomThemeConfig> = emptyList(),
     val activeCustomThemeId: String? = null,
     val selectedAppIconId: String = "classic_b",
+    val ledgerDesign: LedgerDesignConfig = LedgerDesignConfig(),
 ) {
     val activeCustomTheme: CustomThemeConfig?
         get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
@@ -90,6 +92,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CUSTOM_THEMES_JSON = stringPreferencesKey("custom_themes_json")
         val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
         val SELECTED_APP_ICON_ID = stringPreferencesKey("selected_app_icon_id")
+        val LEDGER_DESIGN_JSON = stringPreferencesKey("ledger_design_json")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -125,6 +128,7 @@ class UserPreferencesRepository(private val context: Context) {
             customThemes = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON]),
             activeCustomThemeId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID],
             selectedAppIconId = prefs[Keys.SELECTED_APP_ICON_ID] ?: "classic_b",
+            ledgerDesign = LedgerDesignConfig.fromJson(prefs[Keys.LEDGER_DESIGN_JSON]),
         )
     }
 
@@ -297,5 +301,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSelectedAppIcon(iconId: String) {
         context.dataStore.edit { it[Keys.SELECTED_APP_ICON_ID] = iconId }
+    }
+
+    suspend fun setLedgerDesign(config: LedgerDesignConfig) {
+        context.dataStore.edit { it[Keys.LEDGER_DESIGN_JSON] = config.toJson() }
+    }
+
+    suspend fun resetLedgerDesign() {
+        context.dataStore.edit { it.remove(Keys.LEDGER_DESIGN_JSON) }
     }
 }

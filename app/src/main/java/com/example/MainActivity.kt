@@ -87,6 +87,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.business.ui.BusinessViewModel
 import com.example.business.ui.screens.BusinessShell
+import com.example.data.db.CategoryEntity
+import com.example.data.db.CategoryType
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.data.prefs.AppSection
@@ -101,6 +103,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AppUpdateSheet
 import com.example.ui.screens.AppearanceSettingsScreen
+import com.example.ui.screens.CategoryLedgerScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.LockScreen
 import com.example.ui.screens.ModuleHostSheet
@@ -351,6 +354,8 @@ private fun MainShell(
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
     var showAppearanceScreen by remember { mutableStateOf(false) }
+    var openAppearanceOnLedger by remember { mutableStateOf(false) }
+    var activeCategoryLedger by remember { mutableStateOf<CategoryEntity?>(null) }
     var showAssistantScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
@@ -370,10 +375,15 @@ private fun MainShell(
         }
     }
 
-    val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen
+    val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen || activeCategoryLedger != null
 
     if (showAppearanceScreen) {
-        BackHandler { showAppearanceScreen = false }
+        BackHandler {
+            showAppearanceScreen = false
+            openAppearanceOnLedger = false
+        }
+    } else if (activeCategoryLedger != null) {
+        BackHandler { activeCategoryLedger = null }
     } else if (showAssistantScreen) {
         BackHandler { showAssistantScreen = false }
     } else if (showTransactionsScreen) {
@@ -432,6 +442,8 @@ private fun MainShell(
                         onSelectTab = { tab ->
                             showTransactionsScreen = false
                             showAppearanceScreen = false
+                            openAppearanceOnLedger = false
+                            activeCategoryLedger = null
                             showAssistantScreen = false
                             if (tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                             currentTab = tab
@@ -457,6 +469,8 @@ private fun MainShell(
                                 onClick = {
                                     showTransactionsScreen = false
                                     showAppearanceScreen = false
+                                    openAppearanceOnLedger = false
+                                    activeCategoryLedger = null
                                     showAssistantScreen = false
                                     if (dest.tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                                     currentTab = dest.tab
@@ -484,7 +498,32 @@ private fun MainShell(
                             onDeleteCustomTheme = viewModel::deleteCustomTheme,
                             onSelectCustomTheme = viewModel::selectCustomTheme,
                             onApplyAppIcon = viewModel::applyAppIcon,
-                            onBack = { showAppearanceScreen = false }
+                            onBack = {
+                                showAppearanceScreen = false
+                                openAppearanceOnLedger = false
+                            },
+                            openLedgerTabInitially = openAppearanceOnLedger,
+                            currencyCode = state.prefs.currencyCode,
+                            onApplyLedgerDesign = viewModel::setLedgerDesign,
+                            onResetLedgerDesign = viewModel::resetLedgerDesign
+                        )
+                    } else if (activeCategoryLedger != null) {
+                        CategoryLedgerScreen(
+                            category = activeCategoryLedger!!,
+                            state = state,
+                            onOpenReceipt = { tx -> showReceiptForTx = tx },
+                            onAddInCategory = { cat ->
+                                editingTx = null
+                                initialTxType = if (cat.type == CategoryType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
+                                initialCategoryIdForEntry = cat.id
+                                showEntrySheet = true
+                            },
+                            onOpenLedgerDesign = {
+                                activeCategoryLedger = null
+                                openAppearanceOnLedger = true
+                                showAppearanceScreen = true
+                            },
+                            onBack = { activeCategoryLedger = null }
                         )
                     } else if (showAssistantScreen) {
                         SmartAssistantScreen(
@@ -553,7 +592,9 @@ private fun MainShell(
                                     currentTab = AppTab.ANALYTICS
                                 },
                                 onOpenNotifications = { showNotificationsSheet = true },
-                                onOpenAssistant = { showAssistantScreen = true }
+                                onOpenAssistant = { showAssistantScreen = true },
+                                onOpenCategoryLedger = { cat -> activeCategoryLedger = cat },
+                                onOpenReceipt = { tx -> showReceiptForTx = tx }
                             )
 
                             AppTab.ANALYTICS -> ReportsScreen(
@@ -753,7 +794,18 @@ private fun MainShell(
             tx = receiptTx,
             state = state,
             onDismiss = { showReceiptForTx = null },
-            onMessage = viewModel::showMessage
+            onMessage = viewModel::showMessage,
+            onEditTransaction = { tx ->
+                showReceiptForTx = null
+                editingTx = tx
+                initialCategoryIdForEntry = null
+                showEntrySheet = true
+            },
+            onDeleteTransactionWithReason = { tx, reason ->
+                viewModel.deleteTransactionWithReason(tx, reason) {
+                    showReceiptForTx = null
+                }
+            }
         )
     }
 
