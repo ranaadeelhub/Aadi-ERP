@@ -564,7 +564,7 @@ data class GlassUiStrings(
 )
 
 val EnglishGlassUiStrings = GlassUiStrings(
-    brandTitle = "AADI Finance",
+    brandTitle = "BATVIO",
     analyticsTitle = "Analytics",
     daily = "Daily",
     weekly = "Weekly",
@@ -604,7 +604,7 @@ val EnglishGlassUiStrings = GlassUiStrings(
 )
 
 val UrduGlassUiStrings = GlassUiStrings(
-    brandTitle = "AADI Finance",
+    brandTitle = "BATVIO",
     analyticsTitle = "تجزیات",
     daily = "روزانہ",
     weekly = "ہفتہ وار",
@@ -743,7 +743,7 @@ data class UpdateStrings(
 )
 
 val EnglishUpdateStrings = UpdateStrings(
-    updateAvailableTitle = "Aadi-ERP Update Available!",
+    updateAvailableTitle = "BATVIO Update Available!",
     updateBannerSubtitle = "A new verified release is ready on GitHub.",
     updateNow = "Update Now",
     remindMeLater = "Remind Me Later",
@@ -759,11 +759,11 @@ val EnglishUpdateStrings = UpdateStrings(
     verifyingApkSecurity = "Verifying SHA-256 checksum & APK signature...",
     installUpdate = "Install Update",
     retryDownload = "Retry",
-    upToDateTitle = "Aadi-ERP is Up to Date",
+    upToDateTitle = "BATVIO is Up to Date",
     upToDateSubtitle = "You already have the latest published version installed.",
     lastCheckedLabel = "Last Checked",
     installPermissionTitle = "Install Permission Required",
-    installPermissionBody = "Allow Aadi-ERP to install app updates in Android Settings. Your financial records and database stay untouched.",
+    installPermissionBody = "Allow BATVIO to install app updates in Android Settings. Your financial records and database stay untouched.",
     allowAndInstall = "Allow & Install",
     checksumVerifiedLabel = "SHA-256 & Signing Key Verified",
     updateBadgeLabel = "Update",
@@ -771,7 +771,7 @@ val EnglishUpdateStrings = UpdateStrings(
 )
 
 val UrduUpdateStrings = UpdateStrings(
-    updateAvailableTitle = "Aadi-ERP اپ ڈیٹ دستیاب ہے!",
+    updateAvailableTitle = "BATVIO اپ ڈیٹ دستیاب ہے!",
     updateBannerSubtitle = "گٹ ہب پر نیا تصدیق شدہ ورژن جاری ہو چکا ہے۔",
     updateNow = "ابھی اپ ڈیٹ کریں",
     remindMeLater = "بعد میں یاد دلائیں",
@@ -787,11 +787,11 @@ val UrduUpdateStrings = UpdateStrings(
     verifyingApkSecurity = "SHA-256 چیک سم اور دستخط کی تصدیق ہو رہی ہے...",
     installUpdate = "اپ ڈیٹ انسٹال کریں",
     retryDownload = "دوبارہ کوشش کریں",
-    upToDateTitle = "Aadi-ERP مکمل اپ ڈیٹ ہے",
+    upToDateTitle = "BATVIO مکمل اپ ڈیٹ ہے",
     upToDateSubtitle = "آپ کے پاس پہلے سے تازہ ترین ورژن انسٹال ہے۔",
     lastCheckedLabel = "آخری چیک",
     installPermissionTitle = "انسٹال کی اجازت درکار ہے",
-    installPermissionBody = "اپ ڈیٹ انسٹال کرنے کے لیے Android ترتیبات میں Aadi-ERP کو اجازت دیں۔ آپ کا تمام ڈیٹا اور کھاتے محفوظ رہیں گے۔",
+    installPermissionBody = "اپ ڈیٹ انسٹال کرنے کے لیے Android ترتیبات میں BATVIO کو اجازت دیں۔ آپ کا تمام ڈیٹا اور کھاتے محفوظ رہیں گے۔",
     allowAndInstall = "اجازت دیں اور انسٹال کریں",
     checksumVerifiedLabel = "SHA-256 اور دستخط تصدیق شدہ",
     updateBadgeLabel = "اپ ڈیٹ",
@@ -1052,7 +1052,7 @@ val UrduBusinessStrings = BusinessStrings(
 )
 
 val EnglishStrings = AppStrings(
-    appTitle = "Aadi-ERP",
+    appTitle = "BATVIO",
     navHome = "Home",
     navAccounts = "Accounts",
     navTransactions = "Ledger",
@@ -1273,8 +1273,8 @@ val EnglishStrings = AppStrings(
     transferReferenceLabel = "Transfer Reference",
     pdfTransferReceipt = "PDF Transfer Receipt",
     done = "Done",
-    aboutAppTitle = "About Aadi-ERP",
-    offlinePrivacySummary = "Aadi-ERP runs 100% offline with local SQLite storage, encrypted backups, and native PDF receipts & statements.",
+    aboutAppTitle = "About BATVIO",
+    offlinePrivacySummary = "BATVIO — Your Money, Clearly. Runs 100% offline with local SQLite storage, encrypted backups, Smart Offline Assistant, and native PDF receipts & statements.",
     updater = EnglishUpdateStrings,
     redesign = EnglishRedesignStrings,
     business = EnglishBusinessStrings,
@@ -1282,7 +1282,7 @@ val EnglishStrings = AppStrings(
 )
 
 val UrduStrings = AppStrings(
-    appTitle = "Aadi-ERP",
+    appTitle = "BATVIO",
     navHome = "ہوم",
     navAccounts = "کھاتے",
     navTransactions = "لین دین",
@@ -1503,8 +1503,8 @@ val UrduStrings = AppStrings(
     transferReferenceLabel = "منتقلی ریفرنس",
     pdfTransferReceipt = "PDF منتقلی رسید",
     done = "مکمل",
-    aboutAppTitle = "Aadi-ERP کے بارے میں",
-    offlinePrivacySummary = "Aadi-ERP مکمل طور پر آف لائن مقامی SQLite ڈیٹا بیس، انکرپٹڈ بیک اپ اور PDF رسیدوں کے ساتھ کام کرتا ہے۔",
+    aboutAppTitle = "BATVIO کے بارے میں",
+    offlinePrivacySummary = "BATVIO — Your Money, Clearly. مکمل طور پر آف لائن مقامی SQLite ڈیٹا بیس، انکرپٹڈ بیک اپ، اسمارٹ آف لائن اسسٹنٹ اور PDF رسیدوں کے ساتھ کام کرتا ہے۔",
     updater = UrduUpdateStrings,
     redesign = UrduRedesignStrings,
     business = UrduBusinessStrings,

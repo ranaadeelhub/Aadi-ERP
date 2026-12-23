@@ -344,7 +344,7 @@ class InAppUpdaterRobolectricTest {
         val active = shadowOf(nm).allNotifications
         assertTrue(active.isNotEmpty())
         val notif = shadowOf(active.first())
-        assertEquals("Aadi-ERP Update Available!", notif.contentTitle.toString())
+        assertEquals("BATVIO Update Available!", notif.contentTitle.toString())
 
         val prefsRepo = UserPreferencesRepository(context)
         prefsRepo.snoozeUpdate(release.tagName, System.currentTimeMillis() + UpdateNotificationActionReceiver.DEFAULT_SNOOZE_MILLIS)

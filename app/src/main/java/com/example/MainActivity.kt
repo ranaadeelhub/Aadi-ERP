@@ -100,6 +100,7 @@ import com.example.ui.components.AadiGlassBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AppUpdateSheet
+import com.example.ui.screens.AppearanceSettingsScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.LockScreen
 import com.example.ui.screens.ModuleHostSheet
@@ -109,6 +110,7 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ReportsTab
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SmartAssistantScreen
 import com.example.ui.screens.TransactionEntrySheet
 import com.example.ui.screens.TransactionReceiptSheet
 import com.example.ui.screens.TransactionsScreen
@@ -188,7 +190,9 @@ fun FamilyFinanceApp(
     ) {
         FamilyFinanceTheme(
             themeMode = state.prefs.themeMode,
-            isUrdu = isUrdu
+            isUrdu = isUrdu,
+            themePreset = state.prefs.themePreset,
+            customTheme = state.prefs.activeCustomTheme,
         ) {
             AadiGlassBackground {
                 if (!state.isReady) {
@@ -343,8 +347,11 @@ private fun MainShell(
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
+    val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
+    var showAppearanceScreen by remember { mutableStateOf(false) }
+    var showAssistantScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -363,7 +370,13 @@ private fun MainShell(
         }
     }
 
-    if (showTransactionsScreen) {
+    val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen
+
+    if (showAppearanceScreen) {
+        BackHandler { showAppearanceScreen = false }
+    } else if (showAssistantScreen) {
+        BackHandler { showAssistantScreen = false }
+    } else if (showTransactionsScreen) {
         BackHandler { showTransactionsScreen = false }
     } else if (currentTab != AppTab.HOME) {
         BackHandler { currentTab = AppTab.HOME }
@@ -398,10 +411,10 @@ private fun MainShell(
                 )
             },
             floatingActionButton = {
-                if (useRail && !showTransactionsScreen && currentTab != AppTab.SETTINGS && state.accounts.any { !it.isArchived }) {
+                if (useRail && !isSubScreenOpen && currentTab != AppTab.SETTINGS && state.accounts.any { !it.isArchived }) {
                     FloatingActionButton(
                         onClick = openAddEntry,
-                        containerColor = MaterialTheme.colorScheme.primary,
+                        containerColor = LocalFinanceColors.current.buttonColor,
                         contentColor = Color.White,
                         shape = CircleShape,
                         modifier = Modifier.testTag("fab_add_transaction")
@@ -411,13 +424,15 @@ private fun MainShell(
                 }
             },
             bottomBar = {
-                if (!useRail && !showTransactionsScreen) {
+                if (!useRail && !isSubScreenOpen) {
                     FrostedBottomNavBar(
                         currentTab = currentTab,
                         items = navItems,
                         addContentDescription = strings.addTransaction,
                         onSelectTab = { tab ->
                             showTransactionsScreen = false
+                            showAppearanceScreen = false
+                            showAssistantScreen = false
                             if (tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                             currentTab = tab
                         },
@@ -433,14 +448,16 @@ private fun MainShell(
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = LocalFinanceColors.current.glassSurface
+                        containerColor = LocalFinanceColors.current.navSurface
                     ) {
                         navItems.forEach { dest ->
-                            val selected = !showTransactionsScreen && currentTab == dest.tab
+                            val selected = !isSubScreenOpen && currentTab == dest.tab
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
                                     showTransactionsScreen = false
+                                    showAppearanceScreen = false
+                                    showAssistantScreen = false
                                     if (dest.tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                                     currentTab = dest.tab
                                 },
@@ -458,7 +475,30 @@ private fun MainShell(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (showTransactionsScreen) {
+                    if (showAppearanceScreen) {
+                        AppearanceSettingsScreen(
+                            prefs = state.prefs,
+                            isUrdu = state.prefs.language.isUrdu,
+                            onApplyThemeSelection = viewModel::setThemeSelection,
+                            onSaveCustomTheme = viewModel::saveCustomTheme,
+                            onDeleteCustomTheme = viewModel::deleteCustomTheme,
+                            onSelectCustomTheme = viewModel::selectCustomTheme,
+                            onApplyAppIcon = viewModel::applyAppIcon,
+                            onBack = { showAppearanceScreen = false }
+                        )
+                    } else if (showAssistantScreen) {
+                        SmartAssistantScreen(
+                            messages = assistantMessages,
+                            isUrdu = state.prefs.language.isUrdu,
+                            onAskQuestion = viewModel::askSmartAssistant,
+                            onClearConversation = viewModel::clearAssistantConversation,
+                            onViewAllTransactions = {
+                                showAssistantScreen = false
+                                showTransactionsScreen = true
+                            },
+                            onBack = { showAssistantScreen = false }
+                        )
+                    } else if (showTransactionsScreen) {
                         TransactionsScreen(
                             state = state,
                             onEditTransaction = { tx ->
@@ -512,7 +552,8 @@ private fun MainShell(
                                     initialReportsTab = ReportsTab.BUDGETS
                                     currentTab = AppTab.ANALYTICS
                                 },
-                                onOpenNotifications = { showNotificationsSheet = true }
+                                onOpenNotifications = { showNotificationsSheet = true },
+                                onOpenAssistant = { showAssistantScreen = true }
                             )
 
                             AppTab.ANALYTICS -> ReportsScreen(
@@ -573,6 +614,7 @@ private fun MainShell(
                                 onAutoBackupEnabledChange = viewModel::setAutoBackupEnabled,
                                 onRunAutoBackupNow = viewModel::runAutoBackupNow,
                                 onRestoreLatestAutoBackup = viewModel::restoreLatestAutoBackup,
+                                onOpenAppearance = { showAppearanceScreen = true },
                             )
                         }
                     }
@@ -760,7 +802,7 @@ private fun FrostedBottomNavBar(
                 .fillMaxWidth()
                 .shadow(18.dp, navShape, ambientColor = fin.softShadow, spotColor = fin.softShadow, clip = false),
             shape = navShape,
-            color = if (fin.isDark) Color(0xE6141F3D) else Color(0xEBFFFFFF),
+            color = fin.navSurface.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, fin.glassHighlight)
         ) {
             Row(
@@ -807,7 +849,7 @@ private fun FrostedBottomNavBar(
                 )
                 .clip(CircleShape)
                 .background(
-                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))
+                    Brush.linearGradient(listOf(fin.buttonColor, fin.deepBlue))
                 )
                 .clickable(onClick = onAddClick)
                 .testTag("fab_add_transaction"),

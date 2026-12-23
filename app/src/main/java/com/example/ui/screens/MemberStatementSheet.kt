@@ -184,7 +184,7 @@ fun MemberStatementDialog(
                             onClick = {
                                 runCatching {
                                     val file = PdfReportGenerator.generateMemberStatementPdf(context, report, currency, isUrdu)
-                                    PdfReportGenerator.printPdfFile(context, file, "Aadi-ERP Statement ${member.name}")
+                                    PdfReportGenerator.printPdfFile(context, file, "BATVIO Statement ${member.name}")
                                 }.onFailure { onMessage(it.message ?: "Print failed") }
                             },
                             modifier = Modifier.weight(1f).testTag("statement_print_pdf_button")

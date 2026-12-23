@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.i18n.AppLanguage
+import com.example.ui.theme.AppThemePreset
+import com.example.ui.theme.CustomThemeConfig
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,7 +45,13 @@ data class UserPreferences(
     val autoBackupEnabled: Boolean = true,
     val lastAutoBackupAtMillis: Long = 0L,
     val lastAutoBackupError: String = "",
+    val themePreset: AppThemePreset = AppThemePreset.CLASSIC_BLUE,
+    val customThemes: List<CustomThemeConfig> = emptyList(),
+    val activeCustomThemeId: String? = null,
+    val selectedAppIconId: String = "classic_b",
 ) {
+    val activeCustomTheme: CustomThemeConfig?
+        get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
     val isPinEnabled: Boolean get() = !pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()
     val hasPinRecovery: Boolean
         get() = isPinEnabled &&
@@ -78,6 +86,10 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
         val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
+        val THEME_PRESET = stringPreferencesKey("theme_preset")
+        val CUSTOM_THEMES_JSON = stringPreferencesKey("custom_themes_json")
+        val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
+        val SELECTED_APP_ICON_ID = stringPreferencesKey("selected_app_icon_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -109,6 +121,10 @@ class UserPreferencesRepository(private val context: Context) {
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: true,
             lastAutoBackupAtMillis = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
             lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR] ?: "",
+            themePreset = AppThemePreset.fromId(prefs[Keys.THEME_PRESET]),
+            customThemes = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON]),
+            activeCustomThemeId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID],
+            selectedAppIconId = prefs[Keys.SELECTED_APP_ICON_ID] ?: "classic_b",
         )
     }
 
@@ -224,5 +240,62 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setHideBalances(hide: Boolean) {
         context.dataStore.edit { it[Keys.HIDE_BALANCES] = hide }
+    }
+
+    suspend fun setThemePreset(preset: AppThemePreset) {
+        context.dataStore.edit { it[Keys.THEME_PRESET] = preset.id }
+    }
+
+    suspend fun setThemeSelection(preset: AppThemePreset, mode: ThemeMode, customThemeId: String? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_PRESET] = preset.id
+            prefs[Keys.THEME_MODE] = mode.name
+            if (customThemeId != null) {
+                prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = customThemeId
+            }
+        }
+    }
+
+    suspend fun saveCustomTheme(config: CustomThemeConfig, applyImmediately: Boolean = true) {
+        context.dataStore.edit { prefs ->
+            val current = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.id == config.id }
+            if (idx >= 0) current[idx] = config else current.add(config)
+            prefs[Keys.CUSTOM_THEMES_JSON] = CustomThemeConfig.serializeList(current)
+            if (applyImmediately) {
+                prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = config.id
+                prefs[Keys.THEME_PRESET] = AppThemePreset.CUSTOM.id
+            }
+        }
+    }
+
+    suspend fun deleteCustomTheme(id: String) {
+        context.dataStore.edit { prefs ->
+            val remaining = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON])
+                .filterNot { it.id == id }
+            prefs[Keys.CUSTOM_THEMES_JSON] = CustomThemeConfig.serializeList(remaining)
+            if (prefs[Keys.ACTIVE_CUSTOM_THEME_ID] == id) {
+                val fallback = remaining.firstOrNull()?.id
+                if (fallback != null) {
+                    prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = fallback
+                } else {
+                    prefs.remove(Keys.ACTIVE_CUSTOM_THEME_ID)
+                    if (prefs[Keys.THEME_PRESET] == AppThemePreset.CUSTOM.id) {
+                        prefs[Keys.THEME_PRESET] = AppThemePreset.CLASSIC_BLUE.id
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun selectCustomTheme(id: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = id
+            prefs[Keys.THEME_PRESET] = AppThemePreset.CUSTOM.id
+        }
+    }
+
+    suspend fun setSelectedAppIcon(iconId: String) {
+        context.dataStore.edit { it[Keys.SELECTED_APP_ICON_ID] = iconId }
     }
 }

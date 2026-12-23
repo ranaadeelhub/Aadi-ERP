@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ElectricBolt
@@ -134,6 +135,7 @@ fun HomeDashboardScreen(
     onOpenProfile: () -> Unit = {},
     onOpenBudgets: () -> Unit = onOpenSavings,
     onOpenNotifications: () -> Unit = onOpenUpdateSheet,
+    onOpenAssistant: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -291,7 +293,7 @@ fun HomeDashboardScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
-                                painter = painterResource(id = R.drawable.family_finance_icon_1796035026463),
+                                painter = painterResource(id = R.drawable.batvio_logo_icon_1798033758691),
                                 contentDescription = glassStr.brandTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
@@ -313,7 +315,7 @@ fun HomeDashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (displayName.isNotEmpty()) displayName else strings.helloUser,
+                                text = if (displayName.isNotEmpty()) displayName else "Your Money, Clearly.",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -354,6 +356,26 @@ fun HomeDashboardScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                            }
+                        }
+
+                        // Offline Smart Assistant button
+                        Surface(
+                            onClick = onOpenAssistant,
+                            shape = CircleShape,
+                            color = finColors.glassSurface,
+                            border = BorderStroke(1.dp, finColors.glassBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dashboard_open_assistant_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Calculate,
+                                    contentDescription = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO Smart Assistant",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
 

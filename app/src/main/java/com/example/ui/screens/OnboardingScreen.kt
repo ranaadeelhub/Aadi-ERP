@@ -99,7 +99,7 @@ fun OnboardingScreen(
             when (step) {
                 0 -> {
                     Image(
-                        painter = painterResource(id = R.drawable.img_family_hero_1796035042673),
+                        painter = painterResource(id = R.drawable.img_batvio_hero_1798033759321),
                         contentDescription = strings.welcomeTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -111,9 +111,20 @@ fun OnboardingScreen(
                     GlassCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
+                                text = "BATVIO",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Your Money, Clearly.",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
                                 text = strings.welcomeTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = strings.welcomeSubtitle,

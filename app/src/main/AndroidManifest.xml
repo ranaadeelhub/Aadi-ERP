@@ -16,18 +16,156 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
+
+        <!-- MainActivity stays permanently enabled so notifications, deep links, and updates never break. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Exactly one launcher activity-alias is enabled at any time. -->
+        <activity-alias
+            android:name=".LauncherClassicB"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherGradientB"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_gradient_b"
+            android:roundIcon="@mipmap/ic_batvio_gradient_b"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherMinimalB"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_minimal_b"
+            android:roundIcon="@mipmap/ic_batvio_minimal_b"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherBlueFinance"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_blue_finance"
+            android:roundIcon="@mipmap/ic_batvio_blue_finance"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherDigitalLedger"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_digital_ledger"
+            android:roundIcon="@mipmap/ic_batvio_digital_ledger"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherPremiumBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_premium_blue"
+            android:roundIcon="@mipmap/ic_batvio_premium_blue"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherWhiteBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_white_blue"
+            android:roundIcon="@mipmap/ic_batvio_white_blue"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherDarkPremium"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_dark_premium"
+            android:roundIcon="@mipmap/ic_batvio_dark_premium"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherGeometricB"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_geometric_b"
+            android:roundIcon="@mipmap/ic_batvio_geometric_b"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherModernAbstractB"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_batvio_modern_abstract_b"
+            android:roundIcon="@mipmap/ic_batvio_modern_abstract_b"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <receiver
             android:name=".updater.UpdateNotificationActionReceiver"

@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.assistant.AssistantLedgerSnapshot
+import com.example.assistant.AssistantMessage
+import com.example.assistant.BatvioSmartAssistantEngine
 import com.example.business.db.BusinessDatabase
 import com.example.data.backup.AutoBackupManager
 import com.example.data.backup.AutoBackupWorkScheduler
@@ -47,6 +50,10 @@ import com.example.data.repo.SplitInput
 import com.example.data.security.SecurityManager
 import com.example.i18n.AppLanguage
 import com.example.notifications.LocalNotificationHelper
+import com.example.ui.theme.AppIconManager
+import com.example.ui.theme.AppThemePreset
+import com.example.ui.theme.BatvioAppIcon
+import com.example.ui.theme.CustomThemeConfig
 import com.example.ui.theme.ThemeMode
 import com.example.updater.ApkDownloadAndVerifyManager
 import com.example.updater.AppUpdateUiState
@@ -175,6 +182,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     private val snackbarFlow = MutableStateFlow<String?>(null)
     private val pendingImportFlow = MutableStateFlow<PendingImportPayload?>(null)
     private val updateFlow = MutableStateFlow(AppUpdateUiState())
+    private val assistantMessagesFlow = MutableStateFlow<List<AssistantMessage>>(emptyList())
+    val assistantMessages: StateFlow<List<AssistantMessage>> = assistantMessagesFlow
+    private var nextUserMsgId = -1L
     private var downloadJob: Job? = null
     private var pendingAutoDownloadAfterCheck = false
 
@@ -544,6 +554,80 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun setThemeSelection(preset: AppThemePreset, mode: ThemeMode, customThemeId: String?) {
+        viewModelScope.launch {
+            prefsRepo.setThemeSelection(preset, mode, customThemeId)
+        }
+    }
+
+    fun saveCustomTheme(config: CustomThemeConfig) {
+        viewModelScope.launch {
+            prefsRepo.saveCustomTheme(config, applyImmediately = true)
+            showMessage("Theme saved")
+        }
+    }
+
+    fun deleteCustomTheme(id: String) {
+        viewModelScope.launch {
+            prefsRepo.deleteCustomTheme(id)
+        }
+    }
+
+    fun selectCustomTheme(id: String) {
+        viewModelScope.launch {
+            prefsRepo.selectCustomTheme(id)
+        }
+    }
+
+    fun applyAppIcon(icon: BatvioAppIcon) {
+        viewModelScope.launch {
+            val applied = AppIconManager.applyLauncherIcon(getApplication(), icon)
+            prefsRepo.setSelectedAppIcon(icon.id)
+            if (applied) {
+                showMessage("Launcher icon updated to ${icon.labelEn}. Your launcher may take a moment to refresh.")
+            } else {
+                showMessage("Icon preference saved. Launcher switching is restricted on this device.")
+            }
+        }
+    }
+
+    fun askSmartAssistant(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val currentState = uiState.value
+        val userMsg = AssistantMessage(
+            id = nextUserMsgId--,
+            isUser = true,
+            text = clean,
+        )
+        assistantMessagesFlow.update { it + userMsg }
+        viewModelScope.launch {
+            val snapshot = AssistantLedgerSnapshot(
+                accounts = currentState.accounts,
+                transactions = currentState.transactions,
+                categories = currentState.categories,
+                members = currentState.allMembersById.values.toList(),
+                splits = currentState.splitsByTxId.values.flatten(),
+                loans = currentState.loans,
+                repayments = currentState.repayments,
+                defaultCurrencyCode = currentState.prefs.currencyCode,
+                nowMillis = System.currentTimeMillis(),
+            )
+            val reply = withContext(Dispatchers.Default) {
+                BatvioSmartAssistantEngine.answer(
+                    rawQuery = clean,
+                    snapshot = snapshot,
+                    isUrdu = currentState.prefs.language.isUrdu,
+                )
+            }
+            assistantMessagesFlow.update { it + reply }
+        }
+    }
+
+    fun clearAssistantConversation() {
+        assistantMessagesFlow.value = emptyList()
     }
 
     fun setCurrency(code: String) {

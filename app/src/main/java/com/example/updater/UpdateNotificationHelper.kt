@@ -26,10 +26,10 @@ object UpdateNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Aadi-ERP App Updates",
+                "BATVIO App Updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts when a new Aadi-ERP Android release is published on GitHub"
+                description = "Alerts when a new BATVIO Android release is published on GitHub"
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)
@@ -89,7 +89,7 @@ object UpdateNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isUrdu) "Aadi-ERP اپ ڈیٹ دستیاب ہے!" else "Aadi-ERP Update Available!"
+        val title = if (isUrdu) "BATVIO اپ ڈیٹ دستیاب ہے!" else "BATVIO Update Available!"
         val shortSummary = if (isUrdu) {
             "موجودہ: v$currentVersion → نیا: v${release.versionName} • ${release.publishedAtFormatted}"
         } else {

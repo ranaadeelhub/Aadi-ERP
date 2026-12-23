@@ -506,7 +506,7 @@ fun ReportsScreen(
                                                 context, periodLabelStr, periodIncomeTotal, periodExpenseTotal,
                                                 catRows, accRows, periodTxsAll, accountsById, catsById, currency, isUrdu
                                             )
-                                            PdfReportGenerator.printPdfFile(context, file, "Aadi-ERP Report $periodLabelStr")
+                                            PdfReportGenerator.printPdfFile(context, file, "BATVIO Report $periodLabelStr")
                                         }.onFailure { onMessage(it.message ?: "PDF print failed") }
                                     },
                                     modifier = Modifier.weight(1f).testTag("reports_print_pdf_button")

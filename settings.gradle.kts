@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Aadi-ERP"
+rootProject.name = "BATVIO"
 
 include(":app")

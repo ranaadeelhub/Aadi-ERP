@@ -1,6 +1,6 @@
 {
-  "name": "Aadi-ERP",
-  "description": "Offline-first Aadi-ERP personal and family finance manager with English and Urdu RTL support, SQLite/Room ledger, PDF receipts & statements, budgets, savings, loans, committees, and encrypted local backups.",
+  "name": "BATVIO",
+  "description": "BATVIO — Your Money, Clearly. Offline-first personal, family & business finance manager with customizable themes, 10 native adaptive app icons, Smart Offline Sum-Minus Assistant (Urdu & English), SQLite/Room ledger, PDF receipts & statements, and encrypted .ffbak backups.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

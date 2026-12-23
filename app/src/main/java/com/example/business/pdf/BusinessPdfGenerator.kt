@@ -84,7 +84,7 @@ object BusinessPdfGenerator {
         var y = 32f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 76f), 10f, 10f, headerFill)
         canvas.drawText(
-            businessName.ifBlank { "Aadi-ERP Business" },
+            businessName.ifBlank { "BATVIO Business" },
             MARGIN_X + 18f,
             y + 32f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 19f; typeface = boldFont }
@@ -205,7 +205,7 @@ object BusinessPdfGenerator {
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9f; typeface = bodyFont }
         canvas.drawLine(MARGIN_X, PAGE_HEIGHT - 52f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 52f, divider)
         canvas.drawText(
-            "Aadi-ERP Business • ${DateFormatUtil.formatDateTime(System.currentTimeMillis(), isUrdu)}",
+            "BATVIO Business • ${DateFormatUtil.formatDateTime(System.currentTimeMillis(), isUrdu)}",
             MARGIN_X,
             PAGE_HEIGHT - 32f,
             footerPaint
@@ -252,7 +252,7 @@ object BusinessPdfGenerator {
         var y = 32f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 76f), 10f, 10f, headerFill)
         canvas.drawText(
-            businessName.ifBlank { "Aadi-ERP Business" },
+            businessName.ifBlank { "BATVIO Business" },
             MARGIN_X + 18f,
             y + 32f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 19f; typeface = boldFont }
@@ -362,7 +362,7 @@ object BusinessPdfGenerator {
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 9f; typeface = bodyFont }
         canvas.drawLine(MARGIN_X, PAGE_HEIGHT - 52f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 52f, divider)
         canvas.drawText(
-            "Aadi-ERP Business • ${DateFormatUtil.formatDateTime(System.currentTimeMillis(), isUrdu)}",
+            "BATVIO Business • ${DateFormatUtil.formatDateTime(System.currentTimeMillis(), isUrdu)}",
             MARGIN_X,
             PAGE_HEIGHT - 32f,
             footerPaint
@@ -408,7 +408,7 @@ object BusinessPdfGenerator {
         var y = 30f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 66f), 8f, 8f, headerFill)
         canvas.drawText(
-            businessName.ifBlank { "Aadi-ERP Business" },
+            businessName.ifBlank { "BATVIO Business" },
             MARGIN_X + 16f,
             y + 28f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f; typeface = boldFont }
@@ -455,7 +455,7 @@ object BusinessPdfGenerator {
         fun drawFooter(c: Canvas, pNum: Int) {
             val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
             c.drawLine(MARGIN_X, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 38f, strokePaint)
-            c.drawText("Aadi-ERP • Customer Ledger Statement", MARGIN_X, PAGE_HEIGHT - 22f, fp)
+            c.drawText("BATVIO • Customer Ledger Statement", MARGIN_X, PAGE_HEIGHT - 22f, fp)
             c.drawText("Page $pNum", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 22f, fp.apply { textAlign = Paint.Align.RIGHT })
         }
 
@@ -528,7 +528,7 @@ object BusinessPdfGenerator {
         var y = 30f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 66f), 8f, 8f, headerFill)
         canvas.drawText(
-            businessName.ifBlank { "Aadi-ERP Business" },
+            businessName.ifBlank { "BATVIO Business" },
             MARGIN_X + 16f,
             y + 28f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f; typeface = boldFont }
@@ -575,7 +575,7 @@ object BusinessPdfGenerator {
         fun drawFooter(c: Canvas, pNum: Int) {
             val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
             c.drawLine(MARGIN_X, PAGE_HEIGHT - 38f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 38f, strokePaint)
-            c.drawText("Aadi-ERP • Supplier Ledger Statement", MARGIN_X, PAGE_HEIGHT - 22f, fp)
+            c.drawText("BATVIO • Supplier Ledger Statement", MARGIN_X, PAGE_HEIGHT - 22f, fp)
             c.drawText("Page $pNum", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 22f, fp.apply { textAlign = Paint.Align.RIGHT })
         }
 
@@ -652,7 +652,7 @@ object BusinessPdfGenerator {
         fun finishAndStartNextPage(): Float {
             val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
             canvas.drawLine(MARGIN_X, PAGE_HEIGHT - 36f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 36f, strokePaint)
-            canvas.drawText("Aadi-ERP Business • Financial Report", MARGIN_X, PAGE_HEIGHT - 20f, fp)
+            canvas.drawText("BATVIO Business • Financial Report", MARGIN_X, PAGE_HEIGHT - 20f, fp)
             canvas.drawText("Page $pageNum", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 20f, fp.apply { textAlign = Paint.Align.RIGHT })
             doc.finishPage(page)
             pageNum++
@@ -665,7 +665,7 @@ object BusinessPdfGenerator {
         var y = 30f
         canvas.drawRoundRect(RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + 66f), 8f, 8f, headerFill)
         canvas.drawText(
-            businessName.ifBlank { "Aadi-ERP Business" },
+            businessName.ifBlank { "BATVIO Business" },
             MARGIN_X + 16f,
             y + 28f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f; typeface = boldFont }
@@ -773,7 +773,7 @@ object BusinessPdfGenerator {
 
         val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = slate600; textSize = 8.5f; typeface = bodyFont }
         canvas.drawLine(MARGIN_X, PAGE_HEIGHT - 36f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 36f, strokePaint)
-        canvas.drawText("Aadi-ERP Business • Offline Verified Report", MARGIN_X, PAGE_HEIGHT - 20f, fp)
+        canvas.drawText("BATVIO Business • Offline Verified Report", MARGIN_X, PAGE_HEIGHT - 20f, fp)
         canvas.drawText("Page $pageNum", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 20f, fp.apply { textAlign = Paint.Align.RIGHT })
 
         doc.finishPage(page)

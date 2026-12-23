@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_batvio_bg_white_blue" />
+    <foreground android:drawable="@drawable/ic_batvio_fg_white_blue" />
+    <monochrome android:drawable="@drawable/ic_batvio_fg_white_blue" />
+</adaptive-icon>

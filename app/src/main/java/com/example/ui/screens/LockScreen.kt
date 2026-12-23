@@ -132,6 +132,7 @@ fun LockScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(glassStr.brandTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Your Money, Clearly.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Spacer(modifier = Modifier.height(6.dp))
         Text(strings.enterPinPrompt, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.height(20.dp))

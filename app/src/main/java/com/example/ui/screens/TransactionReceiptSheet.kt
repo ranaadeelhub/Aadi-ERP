@@ -313,7 +313,7 @@ fun TransactionReceiptSheet(
                     onClick = {
                         runCatching {
                             val file = PdfReportGenerator.generateTransactionReceiptPdf(context, receiptData)
-                            PdfReportGenerator.printPdfFile(context, file, "Aadi-ERP Receipt ${receiptData.receiptNumber}")
+                            PdfReportGenerator.printPdfFile(context, file, "BATVIO Receipt ${receiptData.receiptNumber}")
                         }.onFailure { onMessage(it.message ?: "PDF print failed") }
                     },
                     modifier = Modifier.weight(1f).testTag("receipt_print_pdf_button")

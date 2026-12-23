@@ -30,10 +30,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -73,6 +75,7 @@ import com.example.notifications.LocalNotificationHelper
 import com.example.ui.FinanceUiState
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeMode
 import com.example.updater.UpdateAvailability
@@ -104,6 +107,7 @@ fun SettingsScreen(
     onAutoBackupEnabledChange: (Boolean) -> Unit = {},
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: (Boolean) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -218,6 +222,73 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Appearance & Themes Entry Card
+            item {
+                val activeIcon = remember(state.prefs.selectedAppIconId) {
+                    BatvioAppIcon.fromId(state.prefs.selectedAppIconId)
+                }
+                val activeThemeLabel = if (isUrdu) {
+                    state.prefs.themePreset.labelUr
+                } else {
+                    state.prefs.themePreset.labelEn
+                }
+                val modeLabel = when (state.prefs.themeMode) {
+                    ThemeMode.SYSTEM -> strings.themeSystem
+                    ThemeMode.LIGHT -> strings.themeLight
+                    ThemeMode.DARK -> strings.themeDark
+                }
+                val iconLabel = if (isUrdu) activeIcon.labelUr else activeIcon.labelEn
+                GlassCard(
+                    cornerRadius = 22.dp,
+                    onClick = onOpenAppearance,
+                    modifier = Modifier.testTag("settings_open_appearance_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = if (isUrdu) "ظاہری شکل" else "Appearance",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "ظاہری شکل اور تھیمز" else "Appearance",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "$activeThemeLabel • $modeLabel • $iconLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = if (isUrdu) "کھولیں" else "Open",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

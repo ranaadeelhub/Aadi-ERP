@@ -78,20 +78,22 @@ private val AppShapes = Shapes(
 fun FamilyFinanceTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     isUrdu: Boolean = false,
+    themePreset: AppThemePreset = AppThemePreset.CLASSIC_BLUE,
+    customTheme: CustomThemeConfig? = null,
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val financeColors = if (darkTheme) DarkFinanceColors else LightFinanceColors
+    val systemIsDark = isSystemInDarkTheme()
+    val resolved = resolveBatvioTheme(
+        preset = themePreset,
+        themeMode = themeMode,
+        customConfig = customTheme,
+        systemIsDark = systemIsDark,
+    )
     val typography = buildAppTypography(isUrdu = isUrdu)
 
-    CompositionLocalProvider(LocalFinanceColors provides financeColors) {
+    CompositionLocalProvider(LocalFinanceColors provides resolved.financeColors) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = resolved.colorScheme,
             typography = typography,
             shapes = AppShapes,
             content = content,

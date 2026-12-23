@@ -71,6 +71,8 @@ data class FinanceColors(
     val chartPurple: Color,
     val chartTeal: Color,
     val isDark: Boolean,
+    val navSurface: Color = bgBottom,
+    val buttonColor: Color = transfer,
 )
 
 val LightFinanceColors = FinanceColors(
@@ -100,6 +102,8 @@ val LightFinanceColors = FinanceColors(
     chartPurple = ChartPurple,
     chartTeal = ChartTeal,
     isDark = false,
+    navSurface = Color(0xE8F7F9FF),
+    buttonColor = PrimaryBlue,
 )
 
 val DarkFinanceColors = FinanceColors(
@@ -129,6 +133,8 @@ val DarkFinanceColors = FinanceColors(
     chartPurple = Color(0xFFA07CF2),
     chartTeal = Color(0xFF47D1BA),
     isDark = true,
+    navSurface = Color(0xEB111A33),
+    buttonColor = PrimaryBlueDark,
 )
 
 val LocalFinanceColors = staticCompositionLocalOf { LightFinanceColors }

@@ -192,7 +192,7 @@ fun AppUpdateContent(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.family_finance_icon_1796035026463),
+                        painter = painterResource(id = R.drawable.batvio_logo_icon_1798033758691),
                         contentDescription = strings.redesign.glass.brandTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(50.dp).clip(CircleShape)

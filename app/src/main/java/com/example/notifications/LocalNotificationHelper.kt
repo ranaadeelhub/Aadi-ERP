@@ -18,7 +18,7 @@ object LocalNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Aadi-ERP Reminders",
+                "BATVIO Reminders",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Offline reminders for due bills, budgets, and scheduled entries"
@@ -50,7 +50,7 @@ object LocalNotificationHelper {
         }
         ensureChannel(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_update_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
