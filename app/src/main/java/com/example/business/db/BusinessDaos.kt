@@ -15,6 +15,18 @@ interface BusinessProfileDao {
     @Query("SELECT * FROM business_profiles WHERE id = 1 LIMIT 1")
     suspend fun getProfileOnce(): BusinessProfileEntity?
 
+    @Query("SELECT * FROM business_profiles WHERE id = :id LIMIT 1")
+    fun observeProfileById(id: Long): Flow<BusinessProfileEntity?>
+
+    @Query("SELECT * FROM business_profiles WHERE id = :id LIMIT 1")
+    suspend fun getProfileByIdOnce(id: Long): BusinessProfileEntity?
+
+    @Query("SELECT * FROM business_profiles ORDER BY id ASC")
+    fun observeAllProfiles(): Flow<List<BusinessProfileEntity>>
+
+    @Query("SELECT * FROM business_profiles ORDER BY id ASC")
+    suspend fun getAllProfilesOnce(): List<BusinessProfileEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(profile: BusinessProfileEntity)
 }

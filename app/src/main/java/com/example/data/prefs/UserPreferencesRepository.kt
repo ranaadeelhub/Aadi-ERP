@@ -12,6 +12,8 @@ import com.example.i18n.AppLanguage
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.CustomThemeConfig
 import com.example.ui.theme.LedgerDesignConfig
+import com.example.ui.theme.ProfileAppearanceConfig
+import com.example.ui.theme.ProfileAppearanceKeys
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -51,6 +53,7 @@ data class UserPreferences(
     val activeCustomThemeId: String? = null,
     val selectedAppIconId: String = "classic_b",
     val ledgerDesign: LedgerDesignConfig = LedgerDesignConfig(),
+    val profileAppearances: Map<String, ProfileAppearanceConfig> = emptyMap(),
 ) {
     val activeCustomTheme: CustomThemeConfig?
         get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
@@ -60,6 +63,24 @@ data class UserPreferences(
             pinRecoveryQuestion.isNotBlank() &&
             !pinRecoveryAnswerHash.isNullOrBlank() &&
             !pinRecoveryAnswerSalt.isNullOrBlank()
+
+    fun legacyPersonalAppearance(): ProfileAppearanceConfig = ProfileAppearanceConfig(
+        themePreset = themePreset,
+        themeMode = themeMode,
+        customThemes = customThemes,
+        activeCustomThemeId = activeCustomThemeId,
+        ledgerDesign = ledgerDesign,
+        hideBalances = hideBalances,
+    )
+
+    fun appearanceFor(profileKey: String): ProfileAppearanceConfig {
+        profileAppearances[profileKey]?.let { return it }
+        return if (profileKey == ProfileAppearanceKeys.PERSONAL) {
+            legacyPersonalAppearance()
+        } else {
+            ProfileAppearanceConfig()
+        }
+    }
 }
 
 class UserPreferencesRepository(private val context: Context) {
@@ -93,6 +114,7 @@ class UserPreferencesRepository(private val context: Context) {
         val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
         val SELECTED_APP_ICON_ID = stringPreferencesKey("selected_app_icon_id")
         val LEDGER_DESIGN_JSON = stringPreferencesKey("ledger_design_json")
+        val PROFILE_APPEARANCES_JSON = stringPreferencesKey("profile_appearances_json")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -129,6 +151,7 @@ class UserPreferencesRepository(private val context: Context) {
             activeCustomThemeId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID],
             selectedAppIconId = prefs[Keys.SELECTED_APP_ICON_ID] ?: "classic_b",
             ledgerDesign = LedgerDesignConfig.fromJson(prefs[Keys.LEDGER_DESIGN_JSON]),
+            profileAppearances = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON]),
         )
     }
 
@@ -243,60 +266,27 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setHideBalances(hide: Boolean) {
-        context.dataStore.edit { it[Keys.HIDE_BALANCES] = hide }
+        updateProfileAppearance(ProfileAppearanceKeys.PERSONAL) { it.copy(hideBalances = hide) }
     }
 
     suspend fun setThemePreset(preset: AppThemePreset) {
-        context.dataStore.edit { it[Keys.THEME_PRESET] = preset.id }
+        updateProfileAppearance(ProfileAppearanceKeys.PERSONAL) { it.copy(themePreset = preset) }
     }
 
     suspend fun setThemeSelection(preset: AppThemePreset, mode: ThemeMode, customThemeId: String? = null) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.THEME_PRESET] = preset.id
-            prefs[Keys.THEME_MODE] = mode.name
-            if (customThemeId != null) {
-                prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = customThemeId
-            }
-        }
+        setProfileThemeSelection(ProfileAppearanceKeys.PERSONAL, preset, mode, customThemeId)
     }
 
     suspend fun saveCustomTheme(config: CustomThemeConfig, applyImmediately: Boolean = true) {
-        context.dataStore.edit { prefs ->
-            val current = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON]).toMutableList()
-            val idx = current.indexOfFirst { it.id == config.id }
-            if (idx >= 0) current[idx] = config else current.add(config)
-            prefs[Keys.CUSTOM_THEMES_JSON] = CustomThemeConfig.serializeList(current)
-            if (applyImmediately) {
-                prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = config.id
-                prefs[Keys.THEME_PRESET] = AppThemePreset.CUSTOM.id
-            }
-        }
+        saveProfileCustomTheme(ProfileAppearanceKeys.PERSONAL, config, applyImmediately)
     }
 
     suspend fun deleteCustomTheme(id: String) {
-        context.dataStore.edit { prefs ->
-            val remaining = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON])
-                .filterNot { it.id == id }
-            prefs[Keys.CUSTOM_THEMES_JSON] = CustomThemeConfig.serializeList(remaining)
-            if (prefs[Keys.ACTIVE_CUSTOM_THEME_ID] == id) {
-                val fallback = remaining.firstOrNull()?.id
-                if (fallback != null) {
-                    prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = fallback
-                } else {
-                    prefs.remove(Keys.ACTIVE_CUSTOM_THEME_ID)
-                    if (prefs[Keys.THEME_PRESET] == AppThemePreset.CUSTOM.id) {
-                        prefs[Keys.THEME_PRESET] = AppThemePreset.CLASSIC_BLUE.id
-                    }
-                }
-            }
-        }
+        deleteProfileCustomTheme(ProfileAppearanceKeys.PERSONAL, id)
     }
 
     suspend fun selectCustomTheme(id: String) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = id
-            prefs[Keys.THEME_PRESET] = AppThemePreset.CUSTOM.id
-        }
+        selectProfileCustomTheme(ProfileAppearanceKeys.PERSONAL, id)
     }
 
     suspend fun setSelectedAppIcon(iconId: String) {
@@ -304,10 +294,140 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLedgerDesign(config: LedgerDesignConfig) {
-        context.dataStore.edit { it[Keys.LEDGER_DESIGN_JSON] = config.toJson() }
+        setProfileLedgerDesign(ProfileAppearanceKeys.PERSONAL, config)
     }
 
     suspend fun resetLedgerDesign() {
-        context.dataStore.edit { it.remove(Keys.LEDGER_DESIGN_JSON) }
+        resetProfileLedgerDesign(ProfileAppearanceKeys.PERSONAL)
+    }
+
+    private fun readProfileAppearanceFromPrefs(
+        prefs: Preferences,
+        profileKey: String,
+    ): ProfileAppearanceConfig {
+        val map = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON])
+        map[profileKey]?.let { return it }
+        return if (profileKey == ProfileAppearanceKeys.PERSONAL) {
+            ProfileAppearanceConfig(
+                themePreset = AppThemePreset.fromId(prefs[Keys.THEME_PRESET]),
+                themeMode = runCatching {
+                    ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+                }.getOrDefault(ThemeMode.SYSTEM),
+                customThemes = CustomThemeConfig.deserializeList(prefs[Keys.CUSTOM_THEMES_JSON]),
+                activeCustomThemeId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID],
+                ledgerDesign = LedgerDesignConfig.fromJson(prefs[Keys.LEDGER_DESIGN_JSON]),
+                hideBalances = prefs[Keys.HIDE_BALANCES] ?: false,
+            )
+        } else {
+            ProfileAppearanceConfig()
+        }
+    }
+
+    private fun mirrorPersonalToLegacyKeys(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        config: ProfileAppearanceConfig,
+    ) {
+        prefs[Keys.THEME_PRESET] = config.themePreset.id
+        prefs[Keys.THEME_MODE] = config.themeMode.name
+        prefs[Keys.CUSTOM_THEMES_JSON] = CustomThemeConfig.serializeList(config.customThemes)
+        if (config.activeCustomThemeId != null) {
+            prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = config.activeCustomThemeId
+        } else {
+            prefs.remove(Keys.ACTIVE_CUSTOM_THEME_ID)
+        }
+        prefs[Keys.LEDGER_DESIGN_JSON] = config.ledgerDesign.toJson()
+        prefs[Keys.HIDE_BALANCES] = config.hideBalances
+    }
+
+    suspend fun setProfileAppearance(profileKey: String, config: ProfileAppearanceConfig) {
+        context.dataStore.edit { prefs ->
+            val map = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON]).toMutableMap()
+            map[profileKey] = config
+            prefs[Keys.PROFILE_APPEARANCES_JSON] = ProfileAppearanceConfig.serializeMap(map)
+            if (profileKey == ProfileAppearanceKeys.PERSONAL) {
+                mirrorPersonalToLegacyKeys(prefs, config)
+            }
+        }
+    }
+
+    suspend fun updateProfileAppearance(
+        profileKey: String,
+        transform: (ProfileAppearanceConfig) -> ProfileAppearanceConfig,
+    ) {
+        context.dataStore.edit { prefs ->
+            val map = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON]).toMutableMap()
+            val updated = transform(readProfileAppearanceFromPrefs(prefs, profileKey))
+            map[profileKey] = updated
+            prefs[Keys.PROFILE_APPEARANCES_JSON] = ProfileAppearanceConfig.serializeMap(map)
+            if (profileKey == ProfileAppearanceKeys.PERSONAL) {
+                mirrorPersonalToLegacyKeys(prefs, updated)
+            }
+        }
+    }
+
+    suspend fun setProfileThemeSelection(
+        profileKey: String,
+        preset: AppThemePreset,
+        mode: ThemeMode,
+        customThemeId: String? = null,
+    ) {
+        updateProfileAppearance(profileKey) { current ->
+            current.copy(
+                themePreset = preset,
+                themeMode = mode,
+                activeCustomThemeId = customThemeId ?: current.activeCustomThemeId,
+            )
+        }
+    }
+
+    suspend fun saveProfileCustomTheme(
+        profileKey: String,
+        config: CustomThemeConfig,
+        applyImmediately: Boolean = true,
+    ) {
+        updateProfileAppearance(profileKey) { current ->
+            val list = current.customThemes.toMutableList()
+            val idx = list.indexOfFirst { it.id == config.id }
+            if (idx >= 0) list[idx] = config else list.add(config)
+            current.copy(
+                customThemes = list,
+                activeCustomThemeId = if (applyImmediately) config.id else current.activeCustomThemeId,
+                themePreset = if (applyImmediately) AppThemePreset.CUSTOM else current.themePreset,
+            )
+        }
+    }
+
+    suspend fun deleteProfileCustomTheme(profileKey: String, id: String) {
+        updateProfileAppearance(profileKey) { current ->
+            val remaining = current.customThemes.filterNot { it.id == id }
+            val nextActive = if (current.activeCustomThemeId == id) remaining.firstOrNull()?.id else current.activeCustomThemeId
+            val nextPreset = if (current.activeCustomThemeId == id && nextActive == null && current.themePreset == AppThemePreset.CUSTOM) {
+                AppThemePreset.CLASSIC_BLUE
+            } else {
+                current.themePreset
+            }
+            current.copy(
+                customThemes = remaining,
+                activeCustomThemeId = nextActive,
+                themePreset = nextPreset,
+            )
+        }
+    }
+
+    suspend fun selectProfileCustomTheme(profileKey: String, id: String) {
+        updateProfileAppearance(profileKey) { current ->
+            current.copy(
+                activeCustomThemeId = id,
+                themePreset = AppThemePreset.CUSTOM,
+            )
+        }
+    }
+
+    suspend fun setProfileLedgerDesign(profileKey: String, config: LedgerDesignConfig) {
+        updateProfileAppearance(profileKey) { it.copy(ledgerDesign = config) }
+    }
+
+    suspend fun resetProfileLedgerDesign(profileKey: String) {
+        updateProfileAppearance(profileKey) { it.copy(ledgerDesign = LedgerDesignConfig()) }
     }
 }

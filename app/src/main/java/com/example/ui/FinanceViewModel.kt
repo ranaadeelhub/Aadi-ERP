@@ -6,8 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.assistant.AssistantConversationContext
 import com.example.assistant.AssistantLedgerSnapshot
 import com.example.assistant.AssistantMessage
+import com.example.assistant.AssistantProfileType
 import com.example.assistant.BatvioSmartAssistantEngine
 import com.example.business.db.BusinessDatabase
 import com.example.data.backup.AutoBackupManager
@@ -91,6 +93,7 @@ data class BudgetStatus(
     val remainingMinor: Long,
     val percent: Int,
     val alertLevel: BudgetAlertLevel,
+    val iconKey: String? = null,
 )
 
 data class PendingImportPayload(
@@ -185,6 +188,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     private val updateFlow = MutableStateFlow(AppUpdateUiState())
     private val assistantMessagesFlow = MutableStateFlow<List<AssistantMessage>>(emptyList())
     val assistantMessages: StateFlow<List<AssistantMessage>> = assistantMessagesFlow
+    private val isAssistantProcessingFlow = MutableStateFlow(false)
+    val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
+    private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
     private var nextUserMsgId = -1L
     private var downloadJob: Job? = null
     private var pendingAutoDownloadAfterCheck = false
@@ -311,13 +317,19 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 pct >= 75 -> BudgetAlertLevel.WARN_75
                 else -> BudgetAlertLevel.NONE
             }
+            val iconKey = when (b.scope) {
+                BudgetScope.OVERALL -> "overall"
+                BudgetScope.CATEGORY -> categoryMap[b.targetId]?.iconKey
+                BudgetScope.MEMBER -> "member"
+            }
             BudgetStatus(
                 budget = b,
                 label = label,
                 spentMinor = spent,
                 remainingMinor = b.limitMinor - spent,
                 percent = pct,
-                alertLevel = level
+                alertLevel = level,
+                iconKey = iconKey,
             )
         }
 
@@ -596,6 +608,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updatePersonalAppearance(config: com.example.ui.theme.ProfileAppearanceConfig) {
+        viewModelScope.launch {
+            prefsRepo.setProfileAppearance(com.example.ui.theme.ProfileAppearanceKeys.PERSONAL, config)
+        }
+    }
+
     fun applyAppIcon(icon: BatvioAppIcon) {
         viewModelScope.launch {
             val applied = AppIconManager.applyLauncherIcon(getApplication(), icon)
@@ -616,33 +634,48 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             id = nextUserMsgId--,
             isUser = true,
             text = clean,
+            profileBadge = "Personal Finance",
         )
         assistantMessagesFlow.update { it + userMsg }
+        isAssistantProcessingFlow.value = true
         viewModelScope.launch {
-            val snapshot = AssistantLedgerSnapshot(
-                accounts = currentState.accounts,
-                transactions = currentState.transactions,
-                categories = currentState.categories,
-                members = currentState.allMembersById.values.toList(),
-                splits = currentState.splitsByTxId.values.flatten(),
-                loans = currentState.loans,
-                repayments = currentState.repayments,
-                defaultCurrencyCode = currentState.prefs.currencyCode,
-                nowMillis = System.currentTimeMillis(),
-            )
-            val reply = withContext(Dispatchers.Default) {
-                BatvioSmartAssistantEngine.answer(
-                    rawQuery = clean,
-                    snapshot = snapshot,
-                    isUrdu = currentState.prefs.language.isUrdu,
+            try {
+                val snapshot = AssistantLedgerSnapshot(
+                    accounts = currentState.accounts,
+                    transactions = currentState.transactions,
+                    categories = currentState.categories,
+                    members = currentState.allMembersById.values.toList(),
+                    splits = currentState.splitsByTxId.values.flatten(),
+                    loans = currentState.loans,
+                    repayments = currentState.repayments,
+                    defaultCurrencyCode = currentState.prefs.currencyCode,
+                    nowMillis = System.currentTimeMillis(),
+                    budgets = currentState.budgets,
+                    currentMonthKey = currentState.currentMonthKey,
+                    goals = currentState.goals,
+                    bills = currentState.bills,
+                    profileName = "Personal Finance",
                 )
+                val result = withContext(Dispatchers.Default) {
+                    BatvioSmartAssistantEngine.answerWithContext(
+                        rawQuery = clean,
+                        snapshot = snapshot,
+                        isUrdu = currentState.prefs.language.isUrdu,
+                        context = assistantContext,
+                        activeProfile = AssistantProfileType.PERSONAL,
+                    )
+                }
+                assistantContext = result.updatedContext
+                assistantMessagesFlow.update { it + result.message }
+            } finally {
+                isAssistantProcessingFlow.value = false
             }
-            assistantMessagesFlow.update { it + reply }
         }
     }
 
     fun clearAssistantConversation() {
         assistantMessagesFlow.value = emptyList()
+        assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
     }
 
     fun setCurrency(code: String) {
@@ -797,7 +830,25 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
 
     // Categories
     fun addCustomCategory(name: String, type: CategoryType) {
-        viewModelScope.launch { repo.createCustomCategory(name, type) }
+        addCustomCategoryWithIcon(name = name, type = type, iconKey = "custom")
+    }
+
+    fun addCustomCategoryWithIcon(
+        name: String,
+        type: CategoryType,
+        iconKey: String = "custom",
+        onCreated: (Long?) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            runCatching { repo.createCustomCategory(name, type, iconKey) }
+                .onSuccess { newId ->
+                    onCreated(newId)
+                }
+                .onFailure { err ->
+                    showMessage(err.message ?: "Could not add category")
+                    onCreated(null)
+                }
+        }
     }
 
     fun updateCustomCategory(category: CategoryEntity, newName: String) {

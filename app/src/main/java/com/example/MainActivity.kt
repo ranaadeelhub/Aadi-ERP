@@ -5,6 +5,11 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,6 +90,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.business.db.BusinessProfileEntity
 import com.example.business.ui.BusinessViewModel
 import com.example.business.ui.screens.BusinessShell
 import com.example.data.db.CategoryEntity
@@ -92,6 +98,7 @@ import com.example.data.db.CategoryType
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.data.prefs.AppSection
+import com.example.ui.theme.ProfileAppearanceKeys
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
@@ -170,12 +177,24 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun FamilyFinanceApp(
     viewModel: FinanceViewModel = viewModel(),
+    businessViewModel: BusinessViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val bizState by businessViewModel.uiState.collectAsStateWithLifecycle()
     val isUrdu = state.prefs.language.isUrdu
     val strings = if (isUrdu) UrduStrings else EnglishStrings
     val layoutDir = if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Personal Finance is ALWAYS the default landing page whenever the app starts.
+    var activeSection by remember { mutableStateOf(AppSection.PERSONAL) }
+
+    val activeProfileKey = if (activeSection == AppSection.PERSONAL) {
+        ProfileAppearanceKeys.PERSONAL
+    } else {
+        ProfileAppearanceKeys.business(bizState.activeBusinessId)
+    }
+    val activeAppearance = state.prefs.appearanceFor(activeProfileKey)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -192,10 +211,11 @@ fun FamilyFinanceApp(
         LocalLayoutDirection provides layoutDir
     ) {
         FamilyFinanceTheme(
-            themeMode = state.prefs.themeMode,
+            themeMode = activeAppearance.themeMode,
             isUrdu = isUrdu,
-            themePreset = state.prefs.themePreset,
-            customTheme = state.prefs.activeCustomTheme,
+            themePreset = activeAppearance.themePreset,
+            customTheme = activeAppearance.activeCustomTheme,
+            profileAppearance = activeAppearance,
         ) {
             AadiGlassBackground {
                 if (!state.isReady) {
@@ -227,22 +247,44 @@ fun FamilyFinanceApp(
                     return@AadiGlassBackground
                 }
 
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.statusBars)
                 ) {
-                    AppSectionSwitcherBar(
-                        activeSection = state.prefs.activeAppSection,
-                        onSelectSection = viewModel::setActiveAppSection
-                    )
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (state.prefs.activeAppSection) {
-                            AppSection.PERSONAL -> MainShell(state = state, viewModel = viewModel)
-                            AppSection.BUSINESS -> {
-                                val businessViewModel: BusinessViewModel = viewModel()
-                                BusinessShell(viewModel = businessViewModel)
-                            }
+                    AnimatedContent(
+                        targetState = activeSection to bizState.activeBusinessId,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180))
+                        },
+                        label = "profile_switch_transition"
+                    ) { (section, _) ->
+                        when (section) {
+                            AppSection.PERSONAL -> MainShell(
+                                state = state,
+                                viewModel = viewModel,
+                                businessProfiles = bizState.profiles,
+                                onSwitchToBusiness = { bizId ->
+                                    businessViewModel.switchBusinessProfile(bizId)
+                                    activeSection = AppSection.BUSINESS
+                                },
+                                onCreateBusinessProfile = { name ->
+                                    businessViewModel.createBusinessProfile(name) {
+                                        activeSection = AppSection.BUSINESS
+                                    }
+                                }
+                            )
+                            AppSection.BUSINESS -> BusinessShell(
+                                viewModel = businessViewModel,
+                                onBackToPersonal = { activeSection = AppSection.PERSONAL },
+                                onSwitchBusinessProfile = { bizId ->
+                                    businessViewModel.switchBusinessProfile(bizId)
+                                },
+                                onCreateBusinessProfile = { name ->
+                                    businessViewModel.createBusinessProfile(name)
+                                },
+                                onApplyAppIcon = viewModel::applyAppIcon,
+                            )
                         }
                     }
                 }
@@ -252,105 +294,17 @@ fun FamilyFinanceApp(
 }
 
 @Composable
-private fun AppSectionSwitcherBar(
-    activeSection: AppSection,
-    onSelectSection: (AppSection) -> Unit,
-) {
-    val strings = LocalAppStrings.current
-    val bStr = strings.business
-    val fin = LocalFinanceColors.current
-    val barShape = RoundedCornerShape(999.dp)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            shape = barShape,
-            color = fin.glassSurface,
-            border = BorderStroke(1.dp, fin.glassBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(barShape)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SectionSwitchPill(
-                    label = bStr.sectionPersonal,
-                    icon = Icons.Filled.Person,
-                    selected = activeSection == AppSection.PERSONAL,
-                    onClick = { onSelectSection(AppSection.PERSONAL) },
-                    modifier = Modifier.weight(1f).testTag("section_switcher_PERSONAL")
-                )
-                SectionSwitchPill(
-                    label = bStr.sectionBusiness,
-                    icon = Icons.Filled.Storefront,
-                    selected = activeSection == AppSection.BUSINESS,
-                    onClick = { onSelectSection(AppSection.BUSINESS) },
-                    modifier = Modifier.weight(1f).testTag("section_switcher_BUSINESS")
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionSwitchPill(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val fin = LocalFinanceColors.current
-    val shape = RoundedCornerShape(999.dp)
-    val bgMod = if (selected) {
-        Modifier
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)))
-    } else {
-        Modifier.clip(shape)
-    }
-    Row(
-        modifier = modifier
-            .then(bgMod)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
 private fun MainShell(
     state: FinanceUiState,
     viewModel: FinanceViewModel,
+    businessProfiles: List<BusinessProfileEntity> = emptyList(),
+    onSwitchToBusiness: (Long) -> Unit = {},
+    onCreateBusinessProfile: (String) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
+    val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
     var showAppearanceScreen by remember { mutableStateOf(false) }
@@ -490,6 +444,7 @@ private fun MainShell(
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     if (showAppearanceScreen) {
+                        val personalAppearance = state.prefs.appearanceFor(ProfileAppearanceKeys.PERSONAL)
                         AppearanceSettingsScreen(
                             prefs = state.prefs,
                             isUrdu = state.prefs.language.isUrdu,
@@ -505,7 +460,11 @@ private fun MainShell(
                             openLedgerTabInitially = openAppearanceOnLedger,
                             currencyCode = state.prefs.currencyCode,
                             onApplyLedgerDesign = viewModel::setLedgerDesign,
-                            onResetLedgerDesign = viewModel::resetLedgerDesign
+                            onResetLedgerDesign = viewModel::resetLedgerDesign,
+                            profileTitle = if (state.prefs.language.isUrdu) "پرسنل فنانس" else "Personal Finance",
+                            isBusinessProfile = false,
+                            profileAppearance = personalAppearance,
+                            onUpdateProfileAppearance = viewModel::updatePersonalAppearance,
                         )
                     } else if (activeCategoryLedger != null) {
                         CategoryLedgerScreen(
@@ -535,7 +494,10 @@ private fun MainShell(
                                 showAssistantScreen = false
                                 showTransactionsScreen = true
                             },
-                            onBack = { showAssistantScreen = false }
+                            onBack = { showAssistantScreen = false },
+                            isProcessing = isAssistantProcessing,
+                            profileBadge = "Personal Finance",
+                            isBusinessMode = false,
                         )
                     } else if (showTransactionsScreen) {
                         TransactionsScreen(
@@ -594,7 +556,11 @@ private fun MainShell(
                                 onOpenNotifications = { showNotificationsSheet = true },
                                 onOpenAssistant = { showAssistantScreen = true },
                                 onOpenCategoryLedger = { cat -> activeCategoryLedger = cat },
-                                onOpenReceipt = { tx -> showReceiptForTx = tx }
+                                onOpenReceipt = { tx -> showReceiptForTx = tx },
+                                businessProfiles = businessProfiles,
+                                onSwitchToBusiness = onSwitchToBusiness,
+                                onCreateBusinessProfile = onCreateBusinessProfile,
+                                onOpenAppearance = { showAppearanceScreen = true }
                             )
 
                             AppTab.ANALYTICS -> ReportsScreen(
@@ -613,6 +579,7 @@ private fun MainShell(
                                 onWithdrawGoal = viewModel::withdrawGoal,
                                 onUpdateAssetLiability = viewModel::updateAssetLiability,
                                 onOpenTransaction = { tx -> showReceiptForTx = tx },
+                                onAddCustomCategory = viewModel::addCustomCategoryWithIcon,
                                 onMessage = viewModel::showMessage
                             )
 

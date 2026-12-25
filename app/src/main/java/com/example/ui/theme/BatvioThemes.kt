@@ -22,20 +22,30 @@ enum class AppThemePreset(
     val previewBgHex: String,
     val prefersDark: Boolean = false,
 ) {
-    CLASSIC_BLUE("classic_blue", "Classic Blue", "کلاسک بلیو", "#2468F5", "#1452D8", "#EDF1FC"),
+    CLASSIC_BLUE("classic_blue", "Classic Blue & White", "کلاسک بلیو اینڈ وائٹ", "#2468F5", "#1452D8", "#EDF1FC"),
+    DARK_PREMIUM("dark_premium", "Modern Dark", "ماڈرن ڈارک", "#38BDF8", "#818CF8", "#0A0E17", prefersDark = true),
+    MODERN_LIGHT("modern_light", "Modern Light", "ماڈرن لائٹ", "#2563EB", "#0EA5E9", "#F9FBFF"),
+    MIDNIGHT_BLUE("midnight_blue", "Midnight Blue", "مڈ نائٹ بلیو", "#4F7CFF", "#1E3A8A", "#0B1226", prefersDark = true),
+    GRAPHITE("graphite", "Elegant Grey", "ایلیگینٹ گرے", "#475569", "#334155", "#F1F5F9"),
+    SOFT_WHITE("soft_white", "Soft Minimal", "سافٹ منیمل", "#3B5BDB", "#5C7CFA", "#F8FAFC"),
     OCEAN_BLUE("ocean_blue", "Ocean Blue", "اوشن بلیو", "#0284C7", "#0369A1", "#E6F4FB"),
     SKY_BLUE("sky_blue", "Sky Blue", "اسکائی بلیو", "#0EA5E9", "#38BDF8", "#EFF8FF"),
-    MIDNIGHT_BLUE("midnight_blue", "Midnight Blue", "مڈ نائٹ بلیو", "#4F7CFF", "#1E3A8A", "#0B1226", prefersDark = true),
-    SOFT_WHITE("soft_white", "Soft White", "سافٹ وائٹ", "#3B5BDB", "#5C7CFA", "#F8FAFC"),
     ARCTIC_BLUE("arctic_blue", "Arctic Blue", "آرکٹک بلیو", "#0891B2", "#0E7490", "#ECFEFF"),
     ROYAL_BLUE("royal_blue", "Royal Blue", "رائل بلیو", "#2563EB", "#4F46E5", "#EEF2FF"),
     EMERALD("emerald", "Emerald", "زمرد (ایمرالڈ)", "#059669", "#047857", "#ECFDF5"),
     LAVENDER("lavender", "Lavender", "لیوینڈر", "#7C3AED", "#6D28D9", "#F5F3FF"),
-    GRAPHITE("graphite", "Graphite", "گریفائٹ", "#475569", "#334155", "#F1F5F9"),
-    DARK_PREMIUM("dark_premium", "Dark Premium", "ڈارک پریمیم", "#38BDF8", "#818CF8", "#0A0E17", prefersDark = true),
     CUSTOM("custom", "Custom Theme", "کسٹم تھیم", "#2468F5", "#1452D8", "#EDF1FC");
 
     companion object {
+        val featuredPresets: List<AppThemePreset> = listOf(
+            CLASSIC_BLUE,
+            DARK_PREMIUM,
+            MODERN_LIGHT,
+            MIDNIGHT_BLUE,
+            GRAPHITE,
+            SOFT_WHITE,
+        )
+
         fun fromId(id: String?): AppThemePreset =
             entries.firstOrNull { it.id == id } ?: CLASSIC_BLUE
     }
@@ -544,6 +554,20 @@ fun resolveBatvioTheme(
             onText = Color(0xFF0F172A), mutedText = Color(0xFF64748B), softContainer = Color(0xFFE2E8F0),
             outline = Color(0xFFCBD5E1), orbA = Color(0xFFCBD5E1), orbB = Color(0xFFE2E8F0),
             heroStart = Color(0xFF1E293B), heroEnd = Color(0xFF475569), navSurface = Color(0xF0F8FAFC), isDark = false
+        )
+
+        AppThemePreset.MODERN_LIGHT -> if (forceDark) PaletteSpec(
+            primary = Color(0xFF60A5FA), secondary = Color(0xFF3B82F6), accent = Color(0xFF2DD4BF),
+            bgTop = Color(0xFF0E1420), bgBottom = Color(0xFF141C2B), cardLight = Color(0xFF1B2538),
+            onText = Color(0xFFF1F5F9), mutedText = Color(0xFF94A3B8), softContainer = Color(0xFF213049),
+            outline = Color(0xFF2E4060), orbA = Color(0xFF2563EB), orbB = Color(0xFF0EA5E9),
+            heroStart = Color(0xFF1E3A8A), heroEnd = Color(0xFF2563EB), navSurface = Color(0xF0111827), isDark = true
+        ) else PaletteSpec(
+            primary = Color(0xFF2563EB), secondary = Color(0xFF1D4ED8), accent = Color(0xFF0EA5E9),
+            bgTop = Color(0xFFF9FBFF), bgBottom = Color(0xFFFFFFFF), cardLight = Color(0xFFFFFFFF),
+            onText = Color(0xFF0F172A), mutedText = Color(0xFF64748B), softContainer = Color(0xFFEFF6FF),
+            outline = Color(0xFFE2E8F0), orbA = Color(0xFFDBEAFE), orbB = Color(0xFFE0F2FE),
+            heroStart = Color(0xFF1D4ED8), heroEnd = Color(0xFF3B82F6), navSurface = Color(0xF7FFFFFF), isDark = false
         )
 
         AppThemePreset.DARK_PREMIUM -> PaletteSpec(

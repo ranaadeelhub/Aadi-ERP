@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,9 +27,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Savings
@@ -91,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.db.AssetLiabilityEntity
 import com.example.data.db.AssetLiabilityKind
 import com.example.data.db.BudgetScope
+import com.example.data.db.CategoryEntity
 import com.example.data.db.CategoryType
 import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.TransactionEntity
@@ -109,8 +114,11 @@ import com.example.ui.components.DonutSlice
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.components.SelectableCategoryIcons
+import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalProfileAppearance
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 import java.text.SimpleDateFormat
@@ -150,6 +158,7 @@ fun ReportsScreen(
     onWithdrawGoal: ((Long, Long, Long, String) -> Unit)? = null,
     onUpdateAssetLiability: ((AssetLiabilityEntity) -> Unit)? = null,
     onOpenTransaction: ((TransactionEntity) -> Unit)? = null,
+    onAddCustomCategory: ((String, CategoryType, String, (Long?) -> Unit) -> Unit)? = null,
     onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -157,6 +166,7 @@ fun ReportsScreen(
     val context = LocalContext.current
     val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
+    val profileAppearance = LocalProfileAppearance.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -176,6 +186,9 @@ fun ReportsScreen(
 
     var showBudgetDialog by remember { mutableStateOf(false) }
     var editingBudgetStatus by remember { mutableStateOf<BudgetStatus?>(null) }
+    var preselectedBudgetScope by remember { mutableStateOf<BudgetScope?>(null) }
+    var preselectedBudgetCategoryId by remember { mutableStateOf<Long?>(null) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var editingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
     var contributeGoalId by remember { mutableStateOf<Long?>(null) }
@@ -970,39 +983,342 @@ fun ReportsScreen(
                 }
 
                 ReportsTab.BUDGETS -> {
+                    val allExpenseCategories = state.categories.filter { it.type == CategoryType.EXPENSE }
+                    val categoryBudgetById = state.budgetStatuses
+                        .filter { it.budget.scope == BudgetScope.CATEGORY && it.budget.targetId != null }
+                        .associateBy { it.budget.targetId!! }
+                    val totalBudgetLimit = state.budgetStatuses
+                        .firstOrNull { it.budget.scope == BudgetScope.OVERALL }?.budget?.limitMinor
+                        ?: state.budgetStatuses.filter { it.budget.scope == BudgetScope.CATEGORY }.sumOf { it.budget.limitMinor }
+                    val monthlySpentByCat = state.transactions
+                        .filter {
+                            it.type == TransactionType.EXPENSE &&
+                                it.categoryId != null &&
+                                DateFormatUtil.monthKey(it.timestamp) == state.currentMonthKey
+                        }
+                        .groupBy { it.categoryId!! }
+                        .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
+                    val totalSpentMonth = state.monthlyExpenseMinor
+                    val summaryRemaining = totalBudgetLimit - totalSpentMonth
+                    val summaryPct = if (totalBudgetLimit > 0L) ((totalSpentMonth * 100L) / totalBudgetLimit).toInt() else 0
+
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(strings.budgetsTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            FilledTonalButton(
-                                onClick = { editingBudgetStatus = null; showBudgetDialog = true },
-                                modifier = Modifier.testTag("add_budget_button")
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.setBudget)
+                                Text(
+                                    text = strings.budgetsTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        editingBudgetStatus = null
+                                        preselectedBudgetScope = null
+                                        preselectedBudgetCategoryId = null
+                                        showBudgetDialog = true
+                                    },
+                                    modifier = Modifier.testTag("add_budget_button")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(strings.setBudget)
+                                }
+                            }
+                            if (onAddCustomCategory != null) {
+                                OutlinedButton(
+                                    onClick = { showAddCategoryDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("budget_add_custom_category_button"),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Category, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isUrdu) "+ نئی کیٹیگری شامل کریں" else "Add Custom Category",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
+
+                    if (totalBudgetLimit > 0L) {
+                        item {
+                            GlassCard(cornerRadius = 22.dp, contentPadding = 16.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = if (isUrdu) "ماہانہ بجٹ کا خلاصہ" else "Monthly Budget Summary",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        AmountText(
+                                            amountMinor = totalBudgetLimit,
+                                            currencyCode = currency,
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (summaryPct >= 100) finColors.expenseContainer else MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "$summaryPct%",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (summaryPct >= 100) finColors.expense else MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                AnimatedGlassProgressBar(
+                                    progress = (summaryPct / 100f).coerceIn(0f, 1f),
+                                    height = 10.dp,
+                                    fillColors = if (summaryPct >= 100) {
+                                        listOf(finColors.expense, finColors.warning)
+                                    } else {
+                                        listOf(MaterialTheme.colorScheme.primary, finColors.chartBlue)
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${strings.spent}: ${MoneyFormat.format(totalSpentMonth, currency)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${strings.remaining}: ${MoneyFormat.format(summaryRemaining, currency)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = if (summaryRemaining < 0L) finColors.expense else finColors.income
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (state.budgetStatuses.isEmpty()) {
                         item {
                             EmptyStateCard(title = strings.budgetsTitle, subtitle = strings.overallMonthlyBudget)
                         }
                     } else {
                         items(state.budgetStatuses, key = { it.budget.id }) { bs ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 BudgetStatusCard(status = bs, currencyCode = currency, modifier = Modifier.weight(1f))
-                                IconButton(
-                                    onClick = { editingBudgetStatus = bs; showBudgetDialog = true },
-                                    modifier = Modifier.testTag("edit_budget_${bs.budget.id}")
-                                ) {
-                                    Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editBudget, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    IconButton(
+                                        onClick = {
+                                            editingBudgetStatus = bs
+                                            preselectedBudgetScope = null
+                                            preselectedBudgetCategoryId = null
+                                            showBudgetDialog = true
+                                        },
+                                        modifier = Modifier.testTag("edit_budget_${bs.budget.id}")
+                                    ) {
+                                        Icon(Icons.Filled.Edit, contentDescription = strings.personalUpgrade.editBudget, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteBudget(bs.budget.id) },
+                                        modifier = Modifier.testTag("delete_budget_${bs.budget.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = strings.deleteTransaction)
+                                    }
                                 }
-                                IconButton(onClick = { onDeleteBudget(bs.budget.id) }) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = strings.deleteTransaction)
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isUrdu) "تمام اخراجاتی کیٹیگریز (${allExpenseCategories.size})" else "All Expense Categories (${allExpenseCategories.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    items(allExpenseCategories, key = { "budget_cat_${it.id}" }) { cat ->
+                        val catBudget = categoryBudgetById[cat.id]
+                        val spent = monthlySpentByCat[cat.id] ?: 0L
+                        val catName = if (isUrdu) cat.nameUrdu else cat.name
+                        val limit = catBudget?.budget?.limitMinor ?: 0L
+                        val pct = if (limit > 0L) ((spent * 100L) / limit).toInt() else 0
+                        val iconShape = profileAppearance.iconStyle.containerShape(12)
+                        val accentColor = when {
+                            catBudget == null -> MaterialTheme.colorScheme.primary
+                            pct >= 100 -> finColors.expense
+                            pct >= 90 -> finColors.warning
+                            pct >= 75 -> finColors.goldAccent
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("budget_category_row_${cat.id}"),
+                            cornerRadius = 18.dp,
+                            contentPadding = 14.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(iconShape)
+                                        .background(accentColor.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = categoryIconFor(cat.iconKey),
+                                        contentDescription = catName,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = catName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (cat.isCustom) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = if (isUrdu) "کسٹم" else "Custom",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (catBudget != null) {
+                                            "${strings.spent}: ${MoneyFormat.format(spent, currency)} / ${MoneyFormat.format(limit, currency)}"
+                                        } else {
+                                            "${strings.spent}: ${MoneyFormat.format(spent, currency)}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (catBudget != null) {
+                                    IconButton(
+                                        onClick = {
+                                            editingBudgetStatus = catBudget
+                                            preselectedBudgetScope = null
+                                            preselectedBudgetCategoryId = null
+                                            showBudgetDialog = true
+                                        },
+                                        modifier = Modifier.testTag("budget_cat_edit_${cat.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = strings.personalUpgrade.editBudget,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            editingBudgetStatus = null
+                                            preselectedBudgetScope = BudgetScope.CATEGORY
+                                            preselectedBudgetCategoryId = cat.id
+                                            showBudgetDialog = true
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("budget_cat_set_${cat.id}")
+                                    ) {
+                                        Text(
+                                            text = if (isUrdu) "حد مقرر کریں" else "Set Limit",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            if (catBudget != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedGlassProgressBar(
+                                    progress = (pct / 100f).coerceIn(0f, 1f),
+                                    height = 6.dp,
+                                    fillColors = listOf(accentColor, accentColor.copy(alpha = 0.8f))
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${strings.remaining}: ${MoneyFormat.format(catBudget.remainingMinor, currency)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (catBudget.remainingMinor < 0L) finColors.expense else finColors.income
+                                    )
+                                    Text(
+                                        text = "$pct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = accentColor
+                                    )
                                 }
                             }
                         }
@@ -1297,17 +1613,31 @@ fun ReportsScreen(
 
     if (showBudgetDialog) {
         val editing = editingBudgetStatus
-        var scope by remember(editing) { mutableStateOf(editing?.budget?.scope ?: BudgetScope.OVERALL) }
-        var targetId by remember(editing) { mutableStateOf(editing?.budget?.targetId) }
+        val expenseCats = state.categories.filter { it.type == CategoryType.EXPENSE }
+        var scope by remember(editing, preselectedBudgetScope) {
+            mutableStateOf(editing?.budget?.scope ?: preselectedBudgetScope ?: BudgetScope.OVERALL)
+        }
+        var targetId by remember(editing, preselectedBudgetCategoryId) {
+            mutableStateOf(editing?.budget?.targetId ?: preselectedBudgetCategoryId)
+        }
         var limitText by remember(editing) {
             mutableStateOf(editing?.budget?.let { MoneyFormat.minorToEditString(it.limitMinor) } ?: "")
         }
-        val expenseCats = state.categories.filter { it.type == CategoryType.EXPENSE }
         AlertDialog(
-            onDismissRequest = { showBudgetDialog = false; editingBudgetStatus = null },
+            onDismissRequest = {
+                showBudgetDialog = false
+                editingBudgetStatus = null
+                preselectedBudgetScope = null
+                preselectedBudgetCategoryId = null
+            },
             title = { Text(if (editing != null) strings.personalUpgrade.editBudget else strings.setBudget) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = scope == BudgetScope.OVERALL,
@@ -1318,7 +1648,7 @@ fun ReportsScreen(
                         FilterChip(
                             selected = scope == BudgetScope.CATEGORY,
                             enabled = editing == null,
-                            onClick = { scope = BudgetScope.CATEGORY; targetId = expenseCats.firstOrNull()?.id },
+                            onClick = { scope = BudgetScope.CATEGORY; targetId = targetId ?: expenseCats.firstOrNull()?.id },
                             label = { Text(strings.categoryLabel) }
                         )
                         if (state.members.isNotEmpty()) {
@@ -1331,14 +1661,40 @@ fun ReportsScreen(
                         }
                     }
                     if (scope == BudgetScope.CATEGORY) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            expenseCats.take(8).forEach { c ->
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            expenseCats.forEach { c ->
                                 FilterChip(
                                     selected = targetId == c.id,
                                     enabled = editing == null,
                                     onClick = { targetId = c.id },
-                                    label = { Text(if (isUrdu) c.nameUrdu else c.name) }
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = categoryIconFor(c.iconKey),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(if (isUrdu) c.nameUrdu else c.name) },
+                                    modifier = Modifier.testTag("budget_dialog_cat_${c.id}")
                                 )
+                            }
+                        }
+                        if (editing == null && onAddCustomCategory != null) {
+                            TextButton(
+                                onClick = {
+                                    showBudgetDialog = false
+                                    showAddCategoryDialog = true
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("budget_dialog_add_custom_category")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isUrdu) "نئی کیٹیگری شامل کریں" else "Add Custom Category")
                             }
                         }
                     } else if (scope == BudgetScope.MEMBER) {
@@ -1358,22 +1714,61 @@ fun ReportsScreen(
                         onValueChange = { limitText = it },
                         label = { Text("${strings.amountLabel} ($currency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("budget_limit_input")
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val amt = MoneyFormat.parseToMinor(limitText)
-                    if (amt != null && amt > 0L) {
-                        onSaveBudget(scope, targetId, amt)
-                        showBudgetDialog = false
-                        editingBudgetStatus = null
-                    }
-                }) { Text(strings.save) }
+                Button(
+                    onClick = {
+                        val amt = MoneyFormat.parseToMinor(limitText)
+                        if (amt != null && amt > 0L) {
+                            if (scope == BudgetScope.CATEGORY && targetId == null) {
+                                onMessage(if (isUrdu) "براہ کرم کیٹیگری منتخب کریں" else "Please select a category")
+                            } else {
+                                onSaveBudget(scope, targetId, amt)
+                                showBudgetDialog = false
+                                editingBudgetStatus = null
+                                preselectedBudgetScope = null
+                                preselectedBudgetCategoryId = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("budget_save_button")
+                ) { Text(strings.save) }
             },
             dismissButton = {
-                TextButton(onClick = { showBudgetDialog = false; editingBudgetStatus = null }) { Text(strings.cancel) }
+                TextButton(
+                    onClick = {
+                        showBudgetDialog = false
+                        editingBudgetStatus = null
+                        preselectedBudgetScope = null
+                        preselectedBudgetCategoryId = null
+                    }
+                ) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showAddCategoryDialog && onAddCustomCategory != null) {
+        AddCustomCategoryDialog(
+            existingExpenseCategories = state.categories.filter { it.type == CategoryType.EXPENSE },
+            currencyCode = currency,
+            isUrdu = isUrdu,
+            onDismiss = { showAddCategoryDialog = false },
+            onSave = { name, iconKey, optionalLimitMinor ->
+                onAddCustomCategory(name, CategoryType.EXPENSE, iconKey) { createdId ->
+                    if (createdId != null) {
+                        if (optionalLimitMinor != null && optionalLimitMinor > 0L) {
+                            onSaveBudget(BudgetScope.CATEGORY, createdId, optionalLimitMinor)
+                        }
+                        onMessage(if (isUrdu) "کیٹیگری شامل ہو گئی" else "Category added")
+                        showAddCategoryDialog = false
+                    }
+                }
             }
         )
     }
@@ -2044,3 +2439,168 @@ private fun SixMonthIncomeExpenseChart(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddCustomCategoryDialog(
+    existingExpenseCategories: List<CategoryEntity>,
+    currencyCode: String,
+    isUrdu: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (name: String, iconKey: String, optionalLimitMinor: Long?) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var name by remember { mutableStateOf("") }
+    var selectedIconKey by remember { mutableStateOf(SelectableCategoryIcons.first().key) }
+    var optionalLimitText by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val trimmedName = name.trim()
+    val isDuplicate = remember(trimmedName, existingExpenseCategories) {
+        trimmedName.isNotEmpty() && existingExpenseCategories.any {
+            it.name.trim().equals(trimmedName, ignoreCase = true) ||
+                it.nameUrdu.trim().equals(trimmedName, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isUrdu) "نئی کیٹیگری شامل کریں" else "Add Custom Category",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        errorText = null
+                    },
+                    label = { Text(if (isUrdu) "کیٹیگری کا نام" else "Category Name") },
+                    singleLine = true,
+                    isError = isDuplicate || errorText != null,
+                    supportingText = {
+                        when {
+                            isDuplicate -> Text(
+                                if (isUrdu) "یہ کیٹیگری پہلے سے موجود ہے" else "This category already exists"
+                            )
+                            errorText != null -> Text(errorText!!)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_category_name_input")
+                )
+
+                Text(
+                    text = if (isUrdu) "آئیکون منتخب کریں" else "Choose Icon",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SelectableCategoryIcons.forEach { option ->
+                        val selected = option.key == selectedIconKey
+                        Surface(
+                            onClick = { selectedIconKey = option.key },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("custom_category_icon_${option.key}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = option.icon,
+                                    contentDescription = if (isUrdu) option.labelUr else option.labelEn,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = optionalLimitText,
+                    onValueChange = { optionalLimitText = it },
+                    label = {
+                        Text(
+                            if (isUrdu) "اختیاری ماہانہ بجٹ حد ($currencyCode)"
+                            else "Optional Monthly Budget Limit ($currencyCode)"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_category_budget_limit_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (trimmedName.isBlank()) {
+                        errorText = if (isUrdu) "کیٹیگری کا نام لکھیں" else "Please enter a category name"
+                        return@Button
+                    }
+                    if (isDuplicate) {
+                        errorText = if (isUrdu) "یہ کیٹیگری پہلے سے موجود ہے" else "This category already exists"
+                        return@Button
+                    }
+                    val parsedLimit = if (optionalLimitText.isBlank()) {
+                        null
+                    } else {
+                        val amt = MoneyFormat.parseToMinor(optionalLimitText)
+                        if (amt == null || amt <= 0L) {
+                            errorText = if (isUrdu) "درست رقم لکھیں" else "Enter a valid positive limit"
+                            return@Button
+                        }
+                        amt
+                    }
+                    onSave(trimmedName, selectedIconKey, parsedLimit)
+                },
+                enabled = !isDuplicate && trimmedName.isNotBlank(),
+                modifier = Modifier.testTag("custom_category_save_button")
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        }
+    )
+}
+

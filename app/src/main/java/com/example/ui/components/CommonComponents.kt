@@ -25,17 +25,27 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.ChildCare
 import androidx.compose.material.icons.outlined.DirectionsBus
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.ElectricBolt
 import androidx.compose.material.icons.outlined.Fastfood
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.MedicalServices
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.ShoppingBag
@@ -43,6 +53,7 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,10 +73,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.db.AccountEntity
 import com.example.data.db.CategoryEntity
@@ -77,6 +90,7 @@ import com.example.ui.BudgetAlertLevel
 import com.example.ui.BudgetStatus
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalProfileAppearance
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
@@ -103,7 +117,41 @@ fun AmountText(
     )
 }
 
-fun categoryIconFor(key: String?): ImageVector = when (key) {
+data class CategoryIconOption(
+    val key: String,
+    val labelEn: String,
+    val labelUr: String,
+    val icon: ImageVector,
+)
+
+val SelectableCategoryIcons: List<CategoryIconOption> = listOf(
+    CategoryIconOption("food", "Food", "کھانا", Icons.Outlined.Restaurant),
+    CategoryIconOption("cart", "Grocery", "راشن", Icons.Outlined.ShoppingCart),
+    CategoryIconOption("bag", "Shopping", "خریداری", Icons.Outlined.ShoppingBag),
+    CategoryIconOption("car", "Car", "گاڑی", Icons.Outlined.DirectionsCar),
+    CategoryIconOption("bus", "Transport", "ٹرانسپورٹ", Icons.Outlined.DirectionsBus),
+    CategoryIconOption("gas", "Fuel", "پیٹرول", Icons.Outlined.LocalGasStation),
+    CategoryIconOption("bolt", "Electricity", "بجلی", Icons.Outlined.ElectricBolt),
+    CategoryIconOption("fire", "Gas Bill", "گیس بل", Icons.Outlined.LocalFireDepartment),
+    CategoryIconOption("water", "Water", "پانی", Icons.Outlined.WaterDrop),
+    CategoryIconOption("wifi", "Internet", "انٹرنیٹ", Icons.Outlined.Wifi),
+    CategoryIconOption("phone", "Mobile", "موبائل", Icons.Outlined.PhoneAndroid),
+    CategoryIconOption("medical", "Medical", "علاج", Icons.Outlined.MedicalServices),
+    CategoryIconOption("school", "Education", "تعلیم", Icons.Outlined.School),
+    CategoryIconOption("home", "Home", "گھر", Icons.Outlined.Home),
+    CategoryIconOption("child", "Kids", "بچے", Icons.Outlined.ChildCare),
+    CategoryIconOption("fitness", "Fitness", "فٹنس", Icons.Outlined.FitnessCenter),
+    CategoryIconOption("flight", "Travel", "سفر", Icons.Outlined.Flight),
+    CategoryIconOption("movie", "Leisure", "تفریح", Icons.Outlined.Movie),
+    CategoryIconOption("pets", "Pets", "پالتو", Icons.Outlined.Pets),
+    CategoryIconOption("gift", "Gifts", "تحفے", Icons.Outlined.CardGiftcard),
+    CategoryIconOption("build", "Repairs", "مرمت", Icons.Outlined.Build),
+    CategoryIconOption("savings", "Savings", "بچت", Icons.Outlined.Savings),
+    CategoryIconOption("work", "Work", "کام", Icons.Outlined.WorkOutline),
+    CategoryIconOption("category", "General", "دیگر", Icons.Outlined.Category),
+)
+
+fun categoryIconFor(key: String?): ImageVector = when (key?.lowercase()) {
     "work" -> Icons.Outlined.WorkOutline
     "store" -> Icons.Outlined.Store
     "laptop" -> Icons.Outlined.Laptop
@@ -111,17 +159,27 @@ fun categoryIconFor(key: String?): ImageVector = when (key) {
     "gift" -> Icons.Outlined.CardGiftcard
     "cart" -> Icons.Outlined.ShoppingCart
     "bolt" -> Icons.Outlined.ElectricBolt
-    "fire" -> Icons.Outlined.Bolt
+    "fire" -> Icons.Outlined.LocalFireDepartment
     "water" -> Icons.Outlined.WaterDrop
     "gas" -> Icons.Outlined.LocalGasStation
+    "car" -> Icons.Outlined.DirectionsCar
     "bus" -> Icons.Outlined.DirectionsBus
     "school" -> Icons.Outlined.School
     "medical" -> Icons.Outlined.MedicalServices
     "bag" -> Icons.Outlined.ShoppingBag
     "phone" -> Icons.Outlined.PhoneAndroid
+    "wifi" -> Icons.Outlined.Wifi
     "food" -> Icons.Outlined.Fastfood
     "movie" -> Icons.Outlined.Movie
+    "child" -> Icons.Outlined.ChildCare
+    "fitness" -> Icons.Outlined.FitnessCenter
+    "flight" -> Icons.Outlined.Flight
+    "pets" -> Icons.Outlined.Pets
+    "build" -> Icons.Outlined.Build
     "savings" -> Icons.Outlined.Savings
+    "category", "other", "custom" -> Icons.Outlined.Category
+    "overall" -> Icons.Outlined.AccountBalanceWallet
+    "member" -> Icons.Outlined.PersonOutline
     else -> Icons.Outlined.Payments
 }
 
@@ -318,6 +376,7 @@ fun BudgetStatusCard(
 ) {
     val strings = LocalAppStrings.current
     val finColors = LocalFinanceColors.current
+    val profileAppearance = LocalProfileAppearance.current
     val progressColor = when (status.alertLevel) {
         BudgetAlertLevel.OVER_100 -> finColors.expense
         BudgetAlertLevel.WARN_90 -> finColors.warning
@@ -325,6 +384,8 @@ fun BudgetStatusCard(
         BudgetAlertLevel.NONE -> MaterialTheme.colorScheme.primary
     }
     val progress = (status.percent / 100f).coerceIn(0f, 1f)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val iconShape = profileAppearance.iconStyle.containerShape(12)
 
     GlassCard(
         modifier = modifier.fillMaxWidth(),
@@ -333,26 +394,60 @@ fun BudgetStatusCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = status.label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "${status.percent}%",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = InterFontFamily,
-                    fontFeatureSettings = "tnum",
-                    fontWeight = FontWeight.Bold
-                ),
-                color = progressColor
-            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(iconShape)
+                    .background(progressColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = categoryIconFor(status.iconKey),
+                    contentDescription = status.label,
+                    tint = progressColor,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = status.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${if (isRtl) "حد" else "Limit"}: ${MoneyFormat.format(status.budget.limitMinor, currencyCode)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = InterFontFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = progressColor.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = "${status.percent}%",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = InterFontFamily,
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = progressColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         AnimatedGlassProgressBar(
             progress = progress,
             height = 9.dp,
@@ -369,12 +464,19 @@ fun BudgetStatusCard(
         ) {
             Text(
                 text = "${strings.spent}: ${MoneyFormat.format(status.spentMinor, currencyCode)}",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = InterFontFamily,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = "${strings.remaining}: ${MoneyFormat.format(status.remainingMinor, currencyCode)}",
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = InterFontFamily,
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = if (status.remainingMinor < 0) finColors.expense else finColors.income
             )
         }

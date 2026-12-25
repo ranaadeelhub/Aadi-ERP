@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,9 +35,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +80,9 @@ fun SmartAssistantScreen(
     onClearConversation: () -> Unit,
     onViewAllTransactions: () -> Unit,
     onBack: () -> Unit,
+    isProcessing: Boolean = false,
+    profileBadge: String = "Personal Finance",
+    isBusinessMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -84,13 +91,19 @@ fun SmartAssistantScreen(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    val suggestions = remember(isUrdu) {
-        if (isUrdu) AssistantSuggestedQuestions.urdu else AssistantSuggestedQuestions.english
+    val suggestions = remember(isUrdu, isBusinessMode) {
+        when {
+            isBusinessMode && isUrdu -> AssistantSuggestedQuestions.businessRomanUrdu
+            isBusinessMode -> AssistantSuggestedQuestions.businessEnglish
+            isUrdu -> AssistantSuggestedQuestions.romanUrdu
+            else -> AssistantSuggestedQuestions.english
+        }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size)
+    LaunchedEffect(messages.size, isProcessing) {
+        val total = messages.size + (if (isProcessing) 1 else 0)
+        if (total > 0) {
+            listState.animateScrollToItem(total)
         }
     }
 
@@ -114,7 +127,7 @@ fun SmartAssistantScreen(
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
         ) {
-            // Branded Header
+            // Branded Header with Active Profile Badge
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -128,7 +141,7 @@ fun SmartAssistantScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = if (isUrdu) "واپس" else "Back",
+                        contentDescription = "Back",
                     )
                 }
                 Box(
@@ -139,15 +152,15 @@ fun SmartAssistantScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Calculate,
+                        imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO Smart Assistant",
+                        text = "BATVIO Offline Assistant",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -155,7 +168,7 @@ fun SmartAssistantScreen(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
@@ -164,12 +177,37 @@ fun SmartAssistantScreen(
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = if (isUrdu) "100% آف لائن • صرف پڑھنے کی اجازت" else "100% Offline • Read-Only • Local DB",
+                            text = "Offline • Read-Only",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isBusinessMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.testTag("assistant_profile_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isBusinessMode) Icons.Filled.BusinessCenter else Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = if (isBusinessMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = profileBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isBusinessMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
                 if (messages.isNotEmpty()) {
@@ -179,14 +217,14 @@ fun SmartAssistantScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = if (isUrdu) "گفتگو صاف کریں" else "Clear conversation",
+                            contentDescription = "Clear conversation",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            // Suggested Questions Strip
+            // Optional Quick Questions Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -194,23 +232,26 @@ fun SmartAssistantScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                suggestions.take(if (messages.isEmpty()) 5 else 8).forEachIndexed { idx, q ->
+                suggestions.forEachIndexed { idx, q ->
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = fin.glassSurface,
                         border = BorderStroke(1.dp, fin.glassBorder),
                         modifier = Modifier
+                            .heightIn(min = 38.dp)
                             .clickable { submitQuery(q) }
                             .testTag("assistant_suggestion_chip_$idx")
                     ) {
-                        Text(
-                            text = q,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = q,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -230,21 +271,21 @@ fun SmartAssistantScreen(
                         GlassCard(cornerRadius = 22.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = if (isUrdu) "اپنے اصل حساب کتاب سے کچھ بھی پوچھیں" else "Ask Anything About Your Saved Ledger",
+                                    text = if (isBusinessMode) {
+                                        "Apne $profileBadge records se kuch bhi poochhein"
+                                    } else {
+                                        "Apne actual financial data se kuch bhi poochhein"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (isUrdu) {
-                                        "یہ مکمل آف لائن حسابی اسسٹنٹ آپ کے فون میں محفوظ اصل ڈیٹا بیس سے جمع، مائنس، بیلنس اور قرض کا درست حساب لگاتا ہے۔ کوئی انٹرنیٹ یا AI سرور استعمال نہیں ہوتا۔"
-                                    } else {
-                                        "This rule-based offline assistant calculates exact income, expenses, balances, comparisons, and loan ledgers strictly from your local Room database. Zero internet or external AI is used."
-                                    },
+                                    text = "Ye 100% offline assistant Roman English, English, aur mixed sawalon ko samajhta hai. Follow-up sawal bhi poochh sakte hain (jaise \"aur expenses?\", \"uski detail batao\", \"pichle month se compare karo\"). Sara calculation aapke local database se hota hai — koi internet ya API required nahi.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = if (isUrdu) "آزمائیں:" else "Try a question:",
+                                    text = "Quick Questions (optional):",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
@@ -277,14 +318,43 @@ fun SmartAssistantScreen(
                 items(messages, key = { it.id }) { msg ->
                     AssistantMessageBubble(
                         message = msg,
-                        isUrdu = isUrdu,
-                        onClarificationClick = { submitQuery(it) },
+                        onSuggestionClick = { submitQuery(it) },
                         onViewAll = onViewAllTransactions,
                     )
                 }
+
+                if (isProcessing) {
+                    item(key = "assistant_thinking") {
+                        AnimatedVisibility(visible = true) {
+                            GlassCard(
+                                cornerRadius = 18.dp,
+                                contentPadding = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("assistant_thinking_indicator")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Aapke local database se hisab check ho raha hai...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            // Input Bar
+            // Conversational Input Bar (multi-line friendly)
             Surface(
                 color = fin.navSurface,
                 border = BorderStroke(1.dp, fin.glassBorder),
@@ -294,7 +364,7 @@ fun SmartAssistantScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
@@ -302,12 +372,16 @@ fun SmartAssistantScreen(
                         onValueChange = { inputText = it },
                         placeholder = {
                             Text(
-                                text = if (isUrdu) "سوال لکھیں... مثلاً: آج کتنی جمع ہوئی؟" else "Ask e.g. How much spent this month?",
+                                text = if (isBusinessMode) {
+                                    "Apna business sawal likhein..."
+                                } else {
+                                    "Apna sawal likhein... (e.g. Aj kitni income hui?)"
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
-                        singleLine = true,
+                        maxLines = 3,
                         shape = RoundedCornerShape(24.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { submitQuery(inputText) }),
@@ -317,17 +391,17 @@ fun SmartAssistantScreen(
                     )
                     Surface(
                         shape = CircleShape,
-                        color = fin.buttonColor,
+                        color = if (inputText.isNotBlank() && !isProcessing) fin.buttonColor else fin.buttonColor.copy(alpha = 0.5f),
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = inputText.isNotBlank()) { submitQuery(inputText) }
+                            .clickable(enabled = inputText.isNotBlank() && !isProcessing) { submitQuery(inputText) }
                             .testTag("assistant_send_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = if (isUrdu) "بھیجیں" else "Send",
+                                contentDescription = "Send",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -343,8 +417,7 @@ fun SmartAssistantScreen(
 @Composable
 private fun AssistantMessageBubble(
     message: AssistantMessage,
-    isUrdu: Boolean,
-    onClarificationClick: (String) -> Unit,
+    onSuggestionClick: (String) -> Unit,
     onViewAll: () -> Unit,
 ) {
     val fin = LocalFinanceColors.current
@@ -373,13 +446,29 @@ private fun AssistantMessageBubble(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (message.title.isNotBlank()) {
-                    Text(
-                        text = message.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (message.title.isNotBlank()) {
+                        Text(
+                            text = message.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (message.profileBadge.isNotBlank()) {
+                        Text(
+                            text = message.profileBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Text(
                     text = message.text,
@@ -455,7 +544,7 @@ private fun AssistantMessageBubble(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier
                                     .heightIn(min = 38.dp)
-                                    .clickable { onClarificationClick(opt) }
+                                    .clickable { onSuggestionClick(opt) }
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                                     Text(
@@ -479,7 +568,7 @@ private fun AssistantMessageBubble(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isUrdu) "متعلقہ ٹرانزیکشنز" else "Related Transactions",
+                            text = "Related Transactions (${message.relatedTransactions.size})",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -488,7 +577,7 @@ private fun AssistantMessageBubble(
                                 onClick = onViewAll,
                                 modifier = Modifier.testTag("assistant_view_all_button")
                             ) {
-                                Text(if (isUrdu) "سب دیکھیں" else "View All")
+                                Text("View All")
                             }
                         }
                     }
@@ -531,6 +620,39 @@ private fun AssistantMessageBubble(
                                     else -> fin.expense
                                 }
                             )
+                        }
+                    }
+                }
+
+                // Follow-up Conversation Chips
+                if (message.followUpSuggestions.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        message.followUpSuggestions.forEachIndexed { idx, followUp ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = fin.glassSurface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clickable { onSuggestionClick(followUp) }
+                                    .testTag("assistant_followup_chip_$idx")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = followUp,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -1,15 +1,41 @@
 package com.example.assistant
 
+import com.example.business.db.BusinessAccountEntity
+import com.example.business.db.BusinessCategoryEntity
+import com.example.business.db.BusinessLedgerEntryEntity
+import com.example.business.db.CustomerEntity
+import com.example.business.db.CustomerPaymentEntity
+import com.example.business.db.PurchaseEntity
+import com.example.business.db.SaleEntity
+import com.example.business.db.SupplierEntity
+import com.example.business.db.SupplierPaymentEntity
+import com.example.business.repo.CustomerSummary
+import com.example.business.repo.SupplierSummary
 import com.example.data.db.AccountEntity
+import com.example.data.db.AccountType
+import com.example.data.db.BillEntity
+import com.example.data.db.BudgetEntity
 import com.example.data.db.CategoryEntity
 import com.example.data.db.FamilyMemberEntity
 import com.example.data.db.LoanEntity
 import com.example.data.db.LoanRepaymentEntity
+import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionSplitEntity
 
 enum class AssistantTone {
     INCOME, EXPENSE, TRANSFER, BALANCE, WARNING, NEUTRAL
+}
+
+enum class AssistantLanguage {
+    ENGLISH,
+    ROMAN_URDU,
+    URDU_SCRIPT,
+}
+
+enum class AssistantProfileType {
+    PERSONAL,
+    BUSINESS,
 }
 
 data class AssistantSummaryLine(
@@ -19,7 +45,7 @@ data class AssistantSummaryLine(
 )
 
 data class AssistantRelatedTx(
-    val transaction: TransactionEntity,
+    val transaction: TransactionEntity?,
     val dateLabel: String,
     val description: String,
     val accountName: String,
@@ -27,6 +53,7 @@ data class AssistantRelatedTx(
     val amountFormatted: String,
     val isIncome: Boolean,
     val isTransfer: Boolean,
+    val referenceTag: String = "",
 )
 
 data class AssistantMessage(
@@ -38,9 +65,31 @@ data class AssistantMessage(
     val summaryLines: List<AssistantSummaryLine> = emptyList(),
     val relatedTransactions: List<AssistantRelatedTx> = emptyList(),
     val clarificationOptions: List<String> = emptyList(),
+    val followUpSuggestions: List<String> = emptyList(),
     val noDataFound: Boolean = false,
     val showViewAllAction: Boolean = false,
     val note: String = "",
+    val profileBadge: String = "",
+    val responseLanguage: AssistantLanguage = AssistantLanguage.ROMAN_URDU,
+)
+
+data class AssistantBusinessSnapshot(
+    val businessId: Long,
+    val businessName: String,
+    val currencyCode: String,
+    val accounts: List<BusinessAccountEntity>,
+    val accountBalances: Map<Long, Long>,
+    val customers: List<CustomerEntity>,
+    val customerSummaries: List<CustomerSummary>,
+    val suppliers: List<SupplierEntity>,
+    val supplierSummaries: List<SupplierSummary>,
+    val categories: List<BusinessCategoryEntity>,
+    val sales: List<SaleEntity>,
+    val purchases: List<PurchaseEntity>,
+    val customerPayments: List<CustomerPaymentEntity>,
+    val supplierPayments: List<SupplierPaymentEntity>,
+    val ledgerEntries: List<BusinessLedgerEntryEntity>,
+    val nowMillis: Long = System.currentTimeMillis(),
 )
 
 data class AssistantLedgerSnapshot(
@@ -53,6 +102,12 @@ data class AssistantLedgerSnapshot(
     val repayments: List<LoanRepaymentEntity>,
     val defaultCurrencyCode: String,
     val nowMillis: Long = System.currentTimeMillis(),
+    val budgets: List<BudgetEntity> = emptyList(),
+    val currentMonthKey: String = "",
+    val goals: List<SavingsGoalEntity> = emptyList(),
+    val bills: List<BillEntity> = emptyList(),
+    val profileName: String = "Personal Finance",
+    val businessSnapshot: AssistantBusinessSnapshot? = null,
 )
 
 data class AssistantDateRange(
@@ -60,6 +115,7 @@ data class AssistantDateRange(
     val endMillis: Long, // inclusive upper bound
     val labelEn: String,
     val labelUr: String,
+    val labelRoman: String = labelEn,
     val isFuture: Boolean = false,
 )
 
@@ -67,18 +123,69 @@ enum class AssistantQueryFocus {
     ALL, INCOME, EXPENSE, BALANCE
 }
 
+/**
+ * In-memory conversation context enabling natural follow-up questions
+ * ("Aur expenses?", "Dono ka difference batao", "Sab se zyada kis cheez par hua?",
+ * "Uski detail batao", "Ab pichle month se compare karo", "Aur detail se samjhao").
+ */
+data class AssistantConversationContext(
+    val lastProfile: AssistantProfileType = AssistantProfileType.PERSONAL,
+    val lastBusinessId: Long? = null,
+    val lastIntentKey: String? = null,
+    val lastFocus: AssistantQueryFocus = AssistantQueryFocus.ALL,
+    val lastRange: AssistantDateRange? = null,
+    val lastPreviousRange: AssistantDateRange? = null,
+    val lastCategoryId: Long? = null,
+    val lastCategoryName: String? = null,
+    val lastAccountId: Long? = null,
+    val lastAccountTypes: Set<AccountType> = emptySet(),
+    val lastPersonName: String? = null,
+    val lastMemberId: Long? = null,
+    val lastLanguage: AssistantLanguage = AssistantLanguage.ROMAN_URDU,
+    val lastTopCategoryId: Long? = null,
+    val lastTopCategoryName: String? = null,
+    val lastCustomerName: String? = null,
+    val lastSupplierName: String? = null,
+    val lastDetailed: Boolean = false,
+    val lastWithReceiptsOnly: Boolean = false,
+    val turnCount: Int = 0,
+)
+
+data class AssistantTurnResult(
+    val message: AssistantMessage,
+    val updatedContext: AssistantConversationContext,
+)
+
 sealed interface ParsedAssistantQuery {
     data class PeriodSummary(
         val range: AssistantDateRange,
         val focus: AssistantQueryFocus,
+        val detailed: Boolean = false,
     ) : ParsedAssistantQuery
 
     data class AllTimeSummary(
         val focus: AssistantQueryFocus,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class ExpenseBreakdown(
+        val range: AssistantDateRange?,
+        val detailed: Boolean = true,
+    ) : ParsedAssistantQuery
+
+    data class TopExpenseCategory(
+        val range: AssistantDateRange?,
+        val focus: AssistantQueryFocus = AssistantQueryFocus.EXPENSE,
     ) : ParsedAssistantQuery
 
     data class AccountBalance(
-        val accountId: Long?, // null => all accounts breakdown
+        val accountId: Long?, // null => all accounts or filtered by accountTypes
+        val accountTypes: Set<AccountType> = emptySet(),
+    ) : ParsedAssistantQuery
+
+    data class AccountTransactions(
+        val accountId: Long,
+        val range: AssistantDateRange?,
     ) : ParsedAssistantQuery
 
     data class PersonLedger(
@@ -88,33 +195,120 @@ sealed interface ParsedAssistantQuery {
         val range: AssistantDateRange?,
     ) : ParsedAssistantQuery
 
+    data class FamilyMembersOverview(
+        val range: AssistantDateRange?,
+    ) : ParsedAssistantQuery
+
     data class CategorySummary(
         val categoryId: Long,
         val categoryName: String,
         val range: AssistantDateRange?,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class BudgetSummary(
+        val categoryId: Long? = null,
+        val detailed: Boolean = true,
     ) : ParsedAssistantQuery
 
     data class PeriodComparison(
         val currentRange: AssistantDateRange,
         val previousRange: AssistantDateRange,
         val focus: AssistantQueryFocus,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class FollowUpDifference(
+        val range: AssistantDateRange?,
+    ) : ParsedAssistantQuery
+
+    data class FollowUpDetailExpand(
+        val rawQuery: String,
     ) : ParsedAssistantQuery
 
     data class ReceivablesPayables(
         val receivablesOnly: Boolean?,
     ) : ParsedAssistantQuery
 
+    data class BusinessSalesSummary(
+        val range: AssistantDateRange?,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class BusinessPurchasesSummary(
+        val range: AssistantDateRange?,
+        val withReceiptsOnly: Boolean = false,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class BusinessCustomerDues(
+        val customerName: String? = null,
+        val detailed: Boolean = true,
+    ) : ParsedAssistantQuery
+
+    data class BusinessSupplierPayables(
+        val supplierName: String? = null,
+        val detailed: Boolean = true,
+    ) : ParsedAssistantQuery
+
+    data class BusinessReport(
+        val range: AssistantDateRange?,
+        val focus: AssistantQueryFocus = AssistantQueryFocus.ALL,
+        val detailed: Boolean = true,
+    ) : ParsedAssistantQuery
+
+    data class BusinessCategoryBreakdown(
+        val range: AssistantDateRange?,
+        val focus: AssistantQueryFocus = AssistantQueryFocus.EXPENSE,
+        val categoryId: Long? = null,
+        val categoryName: String? = null,
+        val detailed: Boolean = true,
+    ) : ParsedAssistantQuery
+
     data class ClarificationNeeded(
         val promptEn: String,
         val promptUr: String,
+        val promptRoman: String,
         val optionsEn: List<String>,
         val optionsUr: List<String>,
+        val optionsRoman: List<String>,
     ) : ParsedAssistantQuery
 
     data class Unknown(val rawQuery: String) : ParsedAssistantQuery
 }
 
 object AssistantSuggestedQuestions {
+    val romanUrdu = listOf(
+        "Aj meri kitni income hui?",
+        "Is month mere total expenses kitne hain?",
+        "Mere cash aur bank account mein kitne paise hain?",
+        "Sab se zyada expense kis category mein hua?",
+        "Pichle month aur is month ki income compare karo",
+        "Meri monthly budget ki remaining amount kitni hai?",
+        "Mere expenses ki complete detail batao",
+        "Mujhe kis se kitne paise lene hain?",
+    )
+
+    val businessRomanUrdu = listOf(
+        "Is month total sales aur purchases kitni hain?",
+        "Mere customers ke total kitne paise lene hain?",
+        "Suppliers ko kitni payment deni baqi hai?",
+        "Mere cash aur bank account mein kitne paise hain?",
+        "Is month business expenses ki detail batao",
+        "Pichle month aur is month ki sales compare karo",
+        "Purchases aur attached receipts ka status batao",
+    )
+
+    val businessEnglish = listOf(
+        "Total sales and purchases this month?",
+        "How much do customers owe me?",
+        "How much is payable to suppliers?",
+        "Business cash and bank balances?",
+        "Business expense breakdown this month",
+        "Compare this month vs last month sales",
+        "Purchases with attached receipts?",
+    )
+
     val urdu = listOf(
         "آج کتنی جمع رقم ہوئی؟",
         "آج کتنا خرچ ہوا؟",
@@ -130,13 +324,13 @@ object AssistantSuggestedQuestions {
     )
 
     val english = listOf(
+        "Aj meri kitni income hui?",
+        "Is month mere total expenses kitne hain?",
+        "Mere cash aur bank account mein kitne paise hain?",
         "How much income today?",
-        "How much spent today?",
-        "Total income this month?",
         "Total expenses this month?",
         "What is my remaining balance?",
-        "How much spent last week?",
-        "Balance in each account?",
+        "What is my remaining monthly budget?",
         "Compare this month vs last month spending",
         "Who owes me money?",
     )

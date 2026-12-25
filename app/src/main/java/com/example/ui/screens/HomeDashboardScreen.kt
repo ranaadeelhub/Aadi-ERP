@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.business.db.BusinessProfileEntity
 import com.example.data.db.BudgetScope
 import com.example.data.db.CategoryEntity
 import com.example.data.db.CategoryType
@@ -97,10 +98,13 @@ import com.example.ui.components.AmountText
 import com.example.ui.components.AnimatedGlassProgressBar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.ProfileSwitcherMenuButton
 import com.example.ui.components.SparklineTrendChart
 import com.example.ui.components.TransactionRowItem
+import com.example.ui.theme.DashboardLayoutStyle
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalProfileAppearance
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 import java.util.Calendar
@@ -142,11 +146,17 @@ fun HomeDashboardScreen(
     onOpenAssistant: () -> Unit = {},
     onOpenCategoryLedger: (CategoryEntity) -> Unit = { cat -> onQuickCategoryExpense(cat.id) },
     onOpenReceipt: (TransactionEntity) -> Unit = onEditTransaction,
+    businessProfiles: List<BusinessProfileEntity> = emptyList(),
+    onSwitchToBusiness: (Long) -> Unit = {},
+    onCreateBusinessProfile: (String) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val finColors = LocalFinanceColors.current
+    val profileAppearance = LocalProfileAppearance.current
+    val isCompactLayout = profileAppearance.dashboardLayout == DashboardLayoutStyle.COMPACT || profileAppearance.compactCards
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
     val hideBalances = state.prefs.hideBalances
@@ -282,8 +292,13 @@ fun HomeDashboardScreen(
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
                 .testTag("dashboard_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(
+                start = if (isCompactLayout) 12.dp else 16.dp,
+                end = if (isCompactLayout) 12.dp else 16.dp,
+                top = if (isCompactLayout) 8.dp else 12.dp,
+                bottom = 108.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactLayout) 10.dp else 16.dp)
         ) {
             // A. Top Header (transparent) — AADI Finance logo + branding, notification icon, profile avatar
             item {
@@ -343,7 +358,7 @@ fun HomeDashboardScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         state.updateState.availableRelease?.let { rel ->
@@ -357,15 +372,15 @@ fun HomeDashboardScreen(
                                     .testTag("dashboard_update_badge")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.SystemUpdate,
                                         contentDescription = strings.updater.updateAvailableTitle,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "v${rel.versionName}",
@@ -377,85 +392,111 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        // Offline Smart Assistant button
-                        Surface(
+                        // Offline Smart Assistant button (48.dp touch target)
+                        IconButton(
                             onClick = onOpenAssistant,
-                            shape = CircleShape,
-                            color = finColors.glassSurface,
-                            border = BorderStroke(1.dp, finColors.glassBorder),
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("dashboard_open_assistant_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Calculate,
-                                    contentDescription = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO Smart Assistant",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            Surface(
+                                shape = profileAppearance.iconStyle.containerShape(12),
+                                color = finColors.glassSurface,
+                                border = BorderStroke(1.dp, finColors.glassBorder),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Calculate,
+                                        contentDescription = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO Smart Assistant",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // Notification glass icon button
-                        Surface(
+                        // Notification glass icon button (48.dp touch target)
+                        IconButton(
                             onClick = onOpenNotifications,
-                            shape = CircleShape,
-                            color = finColors.glassSurface,
-                            border = BorderStroke(1.dp, finColors.glassBorder),
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("dashboard_notifications_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Notifications,
-                                    contentDescription = glassStr.notificationsTitle,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                                if (hasNotificationBadge) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = (-10).dp, y = 10.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(finColors.expense)
+                            Surface(
+                                shape = profileAppearance.iconStyle.containerShape(12),
+                                color = finColors.glassSurface,
+                                border = BorderStroke(1.dp, finColors.glassBorder),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Notifications,
+                                        contentDescription = glassStr.notificationsTitle,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp)
                                     )
+                                    if (hasNotificationBadge) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = (-7).dp, y = 7.dp)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(finColors.expense)
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        // Profile avatar
-                        Surface(
+                        // Family profile avatar (48.dp touch target)
+                        IconButton(
                             onClick = onOpenProfile,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            border = BorderStroke(2.dp, finColors.glassHighlight),
                             modifier = Modifier
-                                .size(44.dp)
-                                .shadow(6.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                                .size(48.dp)
                                 .testTag("dashboard_profile_icon")
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                if (initial != null) {
-                                    Text(
-                                        text = initial,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Person,
-                                        contentDescription = strings.yourNameOptional,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(2.dp, finColors.glassHighlight),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .shadow(4.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    if (initial != null) {
+                                        Text(
+                                            text = initial,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Person,
+                                            contentDescription = strings.yourNameOptional,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        // Modern three-dot (⋮) profile-switching menu
+                        ProfileSwitcherMenuButton(
+                            isUrdu = isUrdu,
+                            isBusinessActive = false,
+                            activeBusinessId = -1L,
+                            businessProfiles = businessProfiles,
+                            onSelectPersonal = {},
+                            onSelectBusiness = onSwitchToBusiness,
+                            onCreateBusinessProfile = onCreateBusinessProfile,
+                            onOpenAppearance = onOpenAppearance,
+                            testTag = "dashboard_profile_menu_button"
+                        )
                     }
                 }
             }

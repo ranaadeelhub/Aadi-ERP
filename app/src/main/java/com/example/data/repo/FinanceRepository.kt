@@ -192,14 +192,24 @@ class FinanceRepository(private val db: AppDatabase) {
     }
 
     // Categories
-    suspend fun createCustomCategory(name: String, type: CategoryType): Long {
-        require(name.isNotBlank()) { "Category name cannot be blank" }
+    suspend fun createCustomCategory(
+        name: String,
+        type: CategoryType,
+        iconKey: String = "custom",
+    ): Long {
+        val trimmed = name.trim()
+        require(trimmed.isNotBlank()) { "Category name cannot be blank" }
+        val existing = categoryDao.getAllOnce().any {
+            it.type == type && it.name.trim().equals(trimmed, ignoreCase = true)
+        }
+        require(!existing) { "Category \"$trimmed\" already exists" }
+        val normalizedIcon = iconKey.trim().ifBlank { "custom" }
         return categoryDao.insert(
             CategoryEntity(
-                name = name.trim(),
-                nameUrdu = name.trim(),
+                name = trimmed,
+                nameUrdu = trimmed,
                 type = type,
-                iconKey = "custom",
+                iconKey = normalizedIcon,
                 isCustom = true
             )
         )

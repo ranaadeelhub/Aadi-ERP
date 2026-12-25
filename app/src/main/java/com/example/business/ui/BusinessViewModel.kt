@@ -3,6 +3,12 @@ package com.example.business.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.assistant.AssistantBusinessSnapshot
+import com.example.assistant.AssistantConversationContext
+import com.example.assistant.AssistantLedgerSnapshot
+import com.example.assistant.AssistantMessage
+import com.example.assistant.AssistantProfileType
+import com.example.assistant.BatvioSmartAssistantEngine
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessAccountType
 import com.example.business.db.BusinessAuditLogEntity
@@ -36,13 +42,22 @@ import com.example.business.repo.UnifiedLedgerRow
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.pdf.PdfReportGenerator
+import com.example.ui.theme.AppThemePreset
+import com.example.ui.theme.CustomThemeConfig
+import com.example.ui.theme.LedgerDesignConfig
+import com.example.ui.theme.ProfileAppearanceConfig
+import com.example.ui.theme.ProfileAppearanceKeys
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -50,6 +65,8 @@ import java.io.File
 data class BusinessUiState(
     val isReady: Boolean = false,
     val prefs: UserPreferences = UserPreferences(),
+    val activeBusinessId: Long = 1L,
+    val profiles: List<BusinessProfileEntity> = emptyList(),
     val profile: BusinessProfileEntity = BusinessProfileEntity(),
     val dateFilter: BusinessDateFilter = BusinessDateFilter.MONTHLY,
     val customStartMillis: Long? = null,
@@ -94,6 +111,8 @@ data class BusinessUiState(
 )
 
 private data class CoreBusinessData(
+    val activeBusinessId: Long,
+    val profiles: List<BusinessProfileEntity>,
     val profile: BusinessProfileEntity,
     val accounts: List<BusinessAccountEntity>,
     val customers: List<CustomerEntity>,
@@ -118,61 +137,91 @@ private data class LedgerMetaData(
     val range: Pair<Long?, Long?>,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BusinessViewModel(application: Application) : AndroidViewModel(application) {
     private val db = BusinessDatabase.getInstance(application)
     private val repo = BusinessRepository(db)
     private val prefsRepo = UserPreferencesRepository(application)
 
     private val isReadyFlow = MutableStateFlow(false)
+    private val activeBusinessIdFlow = MutableStateFlow(1L)
     private val filterFlow = MutableStateFlow(BusinessDateFilter.MONTHLY)
     private val customRangeFlow = MutableStateFlow<Pair<Long?, Long?>>(null to null)
     private val snackbarFlow = MutableStateFlow<String?>(null)
+    private val assistantMessagesFlow = MutableStateFlow<List<AssistantMessage>>(emptyList())
+    val assistantMessages: StateFlow<List<AssistantMessage>> = assistantMessagesFlow
+    private val isAssistantProcessingFlow = MutableStateFlow(false)
+    val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
+    private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.BUSINESS)
+    private var nextUserMsgId = -1L
 
-    private val coreFlow = combine(
-        db.profileDao().observeProfile(),
-        db.accountDao().observeAll(),
-        db.customerDao().observeAll(),
-        db.supplierDao().observeAll(),
-        db.categoryDao().observeAll(),
-    ) { profile, accounts, customers, suppliers, categories ->
-        CoreBusinessData(
-            profile = profile ?: BusinessProfileEntity(),
-            accounts = accounts,
-            customers = customers,
-            suppliers = suppliers,
-            categories = categories,
-        )
+    private val coreFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
+        combine(
+            db.profileDao().observeAllProfiles(),
+            db.profileDao().observeProfileById(bizId),
+            db.accountDao().observeAll(bizId),
+            db.customerDao().observeAll(bizId),
+            db.supplierDao().observeAll(bizId),
+            db.categoryDao().observeAll(bizId),
+        ) { arr ->
+            @Suppress("UNCHECKED_CAST")
+            val allProfiles = arr[0] as List<BusinessProfileEntity>
+            val activeProfile = arr[1] as BusinessProfileEntity?
+            @Suppress("UNCHECKED_CAST")
+            val accounts = arr[2] as List<BusinessAccountEntity>
+            @Suppress("UNCHECKED_CAST")
+            val customers = arr[3] as List<CustomerEntity>
+            @Suppress("UNCHECKED_CAST")
+            val suppliers = arr[4] as List<SupplierEntity>
+            @Suppress("UNCHECKED_CAST")
+            val categories = arr[5] as List<BusinessCategoryEntity>
+            CoreBusinessData(
+                activeBusinessId = bizId,
+                profiles = allProfiles.ifEmpty { listOf(BusinessProfileEntity(id = 1L, businessName = "My Business")) },
+                profile = activeProfile ?: allProfiles.firstOrNull { it.id == bizId } ?: BusinessProfileEntity(id = bizId),
+                accounts = accounts,
+                customers = customers,
+                suppliers = suppliers,
+                categories = categories,
+            )
+        }
     }
 
-    private val docsFlow = combine(
-        db.saleDao().observeAll(),
-        db.saleDao().observeReturns(),
-        db.purchaseDao().observeAll(),
-        db.partyPaymentDao().observeCustomerPayments(),
-        db.partyPaymentDao().observeSupplierPayments(),
-    ) { sales, returns, purchases, custPays, supPays ->
-        DocsBusinessData(
-            sales = sales,
-            saleReturns = returns,
-            purchases = purchases,
-            customerPayments = custPays,
-            supplierPayments = supPays,
-        )
+    private val docsFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
+        combine(
+            db.saleDao().observeAll(bizId),
+            db.saleDao().observeReturns(bizId),
+            db.purchaseDao().observeAll(bizId),
+            db.partyPaymentDao().observeCustomerPayments(bizId),
+            db.partyPaymentDao().observeSupplierPayments(bizId),
+        ) { sales, returns, purchases, custPays, supPays ->
+            DocsBusinessData(
+                sales = sales,
+                saleReturns = returns,
+                purchases = purchases,
+                customerPayments = custPays,
+                supplierPayments = supPays,
+            )
+        }
     }
 
-    private val itemsPairFlow = combine(
-        db.purchaseDao().observeAllItems(),
-        db.saleDao().observeAllItems(),
-    ) { purItems, saleItems -> purItems to saleItems }
+    private val itemsPairFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
+        combine(
+            db.purchaseDao().observeAllItems(bizId),
+            db.saleDao().observeAllItems(bizId),
+        ) { purItems, saleItems -> purItems to saleItems }
+    }
 
-    private val ledgerMetaFlow = combine(
-        db.ledgerDao().observeAll(),
-        db.ledgerDao().observeAuditLog(),
-        itemsPairFlow,
-        filterFlow,
-        customRangeFlow,
-    ) { entries, audit, itemsPair, filter, range ->
-        LedgerMetaData(entries, audit, itemsPair.first, itemsPair.second, filter, range)
+    private val ledgerMetaFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
+        combine(
+            db.ledgerDao().observeAll(bizId),
+            db.ledgerDao().observeAuditLog(bizId),
+            itemsPairFlow,
+            filterFlow,
+            customRangeFlow,
+        ) { entries, audit, itemsPair, filter, range ->
+            LedgerMetaData(entries, audit, itemsPair.first, itemsPair.second, filter, range)
+        }
     }
 
     val uiState: StateFlow<BusinessUiState> = combine(
@@ -235,6 +284,8 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         BusinessUiState(
             isReady = ready,
             prefs = prefs,
+            activeBusinessId = core.activeBusinessId,
+            profiles = core.profiles,
             profile = core.profile,
             dateFilter = meta.filter,
             customStartMillis = meta.range.first ?: startMillis,
@@ -288,10 +339,163 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateBusinessName(name: String) {
+    fun switchBusinessProfile(businessId: Long) {
+        if (repo.activeBusinessId != businessId) {
+            clearAssistantConversation()
+        }
+        repo.activeBusinessId = businessId
+        activeBusinessIdFlow.value = businessId
         viewModelScope.launch {
-            repo.updateBusinessProfileName(name, uiState.value.prefs.currencyCode)
+            val prefs = prefsRepo.preferencesFlow.first()
+            repo.ensureSeeded(prefs.currencyCode, businessId)
+        }
+    }
+
+    fun askSmartAssistant(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val st = uiState.value
+        val badge = "Business • ${st.profile.businessName}"
+        val userMsg = AssistantMessage(
+            id = nextUserMsgId--,
+            isUser = true,
+            text = clean,
+            profileBadge = badge,
+        )
+        assistantMessagesFlow.update { it + userMsg }
+        isAssistantProcessingFlow.value = true
+        viewModelScope.launch {
+            try {
+                val bizSnapshot = AssistantBusinessSnapshot(
+                    businessId = st.activeBusinessId,
+                    businessName = st.profile.businessName,
+                    currencyCode = st.prefs.currencyCode,
+                    accounts = st.accounts,
+                    accountBalances = st.accountBalances,
+                    customers = st.customers,
+                    customerSummaries = st.customerSummaries,
+                    suppliers = st.suppliers,
+                    supplierSummaries = st.supplierSummaries,
+                    categories = st.categories,
+                    sales = st.sales,
+                    purchases = st.purchases,
+                    customerPayments = st.customerPayments,
+                    supplierPayments = st.supplierPayments,
+                    ledgerEntries = st.unifiedLedger.map { it.entry },
+                    nowMillis = System.currentTimeMillis(),
+                )
+                val snapshot = AssistantLedgerSnapshot(
+                    accounts = emptyList(),
+                    transactions = emptyList(),
+                    categories = emptyList(),
+                    members = emptyList(),
+                    splits = emptyList(),
+                    loans = emptyList(),
+                    repayments = emptyList(),
+                    defaultCurrencyCode = st.prefs.currencyCode,
+                    nowMillis = bizSnapshot.nowMillis,
+                    profileName = badge,
+                    businessSnapshot = bizSnapshot,
+                )
+                val result = withContext(Dispatchers.Default) {
+                    BatvioSmartAssistantEngine.answerWithContext(
+                        rawQuery = clean,
+                        snapshot = snapshot,
+                        isUrdu = st.prefs.language.isUrdu,
+                        context = assistantContext.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = st.activeBusinessId),
+                        activeProfile = AssistantProfileType.BUSINESS,
+                    )
+                }
+                assistantContext = result.updatedContext
+                assistantMessagesFlow.update { it + result.message }
+            } finally {
+                isAssistantProcessingFlow.value = false
+            }
+        }
+    }
+
+    fun clearAssistantConversation() {
+        assistantMessagesFlow.value = emptyList()
+        assistantContext = AssistantConversationContext(
+            lastProfile = AssistantProfileType.BUSINESS,
+            lastBusinessId = activeBusinessIdFlow.value,
+        )
+    }
+
+    fun createBusinessProfile(name: String, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val currency = uiState.value.prefs.currencyCode
+            runCatching { repo.createBusinessProfile(name, currency) }
+                .onSuccess { profile ->
+                    repo.activeBusinessId = profile.id
+                    activeBusinessIdFlow.value = profile.id
+                    showMessage("Created ${profile.businessName}")
+                    onCreated(profile.id)
+                }
+                .onFailure {
+                    showMessage(it.message ?: "Could not create business profile")
+                }
+        }
+    }
+
+    fun updateBusinessName(name: String) {
+        val bizId = activeBusinessIdFlow.value
+        viewModelScope.launch {
+            repo.updateBusinessProfileName(name, uiState.value.prefs.currencyCode, bizId)
             showMessage("Business profile saved")
+        }
+    }
+
+    fun setBusinessThemeSelection(preset: AppThemePreset, mode: ThemeMode, customThemeId: String?) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.setProfileThemeSelection(key, preset, mode, customThemeId)
+            showMessage("Business theme updated")
+        }
+    }
+
+    fun saveBusinessCustomTheme(config: CustomThemeConfig) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.saveProfileCustomTheme(key, config, applyImmediately = true)
+            showMessage("Custom business theme saved")
+        }
+    }
+
+    fun deleteBusinessCustomTheme(id: String) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.deleteProfileCustomTheme(key, id)
+        }
+    }
+
+    fun selectBusinessCustomTheme(id: String) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.selectProfileCustomTheme(key, id)
+        }
+    }
+
+    fun setBusinessLedgerDesign(config: LedgerDesignConfig) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.setProfileLedgerDesign(key, config)
+            showMessage("Business ledger design applied")
+        }
+    }
+
+    fun resetBusinessLedgerDesign() {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.resetProfileLedgerDesign(key)
+            showMessage("Business ledger design reset")
+        }
+    }
+
+    fun updateBusinessAppearance(config: ProfileAppearanceConfig) {
+        val key = ProfileAppearanceKeys.business(activeBusinessIdFlow.value)
+        viewModelScope.launch {
+            prefsRepo.setProfileAppearance(key, config)
         }
     }
 

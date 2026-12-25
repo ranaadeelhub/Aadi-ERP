@@ -47,15 +47,26 @@ data class SaleItemInput(
 class BusinessRepository(private val db: BusinessDatabase) {
     private val seedMutex = Mutex()
 
-    suspend fun ensureSeeded(currencyCode: String = "PKR") = seedMutex.withLock {
+    @Volatile
+    var activeBusinessId: Long = 1L
+
+    suspend fun ensureSeeded(currencyCode: String = "PKR", businessId: Long = activeBusinessId) = seedMutex.withLock {
         db.withTransaction {
-            if (db.profileDao().getProfileOnce() == null) {
+            if (db.profileDao().getProfileByIdOnce(1L) == null) {
                 db.profileDao().upsert(BusinessProfileEntity(id = 1L, businessName = "My Business", currency = currencyCode))
             }
-            val existingCats = db.categoryDao().getAllOnce()
+            if (businessId != 1L && db.profileDao().getProfileByIdOnce(businessId) == null) {
+                db.profileDao().upsert(BusinessProfileEntity(id = businessId, businessName = "Business $businessId", currency = currencyCode))
+            }
+            val existingCats = db.categoryDao().getAllOnce(businessId)
             if (existingCats.isEmpty()) {
-                db.categoryDao().insertAll(BusinessDefaultSeedData.allDefaultCategories)
-            } else {
+                val seededCats = if (businessId == 1L) {
+                    BusinessDefaultSeedData.allDefaultCategories
+                } else {
+                    BusinessDefaultSeedData.allDefaultCategories.map { it.copy(id = 0L, businessId = businessId) }
+                }
+                db.categoryDao().insertAll(seededCats)
+            } else if (businessId == 1L) {
                 // Upsert missing new defaults (e.g. Food, Shopping) and backfill default iconKeys after v1->v2 migration
                 val defaultsById = BusinessDefaultSeedData.allDefaultCategories.associateBy { it.id }
                 val missing = BusinessDefaultSeedData.allDefaultCategories.filter { def ->
@@ -71,19 +82,47 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     }
                 }
             }
-            if (db.accountDao().getAllOnce().isEmpty()) {
+            if (db.accountDao().getAllOnce(businessId).isEmpty()) {
                 listOf(
-                    BusinessAccountEntity(name = "Business Cash", type = BusinessAccountType.CASH),
-                    BusinessAccountEntity(name = "Business Bank", type = BusinessAccountType.BANK),
-                    BusinessAccountEntity(name = "Business JazzCash", type = BusinessAccountType.JAZZCASH),
-                    BusinessAccountEntity(name = "Business Easypaisa", type = BusinessAccountType.EASYPAISA),
+                    BusinessAccountEntity(businessId = businessId, name = "Business Cash", type = BusinessAccountType.CASH),
+                    BusinessAccountEntity(businessId = businessId, name = "Business Bank", type = BusinessAccountType.BANK),
+                    BusinessAccountEntity(businessId = businessId, name = "Business JazzCash", type = BusinessAccountType.JAZZCASH),
+                    BusinessAccountEntity(businessId = businessId, name = "Business Easypaisa", type = BusinessAccountType.EASYPAISA),
                 ).forEach { db.accountDao().insert(it) }
             }
         }
     }
 
-    suspend fun updateBusinessProfileName(name: String, currency: String) {
-        val current = db.profileDao().getProfileOnce() ?: BusinessProfileEntity()
+    suspend fun createBusinessProfile(name: String, currency: String = "PKR"): BusinessProfileEntity = seedMutex.withLock {
+        val cleanedName = name.trim()
+        require(cleanedName.isNotEmpty()) { "Business name cannot be empty" }
+        db.withTransaction {
+            val all = db.profileDao().getAllProfilesOnce()
+            require(all.none { it.businessName.equals(cleanedName, ignoreCase = true) }) {
+                "A business profile named '$cleanedName' already exists"
+            }
+            val nextId = ((all.maxOfOrNull { it.id } ?: 1L) + 1L).coerceAtLeast(2L)
+            val created = BusinessProfileEntity(
+                id = nextId,
+                businessName = cleanedName,
+                currency = currency,
+            )
+            db.profileDao().upsert(created)
+            db.categoryDao().insertAll(
+                BusinessDefaultSeedData.allDefaultCategories.map { it.copy(id = 0L, businessId = nextId) }
+            )
+            listOf(
+                BusinessAccountEntity(businessId = nextId, name = "Business Cash", type = BusinessAccountType.CASH),
+                BusinessAccountEntity(businessId = nextId, name = "Business Bank", type = BusinessAccountType.BANK),
+                BusinessAccountEntity(businessId = nextId, name = "Business JazzCash", type = BusinessAccountType.JAZZCASH),
+                BusinessAccountEntity(businessId = nextId, name = "Business Easypaisa", type = BusinessAccountType.EASYPAISA),
+            ).forEach { db.accountDao().insert(it) }
+            created
+        }
+    }
+
+    suspend fun updateBusinessProfileName(name: String, currency: String, businessId: Long = activeBusinessId) {
+        val current = db.profileDao().getProfileByIdOnce(businessId) ?: BusinessProfileEntity(id = businessId)
         db.profileDao().upsert(
             current.copy(
                 businessName = name.trim().ifBlank { "My Business" },
@@ -93,21 +132,24 @@ class BusinessRepository(private val db: BusinessDatabase) {
     }
 
     suspend fun saveAccount(account: BusinessAccountEntity): Long = db.withTransaction {
-        val id = if (account.id == 0L) {
-            db.accountDao().insert(account.copy(name = account.name.trim()))
+        val bizId = if (account.id == 0L) activeBusinessId else account.businessId
+        val normalized = account.copy(businessId = bizId, name = account.name.trim())
+        val id = if (normalized.id == 0L) {
+            db.accountDao().insert(normalized)
         } else {
-            val existing = db.accountDao().getById(account.id)
-            val preservedOpening = existing?.openingBalanceMinor ?: account.openingBalanceMinor
-            db.accountDao().update(account.copy(name = account.name.trim(), openingBalanceMinor = preservedOpening))
-            account.id
+            val existing = db.accountDao().getById(normalized.id)
+            val preservedOpening = existing?.openingBalanceMinor ?: normalized.openingBalanceMinor
+            db.accountDao().update(normalized.copy(openingBalanceMinor = preservedOpening))
+            normalized.id
         }
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "ACCOUNT",
                 entityId = id,
                 action = if (account.id == 0L) "CREATE" else "UPDATE",
-                summary = "Account saved: ${account.name.trim()} (${account.type.labelEn})",
-                newAmountMinor = account.openingBalanceMinor
+                summary = "Account saved: ${normalized.name} (${normalized.type.labelEn})",
+                newAmountMinor = normalized.openingBalanceMinor
             )
         )
         id
@@ -118,7 +160,9 @@ class BusinessRepository(private val db: BusinessDatabase) {
     }
 
     suspend fun saveCustomer(customer: CustomerEntity): Long = db.withTransaction {
+        val bizId = if (customer.id == 0L) activeBusinessId else customer.businessId
         val cleaned = customer.copy(
+            businessId = bizId,
             name = customer.name.trim(),
             phone = customer.phone.trim(),
             address = customer.address.trim(),
@@ -130,6 +174,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         }
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "CUSTOMER",
                 entityId = id,
                 action = if (customer.id == 0L) "CREATE" else "UPDATE",
@@ -140,7 +185,9 @@ class BusinessRepository(private val db: BusinessDatabase) {
     }
 
     suspend fun saveSupplier(supplier: SupplierEntity): Long = db.withTransaction {
+        val bizId = if (supplier.id == 0L) activeBusinessId else supplier.businessId
         val cleaned = supplier.copy(
+            businessId = bizId,
             name = supplier.name.trim(),
             phone = supplier.phone.trim(),
             address = supplier.address.trim(),
@@ -152,6 +199,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         }
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "SUPPLIER",
                 entityId = id,
                 action = if (supplier.id == 0L) "CREATE" else "UPDATE",
@@ -172,8 +220,10 @@ class BusinessRepository(private val db: BusinessDatabase) {
     suspend fun addCustomCategory(name: String, type: BusinessCategoryType, iconKey: String = "custom"): Long {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "Category name cannot be empty" }
+        val bizId = activeBusinessId
         return db.categoryDao().insert(
             BusinessCategoryEntity(
+                businessId = bizId,
                 name = trimmed,
                 nameUrdu = trimmed,
                 type = type,
@@ -198,6 +248,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         description: String = "",
         note: String = "",
     ): SaleEntity = db.withTransaction {
+        val bizId = activeBusinessId
         require(items.isNotEmpty()) { "At least one product item is required" }
         val normalizedItems = items.mapIndexed { idx, raw ->
             val pName = raw.productName.trim()
@@ -206,6 +257,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
             val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
             SaleItemEntity(
+                businessId = bizId,
                 saleId = 0L,
                 productName = pName,
                 quantity = raw.quantity,
@@ -230,7 +282,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         val invoiceNo = invoiceNumberInput?.trim().orEmpty().ifBlank {
             val ym = SimpleDateFormat("yyyyMM", Locale.US).format(Date(saleDateMillis))
-            val seq = (db.saleDao().getAllOnce().size + 1).toString().padStart(4, '0')
+            val seq = (db.saleDao().getAllOnce(bizId).size + 1).toString().padStart(4, '0')
             "INV-$ym-$seq"
         }
 
@@ -242,6 +294,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         val cleanReceipt = receiptUri?.takeIf { it.isNotBlank() }
 
         val sale = SaleEntity(
+            businessId = bizId,
             invoiceNumber = invoiceNo,
             customerId = customerId,
             customerNameSnapshot = resolvedCustomerName,
@@ -265,6 +318,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = saleDateMillis,
                 type = BusinessLedgerType.SALE_INVOICE,
                 description = "$invoiceNo • ${savedSale.description}",
@@ -284,10 +338,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
 
         if (cleanPaid > 0L) {
-            val targetAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
+            val targetAccId = accountId ?: db.accountDao().getAllOnce(bizId).firstOrNull { !it.isArchived }?.id
             require(targetAccId != null) { "Payment account is required for paid amount" }
             val ledgerId = db.ledgerDao().insert(
                 BusinessLedgerEntryEntity(
+                    businessId = bizId,
                     timestamp = saleDateMillis,
                     type = BusinessLedgerType.CUSTOMER_PAYMENT,
                     description = "Payment for $invoiceNo",
@@ -307,6 +362,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             if (customerId != null) {
                 db.partyPaymentDao().insertCustomerPayment(
                     CustomerPaymentEntity(
+                        businessId = bizId,
                         customerId = customerId,
                         saleId = saleId,
                         accountId = targetAccId,
@@ -323,6 +379,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "SALE",
                 entityId = saleId,
                 action = "CREATE",
@@ -407,6 +464,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
             val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
             SaleItemEntity(
+                businessId = existing.businessId,
                 saleId = saleId,
                 productName = pName,
                 quantity = raw.quantity,
@@ -437,7 +495,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.saleDao().deleteItemsBySale(saleId)
         db.saleDao().insertItems(normalizedItems)
 
-        val allLedger = db.ledgerDao().getAllOnce()
+        val allLedger = db.ledgerDao().getAllOnce(existing.businessId)
         val invoiceLedger = allLedger.firstOrNull {
             !it.isVoided && it.type == BusinessLedgerType.SALE_INVOICE && it.linkedSaleId == saleId
         }
@@ -462,7 +520,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             val activePaymentLedgers = allLedger.filter {
                 !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == saleId
             }
-            val activeCustPayments = db.partyPaymentDao().getAllCustomerPaymentsOnce()
+            val activeCustPayments = db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId)
                 .filter { !it.isVoided && it.saleId == saleId }
 
             if (activePaymentLedgers.size == 1) {
@@ -506,6 +564,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     } else if (customerId != null && newAccId != null) {
                         db.partyPaymentDao().insertCustomerPayment(
                             CustomerPaymentEntity(
+                                businessId = existing.businessId,
                                 customerId = customerId,
                                 saleId = saleId,
                                 accountId = newAccId,
@@ -520,10 +579,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     }
                 }
             } else if (activePaymentLedgers.isEmpty() && targetPaid > 0L) {
-                val targetAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
+                val targetAccId = accountId ?: db.accountDao().getAllOnce(existing.businessId).firstOrNull { !it.isArchived }?.id
                 if (targetAccId != null) {
                     val ledgerId = db.ledgerDao().insert(
                         BusinessLedgerEntryEntity(
+                            businessId = existing.businessId,
                             timestamp = saleDateMillis,
                             type = BusinessLedgerType.CUSTOMER_PAYMENT,
                             description = "Payment for ${existing.invoiceNumber}",
@@ -543,6 +603,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     if (customerId != null) {
                         db.partyPaymentDao().insertCustomerPayment(
                             CustomerPaymentEntity(
+                                businessId = existing.businessId,
                                 customerId = customerId,
                                 saleId = saleId,
                                 accountId = targetAccId,
@@ -559,7 +620,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             }
         }
 
-        val recomputedPaid = db.ledgerDao().getAllOnce()
+        val recomputedPaid = db.ledgerDao().getAllOnce(existing.businessId)
             .filter { !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == saleId }
             .sumOf { it.amountMinor }
             .coerceAtMost(newTotal)
@@ -584,6 +645,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         val newSnapshot = formatSaleAuditSnapshot(resolvedCustomerName, normalizedItems, newTotal, recomputedPaid, cleanReceipt != null)
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "SALE",
                 entityId = saleId,
                 action = "EDIT",
@@ -614,18 +676,19 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.saleDao().update(existing.copy(isVoided = true))
 
         val now = System.currentTimeMillis()
-        db.ledgerDao().getAllOnce()
+        db.ledgerDao().getAllOnce(existing.businessId)
             .filter { !it.isVoided && it.linkedSaleId == saleId && (it.type == BusinessLedgerType.SALE_INVOICE || it.type == BusinessLedgerType.CUSTOMER_PAYMENT) }
             .forEach { entry ->
                 val marker = if (entry.type == BusinessLedgerType.SALE_INVOICE) " [VOID: $cleanReason]" else " [VOID: Sale deleted]"
                 db.ledgerDao().update(entry.copy(isVoided = true, description = "${entry.description}$marker", updatedAt = now))
             }
-        db.partyPaymentDao().getAllCustomerPaymentsOnce()
+        db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId)
             .filter { !it.isVoided && it.saleId == saleId }
             .forEach { db.partyPaymentDao().voidCustomerPayment(it.id) }
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "SALE",
                 entityId = saleId,
                 action = "DELETE",
@@ -646,7 +709,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.saleDao().update(existing.copy(isVoided = false))
 
         val now = System.currentTimeMillis()
-        val allLedger = db.ledgerDao().getAllOnce()
+        val allLedger = db.ledgerDao().getAllOnce(existing.businessId)
         val restoredLedgerIds = mutableSetOf<Long>()
         allLedger.filter { it.isVoided && it.linkedSaleId == saleId && (it.type == BusinessLedgerType.SALE_INVOICE || it.type == BusinessLedgerType.CUSTOMER_PAYMENT) }
             .forEach { entry ->
@@ -657,7 +720,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                 restoredLedgerIds.add(entry.id)
             }
 
-        db.partyPaymentDao().getAllCustomerPaymentsOnce()
+        db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId)
             .filter { it.isVoided && it.saleId == saleId && (it.ledgerEntryId in restoredLedgerIds || it.ledgerEntryId == 0L) }
             .forEach { pay ->
                 db.partyPaymentDao().insertCustomerPayment(pay.copy(isVoided = false))
@@ -667,6 +730,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "SALE",
                 entityId = saleId,
                 action = "RESTORE",
@@ -700,8 +764,10 @@ class BusinessRepository(private val db: BusinessDatabase) {
             if (targetSale != null) "Payment for ${targetSale.invoiceNumber}" else "Customer payment received"
         }
 
+        val bizId = customer.businessId
         val ledgerId = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = paymentDateMillis,
                 type = BusinessLedgerType.CUSTOMER_PAYMENT,
                 description = desc,
@@ -719,6 +785,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
 
         val payment = CustomerPaymentEntity(
+            businessId = bizId,
             customerId = customerId,
             saleId = saleId,
             accountId = accountId,
@@ -743,6 +810,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "CUSTOMER_PAYMENT",
                 entityId = payId,
                 action = "CREATE",
@@ -763,7 +831,8 @@ class BusinessRepository(private val db: BusinessDatabase) {
     ): SaleReturnEntity = db.withTransaction {
         require(returnAmountMinor > 0L) { "Return amount must be positive" }
         val sale = db.saleDao().getById(saleId) ?: error("Sale not found")
-        val existingReturns = db.saleDao().getAllReturnsOnce().filter { it.saleId == saleId }.sumOf { it.amountMinor }
+        val bizId = sale.businessId
+        val existingReturns = db.saleDao().getAllReturnsOnce(bizId).filter { it.saleId == saleId }.sumOf { it.amountMinor }
         val maxReturnable = (sale.totalAmountMinor - existingReturns).coerceAtLeast(0L)
         require(returnAmountMinor <= maxReturnable) { "Return exceeds remaining returnable invoice value" }
 
@@ -773,6 +842,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         }
 
         val ret = SaleReturnEntity(
+            businessId = bizId,
             saleId = saleId,
             customerId = sale.customerId,
             returnDateMillis = returnDateMillis,
@@ -785,6 +855,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = returnDateMillis,
                 type = BusinessLedgerType.SALE_RETURN,
                 description = "Return ${sale.invoiceNumber}: ${ret.reason}",
@@ -809,6 +880,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "SALE_RETURN",
                 entityId = retId,
                 action = "CREATE",
@@ -832,6 +904,8 @@ class BusinessRepository(private val db: BusinessDatabase) {
         description: String = "",
         note: String = "",
     ): PurchaseEntity = db.withTransaction {
+        val supplier = db.supplierDao().getById(supplierId) ?: error("Supplier not found")
+        val bizId = supplier.businessId
         require(items.isNotEmpty()) { "At least one product item is required" }
         val normalizedItems = items.mapIndexed { idx, raw ->
             val pName = raw.productName.trim()
@@ -840,6 +914,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
             val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
             PurchaseItemEntity(
+                businessId = bizId,
                 purchaseId = 0L,
                 productName = pName,
                 quantity = raw.quantity,
@@ -850,7 +925,6 @@ class BusinessRepository(private val db: BusinessDatabase) {
             )
         }
 
-        val supplier = db.supplierDao().getById(supplierId) ?: error("Supplier not found")
         val goodsCost = normalizedItems.sumOf { it.lineTotalMinor }
         val extra = additionalExpenseMinor.coerceAtLeast(0L)
         val total = goodsCost + extra
@@ -858,7 +932,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         val invoiceNo = invoiceNumberInput?.trim().orEmpty().ifBlank {
             val ym = SimpleDateFormat("yyyyMM", Locale.US).format(Date(purchaseDateMillis))
-            val seq = (db.purchaseDao().getAllOnce().size + 1).toString().padStart(4, '0')
+            val seq = (db.purchaseDao().getAllOnce(bizId).size + 1).toString().padStart(4, '0')
             "PUR-$ym-$seq"
         }
 
@@ -869,6 +943,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         val avgUnitCost = if (normalizedItems.size == 1) firstItem.unitPriceMinor else goodsCost
 
         val purchase = PurchaseEntity(
+            businessId = bizId,
             invoiceNumber = invoiceNo,
             supplierId = supplierId,
             supplierNameSnapshot = supplier.name,
@@ -891,6 +966,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = purchaseDateMillis,
                 type = BusinessLedgerType.PURCHASE_INVOICE,
                 description = "$invoiceNo • $finalDesc",
@@ -909,10 +985,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
 
         if (cleanPaid > 0L) {
-            val srcAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
+            val srcAccId = accountId ?: db.accountDao().getAllOnce(bizId).firstOrNull { !it.isArchived }?.id
             require(srcAccId != null) { "Payment account is required for paid amount" }
             val ledgerId = db.ledgerDao().insert(
                 BusinessLedgerEntryEntity(
+                    businessId = bizId,
                     timestamp = purchaseDateMillis,
                     type = BusinessLedgerType.SUPPLIER_PAYMENT,
                     description = "Payment for $invoiceNo",
@@ -931,6 +1008,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             )
             db.partyPaymentDao().insertSupplierPayment(
                 SupplierPaymentEntity(
+                    businessId = bizId,
                     supplierId = supplierId,
                     purchaseId = purchaseId,
                     accountId = srcAccId,
@@ -946,6 +1024,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "PURCHASE",
                 entityId = purchaseId,
                 action = "CREATE",
@@ -1025,6 +1104,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             require(raw.unitPriceMinor >= 0L) { "Price cannot be negative for $pName" }
             val lineTotal = (raw.quantity * raw.unitPriceMinor.toDouble()).roundToLong()
             PurchaseItemEntity(
+                businessId = existing.businessId,
                 purchaseId = purchaseId,
                 productName = pName,
                 quantity = raw.quantity,
@@ -1051,7 +1131,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.purchaseDao().insertItems(normalizedItems)
 
         // Update linked accrual PURCHASE_INVOICE ledger entry
-        val allLedger = db.ledgerDao().getAllOnce()
+        val allLedger = db.ledgerDao().getAllOnce(existing.businessId)
         val invoiceLedger = allLedger.firstOrNull { !it.isVoided && it.type == BusinessLedgerType.PURCHASE_INVOICE && it.linkedPurchaseId == purchaseId }
         if (invoiceLedger != null) {
             db.ledgerDao().update(
@@ -1071,7 +1151,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         // Synchronize initial / single linked payment if caller supplied paidMinor
         if (paidMinor != null) {
-            val activePayments = db.partyPaymentDao().getAllSupplierPaymentsOnce()
+            val activePayments = db.partyPaymentDao().getAllSupplierPaymentsOnce(existing.businessId)
                 .filter { !it.isVoided && it.purchaseId == purchaseId }
             if (activePayments.size == 1) {
                 val p = activePayments.first()
@@ -1108,10 +1188,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     }
                 }
             } else if (activePayments.isEmpty() && targetPaid > 0L) {
-                val srcAccId = accountId ?: db.accountDao().getAllOnce().firstOrNull { !it.isArchived }?.id
+                val srcAccId = accountId ?: db.accountDao().getAllOnce(existing.businessId).firstOrNull { !it.isArchived }?.id
                 if (srcAccId != null) {
                     val ledgerId = db.ledgerDao().insert(
                         BusinessLedgerEntryEntity(
+                            businessId = existing.businessId,
                             timestamp = purchaseDateMillis,
                             type = BusinessLedgerType.SUPPLIER_PAYMENT,
                             description = "Payment for ${existing.invoiceNumber}",
@@ -1130,6 +1211,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                     )
                     db.partyPaymentDao().insertSupplierPayment(
                         SupplierPaymentEntity(
+                            businessId = existing.businessId,
                             supplierId = supplierId,
                             purchaseId = purchaseId,
                             accountId = srcAccId,
@@ -1145,7 +1227,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             }
         }
 
-        val recomputedPaid = db.ledgerDao().getAllOnce()
+        val recomputedPaid = db.ledgerDao().getAllOnce(existing.businessId)
             .filter { !it.isVoided && it.type == BusinessLedgerType.SUPPLIER_PAYMENT && it.linkedPurchaseId == purchaseId }
             .sumOf { it.amountMinor }
             .coerceAtMost(newTotal)
@@ -1170,6 +1252,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         val newSnapshot = formatPurchaseAuditSnapshot(supplier.name, normalizedItems, newTotal, recomputedPaid, cleanReceipt != null)
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "PURCHASE",
                 entityId = purchaseId,
                 action = "EDIT",
@@ -1200,18 +1283,19 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.purchaseDao().update(existing.copy(isVoided = true))
 
         val now = System.currentTimeMillis()
-        db.ledgerDao().getAllOnce()
+        db.ledgerDao().getAllOnce(existing.businessId)
             .filter { !it.isVoided && it.linkedPurchaseId == purchaseId && (it.type == BusinessLedgerType.PURCHASE_INVOICE || it.type == BusinessLedgerType.SUPPLIER_PAYMENT) }
             .forEach { entry ->
                 val marker = if (entry.type == BusinessLedgerType.PURCHASE_INVOICE) " [VOID: $cleanReason]" else " [VOID: Purchase deleted]"
                 db.ledgerDao().update(entry.copy(isVoided = true, description = "${entry.description}$marker", updatedAt = now))
             }
-        db.partyPaymentDao().getAllSupplierPaymentsOnce()
+        db.partyPaymentDao().getAllSupplierPaymentsOnce(existing.businessId)
             .filter { !it.isVoided && it.purchaseId == purchaseId }
             .forEach { db.partyPaymentDao().voidSupplierPayment(it.id) }
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "PURCHASE",
                 entityId = purchaseId,
                 action = "DELETE",
@@ -1232,7 +1316,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.purchaseDao().update(existing.copy(isVoided = false))
 
         val now = System.currentTimeMillis()
-        val allLedger = db.ledgerDao().getAllOnce()
+        val allLedger = db.ledgerDao().getAllOnce(existing.businessId)
         val restoredLedgerIds = mutableSetOf<Long>()
         allLedger.filter { it.isVoided && it.linkedPurchaseId == purchaseId && (it.type == BusinessLedgerType.PURCHASE_INVOICE || it.type == BusinessLedgerType.SUPPLIER_PAYMENT) }
             .forEach { entry ->
@@ -1243,7 +1327,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                 restoredLedgerIds.add(entry.id)
             }
 
-        db.partyPaymentDao().getAllSupplierPaymentsOnce()
+        db.partyPaymentDao().getAllSupplierPaymentsOnce(existing.businessId)
             .filter { it.isVoided && it.purchaseId == purchaseId && (it.ledgerEntryId in restoredLedgerIds || it.ledgerEntryId == 0L) }
             .forEach { pay ->
                 db.partyPaymentDao().insertSupplierPayment(pay.copy(isVoided = false))
@@ -1253,6 +1337,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = "PURCHASE",
                 entityId = purchaseId,
                 action = "RESTORE",
@@ -1286,8 +1371,10 @@ class BusinessRepository(private val db: BusinessDatabase) {
             if (targetPurchase != null) "Payment for ${targetPurchase.invoiceNumber}" else "Supplier payment"
         }
 
+        val bizId = supplier.businessId
         val ledgerId = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = paymentDateMillis,
                 type = BusinessLedgerType.SUPPLIER_PAYMENT,
                 description = desc,
@@ -1305,6 +1392,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
 
         val payment = SupplierPaymentEntity(
+            businessId = bizId,
             supplierId = supplierId,
             purchaseId = purchaseId,
             accountId = accountId,
@@ -1329,6 +1417,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "SUPPLIER_PAYMENT",
                 entityId = payId,
                 action = "CREATE",
@@ -1349,9 +1438,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
         reference: String = "",
     ): Long = db.withTransaction {
         require(amountMinor > 0L) { "Expense amount must be positive" }
+        val bizId = activeBusinessId
         val desc = description.trim().ifBlank { "Business Expense" }
         val id = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = timestamp,
                 type = BusinessLedgerType.BUSINESS_EXPENSE,
                 description = desc,
@@ -1366,6 +1457,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "EXPENSE",
                 entityId = id,
                 action = "CREATE",
@@ -1386,9 +1478,11 @@ class BusinessRepository(private val db: BusinessDatabase) {
         reference: String = "",
     ): Long = db.withTransaction {
         require(amountMinor > 0L) { "Income amount must be positive" }
+        val bizId = activeBusinessId
         val desc = description.trim().ifBlank { "Other Business Income" }
         val id = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = timestamp,
                 type = BusinessLedgerType.OTHER_INCOME,
                 description = desc,
@@ -1403,6 +1497,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "OTHER_INCOME",
                 entityId = id,
                 action = "CREATE",
@@ -1422,11 +1517,14 @@ class BusinessRepository(private val db: BusinessDatabase) {
     ): Long = db.withTransaction {
         require(fromAccountId != toAccountId) { "Source and destination accounts must differ" }
         require(amountMinor > 0L) { "Transfer amount must be positive" }
-        val src = db.accountDao().getById(fromAccountId)?.name ?: "Account #$fromAccountId"
+        val srcAcc = db.accountDao().getById(fromAccountId)
+        val bizId = srcAcc?.businessId ?: activeBusinessId
+        val src = srcAcc?.name ?: "Account #$fromAccountId"
         val dst = db.accountDao().getById(toAccountId)?.name ?: "Account #$toAccountId"
         val desc = reason.trim().ifBlank { "Transfer $src -> $dst" }
         val id = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = timestamp,
                 type = BusinessLedgerType.ACCOUNT_TRANSFER,
                 description = desc,
@@ -1439,6 +1537,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "TRANSFER",
                 entityId = id,
                 action = "CREATE",
@@ -1458,9 +1557,12 @@ class BusinessRepository(private val db: BusinessDatabase) {
         require(deltaAmountMinor != 0L) { "Adjustment cannot be zero" }
         val cleanReason = reason.trim()
         require(cleanReason.length >= 3) { "Adjustment reason is required" }
-        val accName = db.accountDao().getById(accountId)?.name ?: "Account #$accountId"
+        val acc = db.accountDao().getById(accountId)
+        val bizId = acc?.businessId ?: activeBusinessId
+        val accName = acc?.name ?: "Account #$accountId"
         val id = db.ledgerDao().insert(
             BusinessLedgerEntryEntity(
+                businessId = bizId,
                 timestamp = timestamp,
                 type = BusinessLedgerType.BALANCE_ADJUSTMENT,
                 description = cleanReason,
@@ -1472,6 +1574,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = bizId,
                 entityType = "BALANCE_ADJUSTMENT",
                 entityId = id,
                 action = "ADJUST",
@@ -1612,6 +1715,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
         val newSnapshot = "${newDescription.trim()} • Amount: ${MoneyFormat.minorToEditString(newAmountMinor)}"
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = existing.type.name,
                 entityId = entryId,
                 action = "EDIT",
@@ -1654,13 +1758,13 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
 
         if (existing.type == BusinessLedgerType.CUSTOMER_PAYMENT) {
-            val pay = db.partyPaymentDao().getAllCustomerPaymentsOnce().firstOrNull { it.ledgerEntryId == entryId }
+            val pay = db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId).firstOrNull { it.ledgerEntryId == entryId }
             if (pay != null) {
                 db.partyPaymentDao().voidCustomerPayment(pay.id)
                 pay.saleId?.let { recalculateSalePaidStatus(it) }
             }
         } else if (existing.type == BusinessLedgerType.SUPPLIER_PAYMENT) {
-            val pay = db.partyPaymentDao().getAllSupplierPaymentsOnce().firstOrNull { it.ledgerEntryId == entryId }
+            val pay = db.partyPaymentDao().getAllSupplierPaymentsOnce(existing.businessId).firstOrNull { it.ledgerEntryId == entryId }
             if (pay != null) {
                 db.partyPaymentDao().voidSupplierPayment(pay.id)
                 pay.purchaseId?.let { recalculatePurchasePaidStatus(it) }
@@ -1669,18 +1773,19 @@ class BusinessRepository(private val db: BusinessDatabase) {
             db.saleDao().getById(existing.linkedSaleId)?.let { s ->
                 db.saleDao().update(s.copy(isVoided = true))
             }
-            db.ledgerDao().getAllOnce()
+            db.ledgerDao().getAllOnce(existing.businessId)
                 .filter { !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == existing.linkedSaleId }
                 .forEach { payEntry ->
                     db.ledgerDao().update(payEntry.copy(isVoided = true, description = "${payEntry.description} [VOID: Invoice voided]", updatedAt = System.currentTimeMillis()))
                 }
-            db.partyPaymentDao().getAllCustomerPaymentsOnce()
+            db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId)
                 .filter { !it.isVoided && it.saleId == existing.linkedSaleId }
                 .forEach { db.partyPaymentDao().voidCustomerPayment(it.id) }
         }
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = existing.type.name,
                 entityId = entryId,
                 action = "DELETE",
@@ -1711,13 +1816,13 @@ class BusinessRepository(private val db: BusinessDatabase) {
         db.ledgerDao().update(existing.copy(isVoided = false, description = cleanDesc, updatedAt = System.currentTimeMillis()))
 
         if (existing.type == BusinessLedgerType.CUSTOMER_PAYMENT) {
-            val pay = db.partyPaymentDao().getAllCustomerPaymentsOnce().firstOrNull { it.ledgerEntryId == entryId }
+            val pay = db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId).firstOrNull { it.ledgerEntryId == entryId }
             if (pay != null) {
                 db.partyPaymentDao().insertCustomerPayment(pay.copy(isVoided = false))
                 pay.saleId?.let { recalculateSalePaidStatus(it) }
             }
         } else if (existing.type == BusinessLedgerType.SUPPLIER_PAYMENT) {
-            val pay = db.partyPaymentDao().getAllSupplierPaymentsOnce().firstOrNull { it.ledgerEntryId == entryId }
+            val pay = db.partyPaymentDao().getAllSupplierPaymentsOnce(existing.businessId).firstOrNull { it.ledgerEntryId == entryId }
             if (pay != null) {
                 db.partyPaymentDao().insertSupplierPayment(pay.copy(isVoided = false))
                 pay.purchaseId?.let { recalculatePurchasePaidStatus(it) }
@@ -1726,7 +1831,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
             db.saleDao().getById(existing.linkedSaleId)?.let { s ->
                 db.saleDao().update(s.copy(isVoided = false))
             }
-            db.ledgerDao().getAllOnce()
+            db.ledgerDao().getAllOnce(existing.businessId)
                 .filter { it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == existing.linkedSaleId }
                 .forEach { payEntry ->
                     db.ledgerDao().update(
@@ -1737,7 +1842,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
                         )
                     )
                 }
-            db.partyPaymentDao().getAllCustomerPaymentsOnce()
+            db.partyPaymentDao().getAllCustomerPaymentsOnce(existing.businessId)
                 .filter { it.isVoided && it.saleId == existing.linkedSaleId }
                 .forEach { db.partyPaymentDao().insertCustomerPayment(it.copy(isVoided = false)) }
             recalculateSalePaidStatus(existing.linkedSaleId)
@@ -1745,6 +1850,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
         db.ledgerDao().insertAudit(
             BusinessAuditLogEntity(
+                businessId = existing.businessId,
                 entityType = existing.type.name,
                 entityId = entryId,
                 action = "RESTORE",
@@ -1760,7 +1866,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
     private suspend fun recalculateSalePaidStatus(saleId: Long) {
         val sale = db.saleDao().getById(saleId) ?: return
-        val paid = db.ledgerDao().getAllOnce()
+        val paid = db.ledgerDao().getAllOnce(sale.businessId)
             .filter { !it.isVoided && it.type == BusinessLedgerType.CUSTOMER_PAYMENT && it.linkedSaleId == saleId }
             .sumOf { it.amountMinor }
             .coerceAtMost(sale.totalAmountMinor)
@@ -1774,7 +1880,7 @@ class BusinessRepository(private val db: BusinessDatabase) {
 
     private suspend fun recalculatePurchasePaidStatus(purchaseId: Long) {
         val purchase = db.purchaseDao().getById(purchaseId) ?: return
-        val paid = db.ledgerDao().getAllOnce()
+        val paid = db.ledgerDao().getAllOnce(purchase.businessId)
             .filter { !it.isVoided && it.type == BusinessLedgerType.SUPPLIER_PAYMENT && it.linkedPurchaseId == purchaseId }
             .sumOf { it.amountMinor }
             .coerceAtMost(purchase.totalAmountMinor)

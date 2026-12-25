@@ -77,21 +77,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.UserPreferences
+import com.example.ui.components.BatvioThemePreviewIcon
+import com.example.ui.components.BatvioVectorAppIconTile
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.theme.AppIconContainerStyle
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.CustomThemeConfig
+import com.example.ui.theme.DashboardLayoutStyle
 import com.example.ui.theme.LedgerDesignConfig
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.ProfileAppearanceConfig
 import com.example.ui.theme.ThemeColorUtils
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.TypographyScaleStyle
 import com.example.ui.theme.resolveBatvioTheme
 import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class AppearanceTab {
-    THEMES, CUSTOM, ICONS, LEDGER
+    THEMES, LAYOUT, CUSTOM, LEDGER, ICONS
 }
 
 private enum class CustomColorRole(val labelEn: String, val labelUr: String) {
@@ -121,16 +127,24 @@ fun AppearanceSettingsScreen(
     currencyCode: String = "PKR",
     onApplyLedgerDesign: (LedgerDesignConfig) -> Unit = {},
     onResetLedgerDesign: () -> Unit = {},
+    profileTitle: String = if (isUrdu) "پرسنل فنانس" else "Personal Finance",
+    isBusinessProfile: Boolean = false,
+    profileAppearance: ProfileAppearanceConfig = prefs.legacyPersonalAppearance(),
+    onUpdateProfileAppearance: (ProfileAppearanceConfig) -> Unit = {},
 ) {
     BackHandler { onBack() }
 
     var activeTab by remember(openLedgerTabInitially) {
         mutableStateOf(if (openLedgerTabInitially) AppearanceTab.LEDGER else AppearanceTab.THEMES)
     }
-    var draftPreset by remember(prefs.themePreset) { mutableStateOf(prefs.themePreset) }
-    var draftMode by remember(prefs.themeMode) { mutableStateOf(prefs.themeMode) }
-    var draftCustom by remember(prefs.activeCustomTheme) {
-        mutableStateOf(prefs.activeCustomTheme ?: CustomThemeConfig())
+    var draftPreset by remember(profileTitle, profileAppearance.themePreset) {
+        mutableStateOf(profileAppearance.themePreset)
+    }
+    var draftMode by remember(profileTitle, profileAppearance.themeMode) {
+        mutableStateOf(profileAppearance.themeMode)
+    }
+    var draftCustom by remember(profileTitle, profileAppearance.activeCustomTheme) {
+        mutableStateOf(profileAppearance.activeCustomTheme ?: CustomThemeConfig())
     }
     var selectedColorRole by remember { mutableStateOf(CustomColorRole.PRIMARY) }
     var draftIcon by remember(prefs.selectedAppIconId) {
@@ -147,9 +161,9 @@ fun AppearanceSettingsScreen(
     }
 
     val fin = LocalFinanceColors.current
-    val hasPendingThemeChange = draftPreset != prefs.themePreset ||
-        draftMode != prefs.themeMode ||
-        (draftPreset == AppThemePreset.CUSTOM && draftCustom != prefs.activeCustomTheme)
+    val hasPendingThemeChange = draftPreset != profileAppearance.themePreset ||
+        draftMode != profileAppearance.themeMode ||
+        (draftPreset == AppThemePreset.CUSTOM && draftCustom != profileAppearance.activeCustomTheme)
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -184,10 +198,56 @@ fun AppearanceSettingsScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = if (isUrdu) "BATVIO کو اپنی پسند کے مطابق بنائیں" else "Personalize colors, dark mode & launcher icon",
+                            text = if (isUrdu) {
+                                "$profileTitle کی ترتیبات الگ محفوظ ہوتی ہیں"
+                            } else {
+                                "Independent styling for $profileTitle"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            // Active Profile Scope Banner
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("appearance_profile_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isBusinessProfile) Icons.Filled.Apps else Icons.Filled.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "موجودہ پروفائل: $profileTitle" else "Customizing: $profileTitle",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                text = if (isUrdu) {
+                                    "تبدیلیاں صرف اسی پروفائل پر لاگو ہوں گی"
+                                } else {
+                                    "Changes here never affect your other profiles"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -201,10 +261,16 @@ fun AppearanceSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassPillChip(
-                        label = if (isUrdu) "تھیمز (12)" else "Themes (12)",
+                        label = if (isUrdu) "تھیمز (${AppThemePreset.entries.size})" else "Themes (${AppThemePreset.entries.size})",
                         selected = activeTab == AppearanceTab.THEMES,
                         onClick = { activeTab = AppearanceTab.THEMES },
                         modifier = Modifier.testTag("appearance_tab_themes")
+                    )
+                    GlassPillChip(
+                        label = if (isUrdu) "لے آؤٹ و اسٹائل" else "Layout & Style",
+                        selected = activeTab == AppearanceTab.LAYOUT,
+                        onClick = { activeTab = AppearanceTab.LAYOUT },
+                        modifier = Modifier.testTag("appearance_tab_layout")
                     )
                     GlassPillChip(
                         label = if (isUrdu) "کسٹم ڈیزائنر" else "Color Designer",
@@ -216,16 +282,16 @@ fun AppearanceSettingsScreen(
                         modifier = Modifier.testTag("appearance_tab_custom")
                     )
                     GlassPillChip(
-                        label = if (isUrdu) "ایپ آئیکن (10)" else "App Icon (10)",
-                        selected = activeTab == AppearanceTab.ICONS,
-                        onClick = { activeTab = AppearanceTab.ICONS },
-                        modifier = Modifier.testTag("appearance_tab_icons")
-                    )
-                    GlassPillChip(
                         label = if (isUrdu) "لیجر ڈیزائن" else "Ledger Design",
                         selected = activeTab == AppearanceTab.LEDGER,
                         onClick = { activeTab = AppearanceTab.LEDGER },
                         modifier = Modifier.testTag("appearance_tab_ledger")
+                    )
+                    GlassPillChip(
+                        label = if (isUrdu) "ایپ آئیکن (10)" else "App Icon (10)",
+                        selected = activeTab == AppearanceTab.ICONS,
+                        onClick = { activeTab = AppearanceTab.ICONS },
+                        modifier = Modifier.testTag("appearance_tab_icons")
                     )
                 }
             }
@@ -284,9 +350,9 @@ fun AppearanceSettingsScreen(
                             onApplyThemeSelection(draftPreset, draftMode, if (draftPreset == AppThemePreset.CUSTOM) draftCustom.id else null)
                         },
                         onCancel = {
-                            draftPreset = prefs.themePreset
-                            draftMode = prefs.themeMode
-                            draftCustom = prefs.activeCustomTheme ?: CustomThemeConfig()
+                            draftPreset = profileAppearance.themePreset
+                            draftMode = profileAppearance.themeMode
+                            draftCustom = profileAppearance.activeCustomTheme ?: CustomThemeConfig()
                         },
                         onReset = {
                             draftPreset = AppThemePreset.CLASSIC_BLUE
@@ -301,6 +367,9 @@ fun AppearanceSettingsScreen(
 
             when (activeTab) {
                 AppearanceTab.THEMES -> {
+                    val featured = AppThemePreset.featuredPresets
+                    val morePresets = AppThemePreset.entries.filterNot { it in featured }
+
                     item {
                         GlassCard(cornerRadius = 22.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -310,7 +379,7 @@ fun AppearanceSettingsScreen(
                                 ) {
                                     Icon(Icons.Filled.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Text(
-                                        text = if (isUrdu) "جدید تھیم کلیکشن" else "Modern Theme Collection",
+                                        text = if (isUrdu) "اہم تھیمز" else "Featured Themes",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -321,73 +390,58 @@ fun AppearanceSettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     maxItemsInEachRow = 2
                                 ) {
-                                    AppThemePreset.entries.forEach { preset ->
+                                    featured.forEach { preset ->
                                         val selected = draftPreset == preset
-                                        val pPrimary = if (preset == AppThemePreset.CUSTOM) {
-                                            ThemeColorUtils.parseHexColor(draftCustom.primaryHex)
-                                        } else ThemeColorUtils.parseHexColor(preset.previewPrimaryHex)
-                                        val pSecondary = if (preset == AppThemePreset.CUSTOM) {
-                                            ThemeColorUtils.parseHexColor(draftCustom.secondaryHex)
-                                        } else ThemeColorUtils.parseHexColor(preset.previewSecondaryHex)
-                                        val pBg = if (preset == AppThemePreset.CUSTOM) {
-                                            ThemeColorUtils.parseHexColor(draftCustom.backgroundHex)
-                                        } else ThemeColorUtils.parseHexColor(preset.previewBgHex)
+                                        ThemePresetCardTile(
+                                            preset = preset,
+                                            selected = selected,
+                                            isUrdu = isUrdu,
+                                            customTheme = draftCustom,
+                                            onClick = {
+                                                draftPreset = preset
+                                                if (preset.prefersDark && draftMode == ThemeMode.LIGHT) {
+                                                    draftMode = ThemeMode.DARK
+                                                } else if (!preset.prefersDark && draftMode == ThemeMode.DARK && preset == AppThemePreset.MODERN_LIGHT) {
+                                                    draftMode = ThemeMode.LIGHT
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else fin.glassSurfaceSecondary,
-                                            border = BorderStroke(
-                                                width = if (selected) 2.dp else 1.dp,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else fin.glassBorder
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clickable {
-                                                    draftPreset = preset
-                                                    if (preset.prefersDark && draftMode == ThemeMode.LIGHT) {
-                                                        draftMode = ThemeMode.DARK
-                                                    }
+                    item {
+                        GlassCard(cornerRadius = 22.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = if (isUrdu) "مزید تھیم کلیکشن" else "More Themes",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    maxItemsInEachRow = 2
+                                ) {
+                                    morePresets.forEach { preset ->
+                                        val selected = draftPreset == preset
+                                        ThemePresetCardTile(
+                                            preset = preset,
+                                            selected = selected,
+                                            isUrdu = isUrdu,
+                                            customTheme = draftCustom,
+                                            onClick = {
+                                                draftPreset = preset
+                                                if (preset.prefersDark && draftMode == ThemeMode.LIGHT) {
+                                                    draftMode = ThemeMode.DARK
                                                 }
-                                                .testTag("theme_preset_${preset.id}")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        Box(Modifier.size(18.dp).clip(CircleShape).background(pPrimary))
-                                                        Box(Modifier.size(18.dp).clip(CircleShape).background(pSecondary))
-                                                        Box(
-                                                            Modifier
-                                                                .size(18.dp)
-                                                                .clip(CircleShape)
-                                                                .background(pBg)
-                                                                .border(1.dp, Color.Gray.copy(alpha = 0.3f), CircleShape)
-                                                        )
-                                                    }
-                                                    if (selected) {
-                                                        Icon(
-                                                            Icons.Filled.CheckCircle,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Text(
-                                                    text = if (isUrdu) preset.labelUr else preset.labelEn,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                 }
                             }
@@ -395,7 +449,7 @@ fun AppearanceSettingsScreen(
                     }
 
                     // Saved custom themes quick switcher
-                    if (prefs.customThemes.isNotEmpty()) {
+                    if (profileAppearance.customThemes.isNotEmpty()) {
                         item {
                             GlassCard(cornerRadius = 22.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -404,8 +458,9 @@ fun AppearanceSettingsScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                     )
-                                    prefs.customThemes.forEach { cfg ->
-                                        val isActive = prefs.themePreset == AppThemePreset.CUSTOM && prefs.activeCustomThemeId == cfg.id
+                                    profileAppearance.customThemes.forEach { cfg ->
+                                        val isActive = profileAppearance.themePreset == AppThemePreset.CUSTOM &&
+                                            profileAppearance.activeCustomThemeId == cfg.id
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -463,6 +518,17 @@ fun AppearanceSettingsScreen(
                     }
                 }
 
+                AppearanceTab.LAYOUT -> {
+                    item {
+                        ProfileLayoutStyleSection(
+                            profileTitle = profileTitle,
+                            appearance = profileAppearance,
+                            isUrdu = isUrdu,
+                            onUpdate = onUpdateProfileAppearance,
+                        )
+                    }
+                }
+
                 AppearanceTab.CUSTOM -> {
                     item {
                         CustomThemeDesignerCard(
@@ -486,7 +552,7 @@ fun AppearanceSettingsScreen(
                             onSaveAsNew = {
                                 val newCfg = draftCustom.copy(
                                     id = "custom_${System.currentTimeMillis()}",
-                                    name = draftCustom.name.trim().ifBlank { "Custom Theme ${prefs.customThemes.size + 1}" }
+                                    name = draftCustom.name.trim().ifBlank { "Custom Theme ${profileAppearance.customThemes.size + 1}" }
                                 )
                                 draftCustom = newCfg
                                 draftPreset = AppThemePreset.CUSTOM
@@ -518,7 +584,7 @@ fun AppearanceSettingsScreen(
                 AppearanceTab.LEDGER -> {
                     item {
                         LedgerDesignCustomizationCard(
-                            savedConfig = prefs.ledgerDesign,
+                            savedConfig = profileAppearance.ledgerDesign,
                             currencyCode = currencyCode,
                             isUrdu = isUrdu,
                             onApply = onApplyLedgerDesign,
@@ -1138,44 +1204,227 @@ private fun BatvioIconPreviewTile(
     icon: BatvioAppIcon,
     sizeDp: Int,
 ) {
-    val bg = ThemeColorUtils.parseHexColor(icon.previewBgHex)
-    val fg = ThemeColorUtils.parseHexColor(icon.previewFgHex)
-    val accent = ThemeColorUtils.parseHexColor(icon.previewAccentHex)
-    val shape = RoundedCornerShape((sizeDp * 0.28f).dp)
+    BatvioVectorAppIconTile(icon = icon, sizeDp = sizeDp)
+}
 
-    if (icon.previewRes != null) {
-        Image(
-            painter = painterResource(id = icon.previewRes),
-            contentDescription = icon.labelEn,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(sizeDp.dp)
-                .clip(shape)
-                .border(1.dp, Color.Gray.copy(alpha = 0.2f), shape)
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(sizeDp.dp)
-                .clip(shape)
-                .background(Brush.linearGradient(listOf(bg, ThemeColorUtils.blend(bg, accent, 0.28f))))
-                .border(1.dp, Color.Gray.copy(alpha = 0.2f), shape),
-            contentAlignment = Alignment.Center
+@Composable
+private fun ThemePresetCardTile(
+    preset: AppThemePreset,
+    selected: Boolean,
+    isUrdu: Boolean,
+    customTheme: CustomThemeConfig,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fin = LocalFinanceColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else fin.glassSurfaceSecondary,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else fin.glassBorder
+        ),
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .testTag("theme_preset_${preset.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "B",
-                color = fg,
-                fontWeight = FontWeight.ExtraBold,
-                style = if (sizeDp >= 64) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge,
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = (sizeDp * 0.14f).dp)
-                    .size(width = (sizeDp * 0.42f).dp, height = 3.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                BatvioThemePreviewIcon(
+                    preset = preset,
+                    sizeDp = 48.dp,
+                    customTheme = if (preset == AppThemePreset.CUSTOM) customTheme else null
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (isUrdu) preset.labelUr else preset.labelEn,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (preset.prefersDark) {
+                        if (isUrdu) "ڈارک پیلیٹ" else "Dark palette"
+                    } else if (preset == AppThemePreset.CUSTOM) {
+                        if (isUrdu) "حسب منشا رنگ" else "Custom colors"
+                    } else {
+                        if (isUrdu) "لائٹ پیلیٹ" else "Light palette"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileLayoutStyleSection(
+    profileTitle: String,
+    appearance: ProfileAppearanceConfig,
+    isUrdu: Boolean,
+    onUpdate: (ProfileAppearanceConfig) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassCard(cornerRadius = 22.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (isUrdu) "ڈیش بورڈ لے آؤٹ" else "Dashboard Layout",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isUrdu) "$profileTitle کے ڈیش بورڈ کی ساخت منتخب کریں" else "Choose spacing and density for $profileTitle",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DashboardLayoutStyle.entries.forEach { layout ->
+                        val selected = appearance.dashboardLayout == layout
+                        GlassPillChip(
+                            label = if (isUrdu) layout.labelUr else layout.labelEn,
+                            selected = selected,
+                            onClick = { onUpdate(appearance.copy(dashboardLayout = layout)) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("layout_style_${layout.id}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isUrdu) "کمپیکٹ کارڈز" else "Compact Cards",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (isUrdu) "زیادہ معلومات ایک نظر میں دیکھیں" else "Reduce vertical padding inside cards",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = appearance.compactCards,
+                        onCheckedChange = { onUpdate(appearance.copy(compactCards = it)) },
+                        modifier = Modifier.testTag("layout_compact_cards_switch")
+                    )
+                }
+            }
+        }
+
+        GlassCard(cornerRadius = 22.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (isUrdu) "ٹائپوگرافی اسٹائل" else "Typography Style",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TypographyScaleStyle.entries.forEach { style ->
+                        GlassPillChip(
+                            label = if (isUrdu) style.labelUr else style.labelEn,
+                            selected = appearance.typographyStyle == style,
+                            onClick = { onUpdate(appearance.copy(typographyStyle = style)) },
+                            modifier = Modifier.testTag("typography_style_${style.id}")
+                        )
+                    }
+                }
+            }
+        }
+
+        GlassCard(cornerRadius = 22.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (isUrdu) "آئیکن کنٹینر اسٹائل" else "Icon Style",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppIconContainerStyle.entries.forEach { style ->
+                        GlassPillChip(
+                            label = if (isUrdu) style.labelUr else style.labelEn,
+                            selected = appearance.iconStyle == style,
+                            onClick = { onUpdate(appearance.copy(iconStyle = style)) },
+                            modifier = Modifier.testTag("icon_style_${style.id}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = appearance.iconStyle.containerShape(14),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = appearance.iconStyle.containerShape(14),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.BarChart,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isUrdu) "لائیو آئیکن جھلک" else "Live icon preview",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+

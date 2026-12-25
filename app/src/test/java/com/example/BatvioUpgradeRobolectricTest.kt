@@ -48,8 +48,8 @@ class BatvioUpgradeRobolectricTest {
     // --- 1. Theme System & WCAG Contrast ---
 
     @Test
-    fun `all 12 theme presets resolve with readable WCAG AA contrast`() {
-        assertEquals(12, AppThemePreset.entries.size)
+    fun `all 13 theme presets resolve with readable WCAG AA contrast`() {
+        assertEquals(13, AppThemePreset.entries.size)
         for (preset in AppThemePreset.entries) {
             val lightTokens = resolveBatvioTheme(
                 preset = preset,

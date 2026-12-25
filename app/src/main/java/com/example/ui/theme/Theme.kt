@@ -80,6 +80,10 @@ fun FamilyFinanceTheme(
     isUrdu: Boolean = false,
     themePreset: AppThemePreset = AppThemePreset.CLASSIC_BLUE,
     customTheme: CustomThemeConfig? = null,
+    profileAppearance: ProfileAppearanceConfig = ProfileAppearanceConfig(
+        themePreset = themePreset,
+        themeMode = themeMode,
+    ),
     content: @Composable () -> Unit,
 ) {
     val systemIsDark = isSystemInDarkTheme()
@@ -89,9 +93,15 @@ fun FamilyFinanceTheme(
         customConfig = customTheme,
         systemIsDark = systemIsDark,
     )
-    val typography = buildAppTypography(isUrdu = isUrdu)
+    val typography = buildAppTypography(
+        isUrdu = isUrdu,
+        typographyStyle = profileAppearance.typographyStyle,
+    )
 
-    CompositionLocalProvider(LocalFinanceColors provides resolved.financeColors) {
+    CompositionLocalProvider(
+        LocalFinanceColors provides resolved.financeColors,
+        LocalProfileAppearance provides profileAppearance,
+    ) {
         MaterialTheme(
             colorScheme = resolved.colorScheme,
             typography = typography,

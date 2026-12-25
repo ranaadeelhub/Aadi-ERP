@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AttachMoney
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PointOfSale
@@ -70,11 +71,14 @@ import com.example.business.repo.BusinessDateFilter
 import com.example.business.ui.BusinessUiState
 import com.example.business.ui.components.ReceiptThumbnailBadge
 import com.example.i18n.LocalAppStrings
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.components.ProfileSwitcherMenuButton
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalProfileAppearance
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
@@ -94,11 +98,17 @@ fun BusinessDashboardScreen(
     onInspectEntry: (BusinessLedgerEntryEntity) -> Unit,
     onOpenAccounts: () -> Unit = onOpenParties,
     onViewReceipt: (String) -> Unit = {},
+    onBackToPersonal: () -> Unit = {},
+    onSwitchBusinessProfile: (Long) -> Unit = {},
+    onCreateBusinessProfile: (String) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
+    onOpenAssistant: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val fin = LocalFinanceColors.current
+    val profileAppearance = LocalProfileAppearance.current
     val currency = state.prefs.currencyCode
     val isUrdu = state.prefs.language.isUrdu
 
@@ -121,7 +131,7 @@ fun BusinessDashboardScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
+            // Header with Back to Personal Finance + Business Profile Name + Three-Dot Profile Menu
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().testTag("business_dashboard_header"),
@@ -130,44 +140,88 @@ fun BusinessDashboardScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
+                        IconButton(
+                            onClick = onBackToPersonal,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("business_back_to_personal_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (isUrdu) "پرسنل فنانس پر واپس" else "Back to Personal Finance",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
+                                .size(40.dp)
+                                .clip(profileAppearance.iconStyle.containerShape(12))
                                 .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.Storefront, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Outlined.Storefront, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = state.profile.businessName,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${bStr.businessModuleTitle} • ${state.prefs.currencyCode}",
+                                text = if (isUrdu) "پرسنل فنانس پر واپسی • ${state.prefs.currencyCode}" else "Business Profile • ${state.prefs.currencyCode}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            editedName = state.profile.businessName
-                            showEditNameDialog = true
-                        },
-                        modifier = Modifier.testTag("business_edit_name_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            Icons.Outlined.Edit,
-                            contentDescription = if (isUrdu) "کاروبار کا نام تبدیل کریں" else "Edit business name",
-                            tint = MaterialTheme.colorScheme.primary
+                        IconButton(
+                            onClick = onOpenAssistant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("business_assistant_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = "BATVIO Business Assistant",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                editedName = state.profile.businessName
+                                showEditNameDialog = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("business_edit_name_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = if (isUrdu) "کاروبار کا نام تبدیل کریں" else "Edit business name",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        ProfileSwitcherMenuButton(
+                            isUrdu = isUrdu,
+                            isBusinessActive = true,
+                            activeBusinessId = state.activeBusinessId,
+                            businessProfiles = state.profiles,
+                            onSelectPersonal = onBackToPersonal,
+                            onSelectBusiness = onSwitchBusinessProfile,
+                            onCreateBusinessProfile = onCreateBusinessProfile,
+                            onOpenAppearance = onOpenAppearance,
+                            testTag = "business_profile_menu_button"
                         )
                     }
                 }

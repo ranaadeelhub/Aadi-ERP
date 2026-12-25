@@ -73,7 +73,11 @@ import com.example.business.repo.CustomerSummary
 import com.example.business.ui.BusinessViewModel
 import com.example.business.ui.components.FullScreenReceiptDialog
 import com.example.i18n.LocalAppStrings
+import com.example.ui.screens.AppearanceSettingsScreen
+import com.example.ui.screens.SmartAssistantScreen
+import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.ProfileAppearanceKeys
 
 enum class BusinessTab {
     DASHBOARD, OPERATIONS, PARTIES, REPORTS
@@ -89,14 +93,22 @@ private data class BizNavDest(
 @Composable
 fun BusinessShell(
     viewModel: BusinessViewModel,
+    onBackToPersonal: () -> Unit = {},
+    onSwitchBusinessProfile: (Long) -> Unit = viewModel::switchBusinessProfile,
+    onCreateBusinessProfile: (String) -> Unit = { viewModel.createBusinessProfile(it) },
+    onApplyAppIcon: (BatvioAppIcon) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
+    val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val fin = LocalFinanceColors.current
 
     var currentTab by remember { mutableStateOf(BusinessTab.DASHBOARD) }
+    var showAppearanceScreen by remember { mutableStateOf(false) }
+    var showAssistantScreen by remember { mutableStateOf(false) }
     var opsInitialTab by remember { mutableStateOf(BusinessOperationsTab.SALES) }
     var partiesInitialTab by remember { mutableStateOf(BusinessPartiesTab.CUSTOMERS) }
 
@@ -140,8 +152,14 @@ fun BusinessShell(
         return
     }
 
-    if (currentTab != BusinessTab.DASHBOARD) {
+    if (showAppearanceScreen) {
+        BackHandler { showAppearanceScreen = false }
+    } else if (showAssistantScreen) {
+        BackHandler { showAssistantScreen = false }
+    } else if (currentTab != BusinessTab.DASHBOARD) {
         BackHandler { currentTab = BusinessTab.DASHBOARD }
+    } else {
+        BackHandler { onBackToPersonal() }
     }
 
     val navItems = listOf(
@@ -188,7 +206,7 @@ fun BusinessShell(
                 )
             },
             floatingActionButton = {
-                if (useRail) {
+                if (useRail && !showAppearanceScreen && !showAssistantScreen) {
                     FloatingActionButton(
                         onClick = { showSaleSheet = true },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -201,7 +219,7 @@ fun BusinessShell(
                 }
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !showAppearanceScreen && !showAssistantScreen) {
                     BusinessBottomNavBar(
                         currentTab = currentTab,
                         items = navItems,
@@ -238,7 +256,43 @@ fun BusinessShell(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
+                    if (showAppearanceScreen) {
+                        val bizKey = ProfileAppearanceKeys.business(state.activeBusinessId)
+                        val bizAppearance = state.prefs.appearanceFor(bizKey)
+                        AppearanceSettingsScreen(
+                            prefs = state.prefs,
+                            isUrdu = state.prefs.language.isUrdu,
+                            onApplyThemeSelection = viewModel::setBusinessThemeSelection,
+                            onSaveCustomTheme = viewModel::saveBusinessCustomTheme,
+                            onDeleteCustomTheme = viewModel::deleteBusinessCustomTheme,
+                            onSelectCustomTheme = viewModel::selectBusinessCustomTheme,
+                            onApplyAppIcon = onApplyAppIcon,
+                            onBack = { showAppearanceScreen = false },
+                            currencyCode = state.prefs.currencyCode,
+                            onApplyLedgerDesign = viewModel::setBusinessLedgerDesign,
+                            onResetLedgerDesign = viewModel::resetBusinessLedgerDesign,
+                            profileTitle = state.profile.businessName,
+                            isBusinessProfile = true,
+                            profileAppearance = bizAppearance,
+                            onUpdateProfileAppearance = viewModel::updateBusinessAppearance,
+                        )
+                    } else if (showAssistantScreen) {
+                        SmartAssistantScreen(
+                            messages = assistantMessages,
+                            isUrdu = state.prefs.language.isUrdu,
+                            onAskQuestion = viewModel::askSmartAssistant,
+                            onClearConversation = viewModel::clearAssistantConversation,
+                            onViewAllTransactions = {
+                                showAssistantScreen = false
+                                opsInitialTab = BusinessOperationsTab.LEDGER
+                                currentTab = BusinessTab.OPERATIONS
+                            },
+                            onBack = { showAssistantScreen = false },
+                            isProcessing = isAssistantProcessing,
+                            profileBadge = state.profile.businessName,
+                            isBusinessMode = true,
+                        )
+                    } else when (currentTab) {
                         BusinessTab.DASHBOARD -> BusinessDashboardScreen(
                             state = state,
                             onSelectDateFilter = viewModel::setDateFilter,
@@ -268,7 +322,12 @@ fun BusinessShell(
                                 currentTab = BusinessTab.PARTIES
                             },
                             onInspectEntry = ::handleInspectOrEditLedgerEntry,
-                            onViewReceipt = { fullScreenReceiptUri = it }
+                            onViewReceipt = { fullScreenReceiptUri = it },
+                            onBackToPersonal = onBackToPersonal,
+                            onSwitchBusinessProfile = onSwitchBusinessProfile,
+                            onCreateBusinessProfile = onCreateBusinessProfile,
+                            onOpenAppearance = { showAppearanceScreen = true },
+                            onOpenAssistant = { showAssistantScreen = true },
                         )
 
                         BusinessTab.OPERATIONS -> BusinessOperationsScreen(
