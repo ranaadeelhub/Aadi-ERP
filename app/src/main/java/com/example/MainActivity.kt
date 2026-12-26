@@ -78,6 +78,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +103,11 @@ import com.example.ui.theme.ProfileAppearanceKeys
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.UrduStrings
+import com.example.membership.MembershipEntitlements
+import com.example.membership.MembershipViewModel
+import com.example.membership.ui.AdminPanelScreen
+import com.example.membership.ui.MyMembershipScreen
+import com.example.membership.ui.UpgradePremiumScreen
 import com.example.ui.BudgetAlertLevel
 import com.example.ui.FinanceUiState
 import com.example.ui.FinanceViewModel
@@ -178,9 +184,11 @@ class MainActivity : FragmentActivity() {
 fun FamilyFinanceApp(
     viewModel: FinanceViewModel = viewModel(),
     businessViewModel: BusinessViewModel = viewModel(),
+    membershipViewModel: MembershipViewModel = viewModel(factory = MembershipViewModel.factory()),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val bizState by businessViewModel.uiState.collectAsStateWithLifecycle()
+    val membershipState by membershipViewModel.uiState.collectAsStateWithLifecycle()
     val isUrdu = state.prefs.language.isUrdu
     val strings = if (isUrdu) UrduStrings else EnglishStrings
     val layoutDir = if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -263,14 +271,25 @@ fun FamilyFinanceApp(
                             AppSection.PERSONAL -> MainShell(
                                 state = state,
                                 viewModel = viewModel,
+                                membershipViewModel = membershipViewModel,
                                 businessProfiles = bizState.profiles,
                                 onSwitchToBusiness = { bizId ->
                                     businessViewModel.switchBusinessProfile(bizId)
                                     activeSection = AppSection.BUSINESS
                                 },
                                 onCreateBusinessProfile = { name ->
-                                    businessViewModel.createBusinessProfile(name) {
-                                        activeSection = AppSection.BUSINESS
+                                    val canAdd = MembershipEntitlements.canCreateAdditionalBusinessProfile(
+                                        existingProfileCount = bizState.profiles.size,
+                                        entitlement = membershipState.entitlement,
+                                    )
+                                    if (!canAdd) {
+                                        viewModel.showMessage(
+                                            "Free plan supports up to 2 Business profiles. Open Settings → My Membership to upgrade for unlimited profiles."
+                                        )
+                                    } else {
+                                        businessViewModel.createBusinessProfile(name) {
+                                            activeSection = AppSection.BUSINESS
+                                        }
                                     }
                                 }
                             )
@@ -281,7 +300,17 @@ fun FamilyFinanceApp(
                                     businessViewModel.switchBusinessProfile(bizId)
                                 },
                                 onCreateBusinessProfile = { name ->
-                                    businessViewModel.createBusinessProfile(name)
+                                    val canAdd = MembershipEntitlements.canCreateAdditionalBusinessProfile(
+                                        existingProfileCount = bizState.profiles.size,
+                                        entitlement = membershipState.entitlement,
+                                    )
+                                    if (!canAdd) {
+                                        viewModel.showMessage(
+                                            "Free plan supports up to 2 Business profiles. Return to Personal → Settings → My Membership to upgrade."
+                                        )
+                                    } else {
+                                        businessViewModel.createBusinessProfile(name)
+                                    }
                                 },
                                 onApplyAppIcon = viewModel::applyAppIcon,
                             )
@@ -297,20 +326,26 @@ fun FamilyFinanceApp(
 private fun MainShell(
     state: FinanceUiState,
     viewModel: FinanceViewModel,
+    membershipViewModel: MembershipViewModel,
     businessProfiles: List<BusinessProfileEntity> = emptyList(),
     onSwitchToBusiness: (Long) -> Unit = {},
     onCreateBusinessProfile: (String) -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
+    val context = LocalContext.current
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
+    val membershipState by membershipViewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
     var showAppearanceScreen by remember { mutableStateOf(false) }
     var openAppearanceOnLedger by remember { mutableStateOf(false) }
     var activeCategoryLedger by remember { mutableStateOf<CategoryEntity?>(null) }
     var showAssistantScreen by remember { mutableStateOf(false) }
+    var showMembershipScreen by remember { mutableStateOf(false) }
+    var showUpgradeScreen by remember { mutableStateOf(false) }
+    var showAdminScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -329,9 +364,16 @@ private fun MainShell(
         }
     }
 
-    val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen || activeCategoryLedger != null
+    val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen ||
+        activeCategoryLedger != null || showMembershipScreen || showUpgradeScreen || showAdminScreen
 
-    if (showAppearanceScreen) {
+    if (showUpgradeScreen) {
+        BackHandler { showUpgradeScreen = false }
+    } else if (showAdminScreen) {
+        BackHandler { showAdminScreen = false }
+    } else if (showMembershipScreen) {
+        BackHandler { showMembershipScreen = false }
+    } else if (showAppearanceScreen) {
         BackHandler {
             showAppearanceScreen = false
             openAppearanceOnLedger = false
@@ -399,6 +441,9 @@ private fun MainShell(
                             openAppearanceOnLedger = false
                             activeCategoryLedger = null
                             showAssistantScreen = false
+                            showMembershipScreen = false
+                            showUpgradeScreen = false
+                            showAdminScreen = false
                             if (tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                             currentTab = tab
                         },
@@ -426,6 +471,9 @@ private fun MainShell(
                                     openAppearanceOnLedger = false
                                     activeCategoryLedger = null
                                     showAssistantScreen = false
+                                    showMembershipScreen = false
+                                    showUpgradeScreen = false
+                                    showAdminScreen = false
                                     if (dest.tab == AppTab.ANALYTICS) initialReportsTab = ReportsTab.OVERVIEW
                                     currentTab = dest.tab
                                 },
@@ -443,7 +491,47 @@ private fun MainShell(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (showAppearanceScreen) {
+                    if (showUpgradeScreen) {
+                        UpgradePremiumScreen(
+                            state = membershipState,
+                            onCompressScreenshot = membershipViewModel::compressScreenshot,
+                            onSubmitRequest = { plan, method, ref, proof ->
+                                membershipViewModel.submitPaymentRequest(plan, method, ref, proof) {
+                                    showUpgradeScreen = false
+                                }
+                            },
+                            onBack = { showUpgradeScreen = false },
+                        )
+                    } else if (showAdminScreen) {
+                        AdminPanelScreen(
+                            state = membershipState,
+                            onApproveRequest = membershipViewModel::approveRequest,
+                            onRejectRequest = membershipViewModel::rejectRequest,
+                            onLoadProof = membershipViewModel::loadProofScreenshot,
+                            onClearProof = membershipViewModel::clearProofScreenshot,
+                            onGrantPremium = membershipViewModel::adminGrantPremium,
+                            onSetFree = membershipViewModel::adminSetFree,
+                            onSetSuspended = membershipViewModel::adminSetSuspended,
+                            onSavePlan = membershipViewModel::savePlan,
+                            onSeedPlans = membershipViewModel::seedDefaultPlans,
+                            onSavePaymentSettings = membershipViewModel::savePaymentSettings,
+                            onDismissBanner = membershipViewModel::clearBanner,
+                            onDismissError = membershipViewModel::clearError,
+                            onBack = { showAdminScreen = false },
+                        )
+                    } else if (showMembershipScreen) {
+                        MyMembershipScreen(
+                            state = membershipState,
+                            onSignInClick = { membershipViewModel.signInWithGoogle(context) },
+                            onSignOutClick = { membershipViewModel.signOut(context) },
+                            onRefreshClick = membershipViewModel::refreshConnectionAndSync,
+                            onOpenUpgrade = { showUpgradeScreen = true },
+                            onOpenAdminPanel = { showAdminScreen = true },
+                            onDismissBanner = membershipViewModel::clearBanner,
+                            onDismissError = membershipViewModel::clearError,
+                            onBack = { showMembershipScreen = false },
+                        )
+                    } else if (showAppearanceScreen) {
                         val personalAppearance = state.prefs.appearanceFor(ProfileAppearanceKeys.PERSONAL)
                         AppearanceSettingsScreen(
                             prefs = state.prefs,
@@ -623,6 +711,15 @@ private fun MainShell(
                                 onRunAutoBackupNow = viewModel::runAutoBackupNow,
                                 onRestoreLatestAutoBackup = viewModel::restoreLatestAutoBackup,
                                 onOpenAppearance = { showAppearanceScreen = true },
+                                membershipUserId = membershipState.userProfile?.batvioUserId
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: membershipState.cachedSnapshot.batvioUserId,
+                                membershipStatus = membershipState.entitlement.status,
+                                membershipLifetime = membershipState.entitlement.isLifetime,
+                                isAuthorizedAdmin = membershipState.isAdmin,
+                                pendingAdminRequests = membershipState.analytics.pendingRequests,
+                                onOpenMembership = { showMembershipScreen = true },
+                                onOpenAdminPanel = { showAdminScreen = true },
                             )
                         }
                     }

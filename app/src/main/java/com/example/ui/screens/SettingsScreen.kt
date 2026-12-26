@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -71,6 +73,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.membership.MembershipStatus
+import com.example.membership.ui.MembershipStatusBadge
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.FinanceUiState
 import com.example.ui.components.GlassCard
@@ -108,6 +112,13 @@ fun SettingsScreen(
     onRunAutoBackupNow: () -> Unit = {},
     onRestoreLatestAutoBackup: (Boolean) -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    membershipUserId: String = "",
+    membershipStatus: MembershipStatus = MembershipStatus.FREE,
+    membershipLifetime: Boolean = false,
+    isAuthorizedAdmin: Boolean = false,
+    pendingAdminRequests: Int = 0,
+    onOpenMembership: () -> Unit = {},
+    onOpenAdminPanel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -221,6 +232,110 @@ fun SettingsScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // My Membership Entry Card (Cloud ID & Manual Premium)
+            item {
+                GlassCard(
+                    cornerRadius = 22.dp,
+                    onClick = onOpenMembership,
+                    modifier = Modifier.testTag("settings_open_membership_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WorkspacePremium,
+                                contentDescription = "My Membership",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "My Membership",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (membershipUserId.isNotBlank()) "ID: $membershipUserId" else "Tap to get your User ID or upgrade",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            MembershipStatusBadge(
+                                status = membershipStatus,
+                                lifetime = membershipLifetime,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // Admin Panel Entry Card (visible ONLY when verified Admin account is signed in)
+            if (isAuthorizedAdmin) {
+                item {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        onClick = onOpenAdminPanel,
+                        modifier = Modifier.testTag("settings_open_admin_panel_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(fin.income.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = "Admin Panel",
+                                    tint = fin.income,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Admin Panel",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (pendingAdminRequests > 0) "$pendingAdminRequests pending payment request(s)" else "Manage users, plans & payments",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

@@ -39,3 +39,7 @@ key.properties
 *.db-wal
 *.sqlite
 *.sqlite3
+
+# Firebase CLI ephemeral debug logs
+*-debug.log
+

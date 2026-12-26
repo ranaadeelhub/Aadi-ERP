@@ -1,0 +1,590 @@
+package com.example.membership
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.notifications.LocalNotificationHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class MembershipUiState(
+    val isSignedIn: Boolean = false,
+    val authUid: String = "",
+    val authEmail: String = "",
+    val isAdmin: Boolean = false,
+    val isOnline: Boolean = true,
+    val isLoading: Boolean = false,
+    val isBusy: Boolean = false,
+    val userProfile: MembershipUser? = null,
+    val cachedSnapshot: CachedMembershipSnapshot = CachedMembershipSnapshot(),
+    val entitlement: EffectiveMembershipResult = MembershipEntitlements.evaluate(CachedMembershipSnapshot()),
+    val plans: List<MembershipPlan> = emptyList(),
+    val paymentSettings: PaymentSettings = PaymentSettings(),
+    val ownRequests: List<PaymentRequest> = emptyList(),
+    val ownHistory: List<MembershipHistoryEntry> = emptyList(),
+    // Admin-only datasets (empty when non-admin)
+    val allUsers: List<MembershipUser> = emptyList(),
+    val allRequests: List<PaymentRequest> = emptyList(),
+    val adminLogs: List<AdminLogEntry> = emptyList(),
+    val analytics: AdminAnalyticsSummary = AdminAnalyticsSummary(),
+    val proofImageBase64: String? = null,
+    val isLoadingProof: Boolean = false,
+    val bannerMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
+class MembershipViewModel(
+    private val repository: MembershipRepository,
+    private val prefsStore: MembershipPrefsStore,
+    private val appContext: Context,
+    private val auth: FirebaseAuth = Firebase.auth,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(MembershipUiState(isOnline = checkIsOnline()))
+    val uiState: StateFlow<MembershipUiState> = _uiState.asStateFlow()
+
+    private val userJobs = mutableListOf<Job>()
+    private val adminJobs = mutableListOf<Job>()
+    private var activeUid: String? = null
+
+    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        handleAuthChange(user)
+    }
+
+    init {
+        viewModelScope.launch {
+            prefsStore.snapshotFlow.collect { cached ->
+                val online = checkIsOnline()
+                val entitlement = MembershipEntitlements.evaluate(
+                    snapshot = cached,
+                    wallNowMillis = System.currentTimeMillis(),
+                    elapsedNowMillis = SystemClock.elapsedRealtime(),
+                    isOnline = online,
+                )
+                _uiState.update {
+                    it.copy(
+                        isOnline = online,
+                        cachedSnapshot = cached,
+                        entitlement = entitlement,
+                    )
+                }
+                maybeNotifyExpiry(cached, entitlement)
+            }
+        }
+        auth.addAuthStateListener(authListener)
+    }
+
+    private fun checkIsOnline(): Boolean {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun handleAuthChange(user: FirebaseUser?) {
+        if (user == null) {
+            stopAllListeners()
+            activeUid = null
+            _uiState.update {
+                it.copy(
+                    isSignedIn = false,
+                    authUid = "",
+                    authEmail = "",
+                    isAdmin = false,
+                    isLoading = false,
+                    userProfile = null,
+                    ownRequests = emptyList(),
+                    ownHistory = emptyList(),
+                    allUsers = emptyList(),
+                    allRequests = emptyList(),
+                    adminLogs = emptyList(),
+                    analytics = AdminAnalyticsSummary(),
+                    isOnline = checkIsOnline(),
+                )
+            }
+            return
+        }
+
+        if (activeUid == user.uid && userJobs.isNotEmpty()) return
+        stopAllListeners()
+        activeUid = user.uid
+        val online = checkIsOnline()
+        val fastAdmin = repository.isVerifiedAdmin(user)
+        _uiState.update {
+            it.copy(
+                isSignedIn = true,
+                authUid = user.uid,
+                authEmail = user.email.orEmpty(),
+                isAdmin = fastAdmin,
+                isOnline = online,
+                isLoading = online,
+                errorMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val adminVerified = repository.checkIsAdmin(user)
+            _uiState.update { it.copy(isAdmin = adminVerified) }
+            if (online) {
+                repository.registerOrLoadUser(user).fold(
+                    onSuccess = { profile ->
+                        prefsStore.saveFromRemote(profile)
+                        _uiState.update { it.copy(userProfile = profile, isLoading = false) }
+                        repository.syncExpiredStatusIfPast(profile)
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = friendlyMembershipError(err),
+                            )
+                        }
+                    }
+                )
+            } else {
+                _uiState.update { it.copy(isLoading = false) }
+            }
+            startUserListeners(user.uid)
+            if (adminVerified) {
+                startAdminListeners()
+            }
+        }
+    }
+
+    private fun startUserListeners(uid: String) {
+        userJobs += viewModelScope.launch {
+            repository.observeUserProfile(uid)
+                .catch { handleStreamError("observeUserProfile", it) }
+                .collect { profile ->
+                    if (profile != null) {
+                        prefsStore.saveFromRemote(profile)
+                        _uiState.update { it.copy(userProfile = profile, isLoading = false) }
+                    }
+                }
+        }
+        userJobs += viewModelScope.launch {
+            repository.observePlans()
+                .catch { handleStreamError("observePlans", it) }
+                .collect { plans ->
+                    _uiState.update { it.copy(plans = plans) }
+                }
+        }
+        userJobs += viewModelScope.launch {
+            repository.observePaymentSettings()
+                .catch { handleStreamError("observePaymentSettings", it) }
+                .collect { settings ->
+                    _uiState.update { it.copy(paymentSettings = settings) }
+                }
+        }
+        userJobs += viewModelScope.launch {
+            repository.observeOwnRequests(uid)
+                .catch { handleStreamError("observeOwnRequests", it) }
+                .collect { list ->
+                    _uiState.update { it.copy(ownRequests = list) }
+                }
+        }
+        userJobs += viewModelScope.launch {
+            repository.observeOwnHistory(uid)
+                .catch { handleStreamError("observeOwnHistory", it) }
+                .collect { hist ->
+                    _uiState.update { it.copy(ownHistory = hist) }
+                }
+        }
+    }
+
+    private fun startAdminListeners() {
+        adminJobs.forEach { it.cancel() }
+        adminJobs.clear()
+
+        adminJobs += viewModelScope.launch {
+            repository.observeAllUsers()
+                .catch { handleStreamError("observeAllUsers", it) }
+                .collect { users ->
+                    _uiState.update { state ->
+                        state.copy(
+                            allUsers = users,
+                            analytics = MembershipEntitlements.computeAnalytics(users, state.allRequests),
+                        )
+                    }
+                }
+        }
+        adminJobs += viewModelScope.launch {
+            repository.observeAllRequests()
+                .catch { handleStreamError("observeAllRequests", it) }
+                .collect { reqs ->
+                    _uiState.update { state ->
+                        state.copy(
+                            allRequests = reqs,
+                            analytics = MembershipEntitlements.computeAnalytics(state.allUsers, reqs),
+                        )
+                    }
+                }
+        }
+        adminJobs += viewModelScope.launch {
+            repository.observeAdminLogs()
+                .catch { handleStreamError("observeAdminLogs", it) }
+                .collect { logs ->
+                    _uiState.update { it.copy(adminLogs = logs) }
+                }
+        }
+    }
+
+    private fun handleStreamError(label: String, error: Throwable) {
+        val fsErr = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsErr == null && error is CancellationException) throw error
+        val root = fsErr ?: error
+        Log.w(TAG, "Stream error in $label", root)
+        handleFirestoreError(root, OperationType.LIST, label)
+        _uiState.update { it.copy(errorMessage = friendlyMembershipError(root)) }
+    }
+
+    private fun stopAllListeners() {
+        userJobs.forEach { it.cancel() }
+        userJobs.clear()
+        adminJobs.forEach { it.cancel() }
+        adminJobs.clear()
+    }
+
+    fun refreshConnectionAndSync() {
+        val online = checkIsOnline()
+        _uiState.update { it.copy(isOnline = online, errorMessage = null) }
+        val user = auth.currentUser ?: return
+        if (!online) {
+            _uiState.update { it.copy(bannerMessage = "Offline mode. Connect to refresh membership status.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            repository.registerOrLoadUser(user).fold(
+                onSuccess = { profile ->
+                    prefsStore.saveFromRemote(profile)
+                    repository.syncExpiredStatusIfPast(profile)
+                    _uiState.update { it.copy(userProfile = profile, isLoading = false, bannerMessage = "Membership synced.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isLoading = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        GoogleAuthHelper.signInWithGoogle(
+            context = context,
+            scope = viewModelScope,
+            onSuccess = {
+                _uiState.update { it.copy(bannerMessage = "Signed in securely.") }
+            },
+            onError = { msg ->
+                _uiState.update { it.copy(isLoading = false, errorMessage = msg) }
+            },
+            onCancelled = {
+                _uiState.update { it.copy(isLoading = false) }
+            },
+        )
+    }
+
+    fun signOut(context: Context) {
+        GoogleAuthHelper.signOut(
+            context = context,
+            scope = viewModelScope,
+            beforeAuthSignOut = {
+                stopAllListeners()
+                prefsStore.clearSessionMetadata()
+            },
+            onComplete = {
+                _uiState.update { it.copy(bannerMessage = "Signed out. Your offline financial data is untouched.") }
+            },
+        )
+    }
+
+    suspend fun compressScreenshot(context: Context, uri: Uri): Result<CompressedProof> =
+        ImageProofCompressor.compressFromUri(context, uri)
+
+    fun submitPaymentRequest(
+        plan: MembershipPlan,
+        method: PaymentMethod,
+        transactionRef: String,
+        compressedProof: CompressedProof?,
+        onSuccess: () -> Unit = {},
+    ) {
+        val profile = _uiState.value.userProfile
+        if (profile == null) {
+            _uiState.update { it.copy(errorMessage = "Please sign in and wait for your User ID to load.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.submitPaymentRequest(profile, plan, method, transactionRef, compressedProof).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            bannerMessage = "Payment request submitted! Waiting for Admin verification.",
+                        )
+                    }
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun loadProofScreenshot(requestId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingProof = true, proofImageBase64 = null) }
+            repository.loadPaymentProof(requestId).fold(
+                onSuccess = { b64 ->
+                    _uiState.update { it.copy(isLoadingProof = false, proofImageBase64 = b64) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isLoadingProof = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun clearProofScreenshot() {
+        _uiState.update { it.copy(proofImageBase64 = null, isLoadingProof = false) }
+    }
+
+    fun approveRequest(request: PaymentRequest) {
+        val plan = _uiState.value.plans.firstOrNull { it.planId == request.planId }
+        val durationDays = plan?.durationDays ?: when {
+            request.planId.contains("year", ignoreCase = true) -> 365L
+            request.planId.contains("life", ignoreCase = true) -> 0L
+            else -> 30L
+        }
+        val lifetime = plan?.lifetime ?: request.planId.contains("life", ignoreCase = true)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.approvePaymentRequest(request, durationDays, lifetime).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            bannerMessage = "Approved ${request.batvioUserId} for ${request.planName}.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun rejectRequest(request: PaymentRequest, reason: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.rejectPaymentRequest(request, reason).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Request rejected.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun adminGrantPremium(user: MembershipUser, planName: String, planId: String, days: Long, lifetime: Boolean) {
+        val existingExpiry = user.expiryAt?.toDate()?.time ?: 0L
+        val newExpiry = MembershipEntitlements.computeNewExpiryMillis(existingExpiry, days, lifetime)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.adminUpdateUserMembership(
+                targetUser = user,
+                actionLabel = if (lifetime) "GRANT_LIFETIME" else "MANUAL_ACTIVATE",
+                newStatus = MembershipStatus.PREMIUM,
+                planId = planId,
+                planName = planName,
+                lifetime = lifetime,
+                suspended = false,
+                expiryMillis = newExpiry,
+                note = if (lifetime) "Granted Lifetime Premium manually." else "Activated/extended for $days days.",
+            ).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Updated ${user.batvioUserId} to $planName.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun adminSetFree(user: MembershipUser, reason: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.adminUpdateUserMembership(
+                targetUser = user,
+                actionLabel = "REVOKE_TO_FREE",
+                newStatus = MembershipStatus.FREE,
+                planId = "",
+                planName = "",
+                lifetime = false,
+                suspended = false,
+                expiryMillis = null,
+                note = reason.ifBlank { "Reverted to Free plan by Admin." },
+            ).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "${user.batvioUserId} reverted to Free.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun adminSetSuspended(user: MembershipUser, suspend: Boolean, reason: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.adminUpdateUserMembership(
+                targetUser = user,
+                actionLabel = if (suspend) "SUSPEND_ACCOUNT" else "UNSUSPEND_ACCOUNT",
+                newStatus = if (suspend) MembershipStatus.SUSPENDED else MembershipStatus.FREE,
+                planId = if (suspend) user.planId else "",
+                planName = if (suspend) user.planName else "",
+                lifetime = if (suspend) user.lifetime else false,
+                suspended = suspend,
+                expiryMillis = if (suspend) user.expiryAt?.toDate()?.time else null,
+                note = reason.ifBlank { if (suspend) "Suspended by Admin." else "Suspension lifted by Admin." },
+            ).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            bannerMessage = if (suspend) "${user.batvioUserId} suspended." else "${user.batvioUserId} restored.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun savePlan(plan: MembershipPlan) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.savePlan(plan).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Saved ${plan.name}.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun seedDefaultPlans() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.seedDefaultPlansIfEmpty().fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Default plans ready for editing.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun savePaymentSettings(settings: PaymentSettings) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.savePaymentSettings(settings).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Payment settings updated.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun clearBanner() = _uiState.update { it.copy(bannerMessage = null) }
+    fun clearError() = _uiState.update { it.copy(errorMessage = null) }
+
+    private fun maybeNotifyExpiry(
+        snapshot: CachedMembershipSnapshot,
+        entitlement: EffectiveMembershipResult,
+    ) {
+        if (!LocalNotificationHelper.hasPermission(appContext)) return
+        val key = when {
+            entitlement.isExpiringSoon && entitlement.remainingDays != null ->
+                "soon_${snapshot.expiryAtMillis}_${entitlement.remainingDays}"
+            entitlement.status == MembershipStatus.EXPIRED && snapshot.expiryAtMillis > 0L ->
+                "expired_${snapshot.expiryAtMillis}"
+            else -> return
+        }
+        if (snapshot.lastExpiryNotifiedKey == key) return
+        viewModelScope.launch {
+            prefsStore.markExpiryNotified(key)
+            val title = if (entitlement.isExpiringSoon) "BATVIO Premium expiring soon" else "BATVIO Premium expired"
+            val body = if (entitlement.isExpiringSoon) {
+                "Your Premium plan expires in ${entitlement.remainingDays} day(s). Renew from My Membership."
+            } else {
+                "Your Premium plan has expired. Your saved finance records remain completely safe."
+            }
+            LocalNotificationHelper.showReminder(appContext, 9401, title, body)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        auth.removeAuthStateListener(authListener)
+        stopAllListeners()
+    }
+
+    companion object {
+        private const val TAG = "MembershipVM"
+
+        fun factory(): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                MembershipViewModel(
+                    repository = MembershipRepository(db),
+                    prefsStore = MembershipPrefsStore(app.applicationContext),
+                    appContext = app.applicationContext,
+                )
+            }
+        }
+    }
+}

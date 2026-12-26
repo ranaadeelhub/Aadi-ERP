@@ -1,0 +1,468 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBatvioId(id) {
+      return id is string && id.matches('^BAT-[0-9]{6,10}$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'ranaadeelhub@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isPastOrNow(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCounter(data) {
+      return data.keys().hasAll(['nextSeq', 'updatedAt']) &&
+             data.keys().hasOnly(['nextSeq', 'updatedAt']) &&
+             data.nextSeq is int &&
+             data.nextSeq >= 100002 &&
+             data.nextSeq <= 999999999 &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidUserIdIndex(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidMembershipUser(data) {
+      return data.keys().hasAll([
+               'uid', 'batvioUserId', 'email', 'displayName',
+               'membershipStatus', 'planId', 'planName',
+               'lifetime', 'suspended', 'latestRequestId', 'latestRequestStatus',
+               'registrationDate', 'lastActiveAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'batvioUserId', 'email', 'displayName',
+               'membershipStatus', 'planId', 'planName',
+               'lifetime', 'suspended', 'activatedAt', 'expiryAt',
+               'latestRequestId', 'latestRequestStatus',
+               'registrationDate', 'lastActiveAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidBatvioId(data.batvioUserId) &&
+             data.email is string && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             data.membershipStatus in ['FREE', 'PENDING', 'PREMIUM', 'EXPIRED', 'REJECTED', 'SUSPENDED'] &&
+             data.planId is string && data.planId.size() <= 40 &&
+             data.planName is string && data.planName.size() <= 60 &&
+             data.lifetime is bool &&
+             data.suspended is bool &&
+             isOptionalTimestamp(data, 'activatedAt') &&
+             isOptionalTimestamp(data, 'expiryAt') &&
+             data.latestRequestId is string && data.latestRequestId.size() <= 128 &&
+             data.latestRequestStatus in ['', 'PENDING', 'APPROVED', 'REJECTED'] &&
+             isPastOrNow(data.registrationDate) &&
+             isPastOrNow(data.lastActiveAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidMembershipPlan(data) {
+      return data.keys().hasAll([
+               'planId', 'name', 'description', 'pricePkr', 'durationDays',
+               'lifetime', 'features', 'active', 'sortOrder', 'updatedBy', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'planId', 'name', 'description', 'pricePkr', 'durationDays',
+               'lifetime', 'features', 'active', 'sortOrder', 'updatedBy', 'updatedAt'
+             ]) &&
+             isValidId(data.planId) && data.planId.size() <= 40 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.description is string && data.description.size() <= 240 &&
+             data.pricePkr is int && data.pricePkr >= 0 && data.pricePkr <= 10000000 &&
+             data.durationDays is int && data.durationDays >= 0 && data.durationDays <= 36500 &&
+             data.lifetime is bool &&
+             data.features is list && data.features.size() <= 12 &&
+             (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 120)) &&
+             data.active is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100 &&
+             data.updatedBy is string && data.updatedBy.size() <= 160 &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll([
+               'bankName', 'accountTitle', 'accountNumberIban',
+               'jazzCashNumber', 'easypaisaNumber', 'instructions',
+               'contactPhone', 'contactEmail', 'contactNote',
+               'updatedBy', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'bankName', 'accountTitle', 'accountNumberIban',
+               'jazzCashNumber', 'easypaisaNumber', 'instructions',
+               'contactPhone', 'contactEmail', 'contactNote',
+               'updatedBy', 'updatedAt'
+             ]) &&
+             data.bankName is string && data.bankName.size() <= 100 &&
+             data.accountTitle is string && data.accountTitle.size() <= 100 &&
+             data.accountNumberIban is string && data.accountNumberIban.size() <= 64 &&
+             data.jazzCashNumber is string && data.jazzCashNumber.size() <= 40 &&
+             data.easypaisaNumber is string && data.easypaisaNumber.size() <= 40 &&
+             data.instructions is string && data.instructions.size() <= 800 &&
+             data.contactPhone is string && data.contactPhone.size() <= 40 &&
+             data.contactEmail is string && data.contactEmail.size() <= 160 &&
+             data.contactNote is string && data.contactNote.size() <= 300 &&
+             data.updatedBy is string && data.updatedBy.size() <= 160 &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll([
+               'uid', 'batvioUserId', 'userEmail', 'userName',
+               'planId', 'planName', 'amountPkr', 'method',
+               'transactionRef', 'normalizedRef', 'hasScreenshot',
+               'status', 'reviewedBy', 'rejectReason',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'batvioUserId', 'userEmail', 'userName',
+               'planId', 'planName', 'amountPkr', 'method',
+               'transactionRef', 'normalizedRef', 'hasScreenshot',
+               'status', 'reviewedBy', 'rejectReason',
+               'createdAt', 'updatedAt', 'reviewedAt'
+             ]) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidBatvioId(data.batvioUserId) &&
+             data.userEmail is string && data.userEmail.size() <= 160 &&
+             data.userName is string && data.userName.size() <= 80 &&
+             isValidId(data.planId) && data.planId.size() <= 40 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.amountPkr is int && data.amountPkr >= 0 && data.amountPkr <= 10000000 &&
+             data.method in ['BANK_TRANSFER', 'JAZZCASH', 'EASYPAISA'] &&
+             data.transactionRef is string && data.transactionRef.size() >= 4 && data.transactionRef.size() <= 80 &&
+             data.normalizedRef is string && data.normalizedRef.size() >= 4 && data.normalizedRef.size() <= 80 &&
+             data.normalizedRef.matches('^[a-z0-9]+$') &&
+             data.hasScreenshot is bool &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.reviewedBy is string && data.reviewedBy.size() <= 160 &&
+             data.rejectReason is string && data.rejectReason.size() <= 300 &&
+             isPastOrNow(data.createdAt) &&
+             isPastOrNow(data.updatedAt) &&
+             isOptionalTimestamp(data, 'reviewedAt');
+    }
+
+    function isValidPaymentProof(data) {
+      return data.keys().hasAll(['uid', 'contentType', 'base64Data', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'contentType', 'base64Data', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.contentType == 'image/jpeg' &&
+             data.base64Data is string && data.base64Data.size() >= 100 && data.base64Data.size() <= 350000 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidTxRefLock(data) {
+      return data.keys().hasAll(['uid', 'requestId', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'requestId', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidId(data.requestId) &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidMembershipHistory(data) {
+      return data.keys().hasAll([
+               'uid', 'batvioUserId', 'action', 'previousStatus', 'newStatus',
+               'planName', 'note', 'actorEmail', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'batvioUserId', 'action', 'previousStatus', 'newStatus',
+               'planName', 'note', 'actorEmail', 'createdAt'
+             ]) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidBatvioId(data.batvioUserId) &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.previousStatus is string && data.previousStatus.size() <= 30 &&
+             data.newStatus is string && data.newStatus.size() <= 30 &&
+             data.planName is string && data.planName.size() <= 60 &&
+             data.note is string && data.note.size() <= 300 &&
+             data.actorEmail is string && data.actorEmail.size() <= 160 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidAdminLog(data) {
+      return data.keys().hasAll([
+               'adminUid', 'adminEmail', 'action', 'targetUid', 'targetBatvioId', 'details', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'adminUid', 'adminEmail', 'action', 'targetUid', 'targetBatvioId', 'details', 'createdAt'
+             ]) &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.adminEmail is string && data.adminEmail.size() <= 160 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.targetUid is string && data.targetUid.size() <= 128 &&
+             data.targetBatvioId is string && data.targetBatvioId.size() <= 30 &&
+             data.details is string && data.details.size() <= 400 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admin allowlist (read own doc or admin; never client-writable)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // 2. Global User ID sequential counter (BAT-100001+)
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isSignedIn() && (counterId == 'users' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(counterId) &&
+                       isSignedIn() &&
+                       isValidCounter(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (counterId == 'users' && incoming().nextSeq == 100002)
+                       );
+      allow update: if isValidCounter(incoming()) &&
+                       isValidId(counterId) &&
+                       isSignedIn() &&
+                       (
+                         isAdmin() ||
+                         (counterId == 'users' && incoming().nextSeq == existing().nextSeq + 1)
+                       );
+      allow delete: if false;
+    }
+
+    // 3. Unique BATVIO User ID Index (BAT-XXXXXX -> uid)
+    match /userIdIndex/{batvioUserId} {
+      allow get: if isValidBatvioId(batvioUserId) && isSignedIn() &&
+                    (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidBatvioId(batvioUserId) &&
+                       isSignedIn() &&
+                       isValidUserIdIndex(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       !exists(/databases/$(database)/documents/userIdIndex/$(batvioUserId));
+      allow update, delete: if isAdmin();
+    }
+
+    // 4. Users (membership metadata ONLY; no private financial data)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      // Users can ONLY create their own initial FREE profile
+      allow create: if isValidId(uid) &&
+                       isValidMembershipUser(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(uid) &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().membershipStatus == 'FREE' &&
+                           incoming().planId == '' &&
+                           incoming().planName == '' &&
+                           incoming().lifetime == false &&
+                           incoming().suspended == false &&
+                           !('activatedAt' in incoming()) &&
+                           !('expiryAt' in incoming()) &&
+                           incoming().latestRequestId == '' &&
+                           incoming().latestRequestStatus == '' &&
+                           existsAfter(/databases/$(database)/documents/userIdIndex/$(incoming().batvioUserId)) &&
+                           getAfter(/databases/$(database)/documents/userIdIndex/$(incoming().batvioUserId)).data.uid == request.auth.uid
+                         )
+                       );
+
+      // Action-based update preventing self-upgrade
+      allow update: if isValidMembershipUser(incoming()) &&
+                       isValidId(uid) &&
+                       incoming().uid == existing().uid &&
+                       incoming().batvioUserId == existing().batvioUserId &&
+                       incoming().registrationDate == existing().registrationDate &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(uid) &&
+                           (
+                             // Action 1: Profile / heartbeat update
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveAt', 'updatedAt']) ||
+                             // Action 2: Submit payment request (moves to PENDING only; linked request must existAfter)
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['membershipStatus', 'latestRequestId', 'latestRequestStatus', 'lastActiveAt', 'updatedAt']) &&
+                               existing().membershipStatus in ['FREE', 'EXPIRED', 'REJECTED', 'PENDING'] &&
+                               existing().suspended == false &&
+                               incoming().membershipStatus == 'PENDING' &&
+                               incoming().latestRequestStatus == 'PENDING' &&
+                               isValidId(incoming().latestRequestId) &&
+                               existsAfter(/databases/$(database)/documents/paymentRequests/$(incoming().latestRequestId)) &&
+                               getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().latestRequestId)).data.uid == request.auth.uid &&
+                               getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().latestRequestId)).data.status == 'PENDING'
+                             ) ||
+                             // Action 3: Server-time verified expiry transition (cannot extend or activate!)
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['membershipStatus', 'updatedAt']) &&
+                               existing().membershipStatus == 'PREMIUM' &&
+                               existing().lifetime == false &&
+                               ('expiryAt' in existing()) &&
+                               existing().expiryAt is timestamp &&
+                               existing().expiryAt < request.time &&
+                               incoming().membershipStatus == 'EXPIRED'
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // 5. Membership Plans (Monthly, Yearly, Lifetime)
+    match /membershipPlans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(planId) && isAdmin() && isValidMembershipPlan(incoming()) && incoming().planId == planId;
+      allow update: if isValidMembershipPlan(incoming()) && isValidId(planId) && isAdmin() && incoming().planId == existing().planId;
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    // 6. Payment Settings & Admin Contact Info (editable placeholders, no invented accounts)
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && isSignedIn() && (configId == 'paymentSettings' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) && isAdmin() && isValidPaymentSettings(incoming());
+      allow update: if isValidPaymentSettings(incoming()) && isValidId(configId) && isAdmin();
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // 7. Manual Payment Requests
+    match /paymentRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+                    (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidPaymentRequest(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().reviewedBy == '' &&
+                       incoming().rejectReason == '' &&
+                       !('reviewedAt' in incoming()) &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.batvioUserId == incoming().batvioUserId &&
+                       exists(/databases/$(database)/documents/membershipPlans/$(incoming().planId)) &&
+                       existsAfter(/databases/$(database)/documents/txRefs/$(incoming().normalizedRef)) &&
+                       getAfter(/databases/$(database)/documents/txRefs/$(incoming().normalizedRef)).data.uid == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/txRefs/$(incoming().normalizedRef)).data.requestId == requestId;
+
+      // Admin-only review with terminal-state lock preventing duplicate approvals!
+      allow update: if isValidPaymentRequest(incoming()) &&
+                       isValidId(requestId) &&
+                       isAdmin() &&
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['APPROVED', 'REJECTED'] &&
+                       incoming().uid == existing().uid &&
+                       incoming().batvioUserId == existing().batvioUserId &&
+                       incoming().planId == existing().planId &&
+                       incoming().amountPkr == existing().amountPkr &&
+                       incoming().method == existing().method &&
+                       incoming().transactionRef == existing().transactionRef &&
+                       incoming().normalizedRef == existing().normalizedRef &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'rejectReason', 'reviewedAt', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 8. Payment Proofs (Spark-Plan-safe compressed JPEG Base64 screenshots)
+    match /paymentProofs/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+                    (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidPaymentProof(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       !exists(/databases/$(database)/documents/paymentProofs/$(requestId));
+      allow update: if false;
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // 9. Transaction Reference Uniqueness Locks (prevents duplicate submissions)
+    match /txRefs/{normalizedRef} {
+      allow get: if isValidId(normalizedRef) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(normalizedRef) &&
+                       normalizedRef.matches('^[a-z0-9]{4,80}$') &&
+                       isSignedIn() &&
+                       isValidTxRefLock(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       !exists(/databases/$(database)/documents/txRefs/$(normalizedRef)) &&
+                       existsAfter(/databases/$(database)/documents/paymentRequests/$(incoming().requestId)) &&
+                       getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().requestId)).data.uid == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().requestId)).data.normalizedRef == normalizedRef;
+      allow update, delete: if isAdmin();
+    }
+
+    // 10. Membership History (append-only audit trail)
+    match /membershipHistory/{historyId} {
+      allow get: if isValidId(historyId) && isSignedIn() &&
+                    (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(historyId) &&
+                       isValidMembershipHistory(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(incoming().uid) &&
+                           incoming().action == 'AUTO_EXPIRED' &&
+                           incoming().newStatus == 'EXPIRED'
+                         )
+                       );
+      allow update, delete: if false;
+    }
+
+    // 11. Admin Activity Logs (immutable append-only Admin audit log)
+    match /adminLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAdminLog(incoming()) &&
+                       incoming().adminUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

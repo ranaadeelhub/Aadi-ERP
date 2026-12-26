@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "UserCounter": {
+      "title": "UserCounter",
+      "description": "Global atomic counter allocating sequential unique BATVIO User IDs (BAT-100001+).",
+      "type": "object",
+      "properties": {
+        "nextSeq": { "type": "integer", "description": "Next sequence number to allocate (starts at 100002 after first user gets BAT-100001)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["nextSeq", "updatedAt"]
+    },
+    "UserIdIndex": {
+      "title": "UserIdIndex",
+      "description": "Maps each BATVIO User ID (BAT-XXXXXX) to its Firebase Auth UID for global uniqueness and lookup.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "MembershipUser": {
+      "title": "MembershipUser",
+      "description": "User membership profile stored in Firestore. Contains zero financial records, transactions, or balances.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "batvioUserId": { "type": "string", "description": "Unique immutable display ID such as BAT-100001." },
+        "email": { "type": "string", "description": "Verified Google account email." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "membershipStatus": { "type": "string", "enum": ["FREE", "PENDING", "PREMIUM", "EXPIRED", "REJECTED", "SUSPENDED"] },
+        "planId": { "type": "string", "description": "Assigned membership plan ID or empty string." },
+        "planName": { "type": "string", "description": "Assigned membership plan label or empty string." },
+        "lifetime": { "type": "boolean", "description": "True when user holds Lifetime Premium access." },
+        "suspended": { "type": "boolean", "description": "True when Admin suspended membership access." },
+        "activatedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp of Premium activation." },
+        "expiryAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when Premium expires (absent for Lifetime/Free)." },
+        "latestRequestId": { "type": "string", "description": "Latest submitted payment request document ID." },
+        "latestRequestStatus": { "type": "string", "enum": ["", "PENDING", "APPROVED", "REJECTED"] },
+        "registrationDate": { "type": "string", "format": "date-time", "description": "Immutable registration server timestamp." },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last authenticated activity server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp." }
+      },
+      "required": ["uid", "batvioUserId", "email", "displayName", "membershipStatus", "planId", "planName", "lifetime", "suspended", "latestRequestId", "latestRequestStatus", "registrationDate", "lastActiveAt", "updatedAt"]
+    },
+    "MembershipPlan": {
+      "title": "MembershipPlan",
+      "description": "Admin-configurable Premium membership plan (Monthly, Yearly, Lifetime).",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "description": "Plan slug matching document ID." },
+        "name": { "type": "string", "description": "Plan display name." },
+        "description": { "type": "string", "description": "Short plan description." },
+        "pricePkr": { "type": "integer", "description": "Plan price in PKR." },
+        "durationDays": { "type": "integer", "description": "Plan duration in days (0 for Lifetime)." },
+        "lifetime": { "type": "boolean", "description": "True for Lifetime plans." },
+        "features": { "type": "array", "description": "Up to 12 concise feature bullets." },
+        "active": { "type": "boolean", "description": "Whether plan is offered to users." },
+        "sortOrder": { "type": "integer", "description": "Display sort order." },
+        "updatedBy": { "type": "string", "description": "Admin email who last edited the plan." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["planId", "name", "description", "pricePkr", "durationDays", "lifetime", "features", "active", "sortOrder", "updatedBy", "updatedAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Admin-editable Pakistani payment instructions (Bank Transfer, JazzCash, Easypaisa).",
+      "type": "object",
+      "properties": {
+        "bankName": { "type": "string" },
+        "accountTitle": { "type": "string" },
+        "accountNumberIban": { "type": "string" },
+        "jazzCashNumber": { "type": "string" },
+        "easypaisaNumber": { "type": "string" },
+        "instructions": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "contactNote": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bankName", "accountTitle", "accountNumberIban", "jazzCashNumber", "easypaisaNumber", "instructions", "contactPhone", "contactEmail", "contactNote", "updatedBy", "updatedAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Manual Pakistani payment submission awaiting Admin review.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "batvioUserId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "amountPkr": { "type": "integer" },
+        "method": { "type": "string", "enum": ["BANK_TRANSFER", "JAZZCASH", "EASYPAISA"] },
+        "transactionRef": { "type": "string" },
+        "normalizedRef": { "type": "string" },
+        "hasScreenshot": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string" },
+        "rejectReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "batvioUserId", "userEmail", "userName", "planId", "planName", "amountPkr", "method", "transactionRef", "normalizedRef", "hasScreenshot", "status", "reviewedBy", "rejectReason", "createdAt", "updatedAt"]
+    },
+    "PaymentProof": {
+      "title": "PaymentProof",
+      "description": "Compressed payment screenshot (JPEG Base64 capped for Spark Plan safety).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["image/jpeg"] },
+        "base64Data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "contentType", "base64Data", "createdAt"]
+    },
+    "TransactionRefLock": {
+      "title": "TransactionRefLock",
+      "description": "Uniqueness lock document preventing duplicate transaction reference submissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "requestId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "requestId", "createdAt"]
+    },
+    "MembershipHistory": {
+      "title": "MembershipHistory",
+      "description": "Append-only audit history of membership status changes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "batvioUserId": { "type": "string" },
+        "action": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "planName": { "type": "string" },
+        "note": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "batvioUserId", "action", "previousStatus", "newStatus", "planName", "note", "actorEmail", "createdAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Append-only Admin activity audit trail.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetBatvioId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "adminEmail", "action", "targetUid", "targetBatvioId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/UserCounter" },
+      "description": "Sequential unique BATVIO User ID counter."
+    },
+    "/userIdIndex/{batvioUserId}": {
+      "schema": { "$ref": "#/entities/UserIdIndex" },
+      "description": "Unique index mapping BAT-XXXXXX IDs to Firebase Auth UIDs."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/MembershipUser" },
+      "description": "User membership profile (no private financial records)."
+    },
+    "/membershipPlans/{planId}": {
+      "schema": { "$ref": "#/entities/MembershipPlan" },
+      "description": "Admin-configurable Premium plans."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Admin-editable Pakistani payment settings and contact info."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Manual payment verification requests."
+    },
+    "/paymentProofs/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentProof" },
+      "description": "Rules-protected compressed payment screenshot storage."
+    },
+    "/txRefs/{normalizedRef}": {
+      "schema": { "$ref": "#/entities/TransactionRefLock" },
+      "description": "Anti-duplicate transaction reference index."
+    },
+    "/membershipHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/MembershipHistory" },
+      "description": "Append-only per-user membership change history."
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Append-only Admin activity log."
+    }
+  }
+}
