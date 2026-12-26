@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.notifications.LocalNotificationHelper
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -56,10 +57,10 @@ data class MembershipUiState(
 )
 
 class MembershipViewModel(
-    private val repository: MembershipRepository,
+    private val repository: MembershipRepository?,
     private val prefsStore: MembershipPrefsStore,
     private val appContext: Context,
-    private val auth: FirebaseAuth = Firebase.auth,
+    private val auth: FirebaseAuth? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MembershipUiState(isOnline = checkIsOnline()))
@@ -94,7 +95,7 @@ class MembershipViewModel(
                 maybeNotifyExpiry(cached, entitlement)
             }
         }
-        auth.addAuthStateListener(authListener)
+        auth?.addAuthStateListener(authListener)
     }
 
     private fun checkIsOnline(): Boolean {
@@ -128,11 +129,12 @@ class MembershipViewModel(
             return
         }
 
+        val repo = repository ?: return
         if (activeUid == user.uid && userJobs.isNotEmpty()) return
         stopAllListeners()
         activeUid = user.uid
         val online = checkIsOnline()
-        val fastAdmin = repository.isVerifiedAdmin(user)
+        val fastAdmin = repo.isVerifiedAdmin(user)
         _uiState.update {
             it.copy(
                 isSignedIn = true,
@@ -146,14 +148,14 @@ class MembershipViewModel(
         }
 
         viewModelScope.launch {
-            val adminVerified = repository.checkIsAdmin(user)
+            val adminVerified = repo.checkIsAdmin(user)
             _uiState.update { it.copy(isAdmin = adminVerified) }
             if (online) {
-                repository.registerOrLoadUser(user).fold(
+                repo.registerOrLoadUser(user).fold(
                     onSuccess = { profile ->
                         prefsStore.saveFromRemote(profile)
                         _uiState.update { it.copy(userProfile = profile, isLoading = false) }
-                        repository.syncExpiredStatusIfPast(profile)
+                        repo.syncExpiredStatusIfPast(profile)
                     },
                     onFailure = { err ->
                         _uiState.update {
@@ -175,8 +177,9 @@ class MembershipViewModel(
     }
 
     private fun startUserListeners(uid: String) {
+        val repo = repository ?: return
         userJobs += viewModelScope.launch {
-            repository.observeUserProfile(uid)
+            repo.observeUserProfile(uid)
                 .catch { handleStreamError("observeUserProfile", it) }
                 .collect { profile ->
                     if (profile != null) {
@@ -186,28 +189,28 @@ class MembershipViewModel(
                 }
         }
         userJobs += viewModelScope.launch {
-            repository.observePlans()
+            repo.observePlans()
                 .catch { handleStreamError("observePlans", it) }
                 .collect { plans ->
                     _uiState.update { it.copy(plans = plans) }
                 }
         }
         userJobs += viewModelScope.launch {
-            repository.observePaymentSettings()
+            repo.observePaymentSettings()
                 .catch { handleStreamError("observePaymentSettings", it) }
                 .collect { settings ->
                     _uiState.update { it.copy(paymentSettings = settings) }
                 }
         }
         userJobs += viewModelScope.launch {
-            repository.observeOwnRequests(uid)
+            repo.observeOwnRequests(uid)
                 .catch { handleStreamError("observeOwnRequests", it) }
                 .collect { list ->
                     _uiState.update { it.copy(ownRequests = list) }
                 }
         }
         userJobs += viewModelScope.launch {
-            repository.observeOwnHistory(uid)
+            repo.observeOwnHistory(uid)
                 .catch { handleStreamError("observeOwnHistory", it) }
                 .collect { hist ->
                     _uiState.update { it.copy(ownHistory = hist) }
@@ -216,11 +219,12 @@ class MembershipViewModel(
     }
 
     private fun startAdminListeners() {
+        val repo = repository ?: return
         adminJobs.forEach { it.cancel() }
         adminJobs.clear()
 
         adminJobs += viewModelScope.launch {
-            repository.observeAllUsers()
+            repo.observeAllUsers()
                 .catch { handleStreamError("observeAllUsers", it) }
                 .collect { users ->
                     _uiState.update { state ->
@@ -232,7 +236,7 @@ class MembershipViewModel(
                 }
         }
         adminJobs += viewModelScope.launch {
-            repository.observeAllRequests()
+            repo.observeAllRequests()
                 .catch { handleStreamError("observeAllRequests", it) }
                 .collect { reqs ->
                     _uiState.update { state ->
@@ -244,7 +248,7 @@ class MembershipViewModel(
                 }
         }
         adminJobs += viewModelScope.launch {
-            repository.observeAdminLogs()
+            repo.observeAdminLogs()
                 .catch { handleStreamError("observeAdminLogs", it) }
                 .collect { logs ->
                     _uiState.update { it.copy(adminLogs = logs) }
@@ -273,17 +277,21 @@ class MembershipViewModel(
     fun refreshConnectionAndSync() {
         val online = checkIsOnline()
         _uiState.update { it.copy(isOnline = online, errorMessage = null) }
-        val user = auth.currentUser ?: return
+        val repo = repository ?: run {
+            _uiState.update { it.copy(bannerMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        val user = auth?.currentUser ?: return
         if (!online) {
             _uiState.update { it.copy(bannerMessage = "Offline mode. Connect to refresh membership status.") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            repository.registerOrLoadUser(user).fold(
+            repo.registerOrLoadUser(user).fold(
                 onSuccess = { profile ->
                     prefsStore.saveFromRemote(profile)
-                    repository.syncExpiredStatusIfPast(profile)
+                    repo.syncExpiredStatusIfPast(profile)
                     _uiState.update { it.copy(userProfile = profile, isLoading = false, bannerMessage = "Membership synced.") }
                 },
                 onFailure = { err ->
@@ -294,6 +302,10 @@ class MembershipViewModel(
     }
 
     fun signInWithGoogle(context: Context) {
+        if (repository == null || auth == null) {
+            _uiState.update { it.copy(isLoading = false, errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         GoogleAuthHelper.signInWithGoogle(
             context = context,
@@ -311,6 +323,14 @@ class MembershipViewModel(
     }
 
     fun signOut(context: Context) {
+        if (auth == null) {
+            viewModelScope.launch {
+                stopAllListeners()
+                prefsStore.clearSessionMetadata()
+                _uiState.update { it.copy(bannerMessage = "Signed out. Your offline financial data is untouched.") }
+            }
+            return
+        }
         GoogleAuthHelper.signOut(
             context = context,
             scope = viewModelScope,
@@ -334,6 +354,10 @@ class MembershipViewModel(
         compressedProof: CompressedProof?,
         onSuccess: () -> Unit = {},
     ) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         val profile = _uiState.value.userProfile
         if (profile == null) {
             _uiState.update { it.copy(errorMessage = "Please sign in and wait for your User ID to load.") }
@@ -341,7 +365,7 @@ class MembershipViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.submitPaymentRequest(profile, plan, method, transactionRef, compressedProof).fold(
+            repo.submitPaymentRequest(profile, plan, method, transactionRef, compressedProof).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(
@@ -359,9 +383,13 @@ class MembershipViewModel(
     }
 
     fun loadProofScreenshot(requestId: String) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingProof = true, proofImageBase64 = null) }
-            repository.loadPaymentProof(requestId).fold(
+            repo.loadPaymentProof(requestId).fold(
                 onSuccess = { b64 ->
                     _uiState.update { it.copy(isLoadingProof = false, proofImageBase64 = b64) }
                 },
@@ -377,6 +405,10 @@ class MembershipViewModel(
     }
 
     fun approveRequest(request: PaymentRequest) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         val plan = _uiState.value.plans.firstOrNull { it.planId == request.planId }
         val durationDays = plan?.durationDays ?: when {
             request.planId.contains("year", ignoreCase = true) -> 365L
@@ -386,7 +418,7 @@ class MembershipViewModel(
         val lifetime = plan?.lifetime ?: request.planId.contains("life", ignoreCase = true)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.approvePaymentRequest(request, durationDays, lifetime).fold(
+            repo.approvePaymentRequest(request, durationDays, lifetime).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(
@@ -403,9 +435,13 @@ class MembershipViewModel(
     }
 
     fun rejectRequest(request: PaymentRequest, reason: String) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.rejectPaymentRequest(request, reason).fold(
+            repo.rejectPaymentRequest(request, reason).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isBusy = false, bannerMessage = "Request rejected.") }
                 },
@@ -417,11 +453,15 @@ class MembershipViewModel(
     }
 
     fun adminGrantPremium(user: MembershipUser, planName: String, planId: String, days: Long, lifetime: Boolean) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         val existingExpiry = user.expiryAt?.toDate()?.time ?: 0L
         val newExpiry = MembershipEntitlements.computeNewExpiryMillis(existingExpiry, days, lifetime)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.adminUpdateUserMembership(
+            repo.adminUpdateUserMembership(
                 targetUser = user,
                 actionLabel = if (lifetime) "GRANT_LIFETIME" else "MANUAL_ACTIVATE",
                 newStatus = MembershipStatus.PREMIUM,
@@ -443,9 +483,13 @@ class MembershipViewModel(
     }
 
     fun adminSetFree(user: MembershipUser, reason: String) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.adminUpdateUserMembership(
+            repo.adminUpdateUserMembership(
                 targetUser = user,
                 actionLabel = "REVOKE_TO_FREE",
                 newStatus = MembershipStatus.FREE,
@@ -467,9 +511,13 @@ class MembershipViewModel(
     }
 
     fun adminSetSuspended(user: MembershipUser, suspend: Boolean, reason: String) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.adminUpdateUserMembership(
+            repo.adminUpdateUserMembership(
                 targetUser = user,
                 actionLabel = if (suspend) "SUSPEND_ACCOUNT" else "UNSUSPEND_ACCOUNT",
                 newStatus = if (suspend) MembershipStatus.SUSPENDED else MembershipStatus.FREE,
@@ -496,9 +544,13 @@ class MembershipViewModel(
     }
 
     fun savePlan(plan: MembershipPlan) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.savePlan(plan).fold(
+            repo.savePlan(plan).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isBusy = false, bannerMessage = "Saved ${plan.name}.") }
                 },
@@ -510,9 +562,13 @@ class MembershipViewModel(
     }
 
     fun seedDefaultPlans() {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.seedDefaultPlansIfEmpty().fold(
+            repo.seedDefaultPlansIfEmpty().fold(
                 onSuccess = {
                     _uiState.update { it.copy(isBusy = false, bannerMessage = "Default plans ready for editing.") }
                 },
@@ -524,9 +580,13 @@ class MembershipViewModel(
     }
 
     fun savePaymentSettings(settings: PaymentSettings) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            repository.savePaymentSettings(settings).fold(
+            repo.savePaymentSettings(settings).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isBusy = false, bannerMessage = "Payment settings updated.") }
                 },
@@ -567,22 +627,49 @@ class MembershipViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        auth.removeAuthStateListener(authListener)
+        auth?.removeAuthStateListener(authListener)
         stopAllListeners()
     }
 
     companion object {
         private const val TAG = "MembershipVM"
+        private const val CLOUD_UNAVAILABLE_MESSAGE =
+            "Membership cloud service is unavailable right now. Your offline finance data remains completely safe."
 
         fun factory(): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val context = app.applicationContext
+                val hasFirebase = try {
+                    FirebaseApp.getApps(context).isNotEmpty()
+                } catch (_: Throwable) {
+                    false
+                }
+                val firebaseAuth = if (hasFirebase) {
+                    try {
+                        Firebase.auth
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                val repository = if (hasFirebase && firebaseAuth != null) {
+                    try {
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        MembershipRepository(db = db, auth = firebaseAuth)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
                 MembershipViewModel(
-                    repository = MembershipRepository(db),
-                    prefsStore = MembershipPrefsStore(app.applicationContext),
-                    appContext = app.applicationContext,
+                    repository = repository,
+                    prefsStore = MembershipPrefsStore(context),
+                    appContext = context,
+                    auth = firebaseAuth,
                 )
             }
         }
