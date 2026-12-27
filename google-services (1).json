@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "793022633320",
+    "project_id": "gen-lang-client-0402172272",
+    "storage_bucket": "gen-lang-client-0402172272.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:793022633320:android:03bca36de5206c15f372dd",
+        "android_client_info": {
+          "package_name": "com.aistudio.familyfinance.kp7m4z"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "793022633320-159o1nl6gt8a6u05ci0jklnfr5v3r25h.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.familyfinance.kp7m4z",
+            "certificate_hash": "8ac67f6ae3e2594eaa94bdb541687154ce2dfcd8"
+          }
+        },
+        {
+          "client_id": "793022633320-dumat9ssaaat9mu7885k8b1nniupfsfk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.familyfinance.kp7m4z",
+            "certificate_hash": "ef93c66c4536fd37bebb91319db0e7afa81d3689"
+          }
+        },
+        {
+          "client_id": "793022633320-4mku75h0r5rebfpns5466uu9e6bnrq86.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDDkolIpz3dnU2BAO7XvtYv-r4-nkJNUxI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "793022633320-4mku75h0r5rebfpns5466uu9e6bnrq86.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
