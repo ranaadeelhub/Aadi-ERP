@@ -1,6 +1,5 @@
 package com.example.membership
 
-import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -14,11 +13,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.notifications.LocalNotificationHelper
-import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -57,10 +54,10 @@ data class MembershipUiState(
 )
 
 class MembershipViewModel(
-    private val repository: MembershipRepository?,
+    private var repository: MembershipRepository?,
     private val prefsStore: MembershipPrefsStore,
     private val appContext: Context,
-    private val auth: FirebaseAuth? = null,
+    private var auth: FirebaseAuth? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MembershipUiState(isOnline = checkIsOnline()))
@@ -69,6 +66,8 @@ class MembershipViewModel(
     private val userJobs = mutableListOf<Job>()
     private val adminJobs = mutableListOf<Job>()
     private var activeUid: String? = null
+    private var authListenerAttached = false
+    private var lastCloudInitError: String? = null
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
@@ -95,7 +94,33 @@ class MembershipViewModel(
                 maybeNotifyExpiry(cached, entitlement)
             }
         }
-        auth?.addAuthStateListener(authListener)
+        auth?.let { firebaseAuth ->
+            firebaseAuth.addAuthStateListener(authListener)
+            authListenerAttached = true
+        }
+    }
+
+    private fun ensureCloudInitialized(): Boolean {
+        if (repository != null && auth != null) {
+            if (!authListenerAttached) {
+                auth?.addAuthStateListener(authListener)
+                authListenerAttached = true
+            }
+            return true
+        }
+        val result = initFirebaseServices(appContext, allowAutoInit = true)
+        if (result.auth != null && result.repository != null) {
+            auth = result.auth
+            repository = result.repository
+            lastCloudInitError = null
+            if (!authListenerAttached) {
+                result.auth.addAuthStateListener(authListener)
+                authListenerAttached = true
+            }
+            return true
+        }
+        lastCloudInitError = result.errorMessage ?: CLOUD_UNAVAILABLE_MESSAGE
+        return false
     }
 
     private fun checkIsOnline(): Boolean {
@@ -277,10 +302,11 @@ class MembershipViewModel(
     fun refreshConnectionAndSync() {
         val online = checkIsOnline()
         _uiState.update { it.copy(isOnline = online, errorMessage = null) }
-        val repo = repository ?: run {
-            _uiState.update { it.copy(bannerMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+        if (!ensureCloudInitialized()) {
+            _uiState.update { it.copy(errorMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE) }
             return
         }
+        val repo = repository ?: return
         val user = auth?.currentUser ?: return
         if (!online) {
             _uiState.update { it.copy(bannerMessage = "Offline mode. Connect to refresh membership status.") }
@@ -302,8 +328,13 @@ class MembershipViewModel(
     }
 
     fun signInWithGoogle(context: Context) {
-        if (repository == null || auth == null) {
-            _uiState.update { it.copy(isLoading = false, errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+        if (!ensureCloudInitialized()) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE,
+                )
+            }
             return
         }
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -627,50 +658,93 @@ class MembershipViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        auth?.removeAuthStateListener(authListener)
+        if (authListenerAttached) {
+            auth?.removeAuthStateListener(authListener)
+            authListenerAttached = false
+        }
         stopAllListeners()
     }
+
+    private data class FirebaseInitResult(
+        val auth: FirebaseAuth? = null,
+        val repository: MembershipRepository? = null,
+        val errorMessage: String? = null,
+    )
 
     companion object {
         private const val TAG = "MembershipVM"
         private const val CLOUD_UNAVAILABLE_MESSAGE =
             "Membership cloud service is unavailable right now. Your offline finance data remains completely safe."
+        private const val MISSING_CONFIG_MESSAGE =
+            "Google Sign-In is disabled in this APK because google-services.json was not included in the build. Install the Firebase-configured APK (or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets) to access the Admin Panel. Your offline finance data remains completely safe."
+
+        private fun hasGoogleAppIdResource(context: Context): Boolean {
+            val resId = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+            return resId != 0 && runCatching { context.getString(resId).isNotBlank() }.getOrDefault(false)
+        }
+
+        private fun initFirebaseServices(context: Context, allowAutoInit: Boolean): FirebaseInitResult {
+            val existingApp = try {
+                FirebaseApp.getApps(context).firstOrNull()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to inspect initialized FirebaseApps", t)
+                null
+            }
+            val firebaseApp = existingApp ?: if (allowAutoInit && hasGoogleAppIdResource(context)) {
+                try {
+                    FirebaseApp.initializeApp(context)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "FirebaseApp.initializeApp failed", t)
+                    return FirebaseInitResult(
+                        errorMessage = "Could not start Firebase Sign-In (${t.localizedMessage ?: t.javaClass.simpleName})."
+                    )
+                }
+            } else {
+                val msg = if (!hasGoogleAppIdResource(context)) MISSING_CONFIG_MESSAGE else CLOUD_UNAVAILABLE_MESSAGE
+                return FirebaseInitResult(errorMessage = msg)
+            }
+
+            if (firebaseApp == null) {
+                val msg = if (!hasGoogleAppIdResource(context)) MISSING_CONFIG_MESSAGE else CLOUD_UNAVAILABLE_MESSAGE
+                return FirebaseInitResult(errorMessage = msg)
+            }
+
+            val firebaseAuth = try {
+                FirebaseAuth.getInstance(firebaseApp)
+            } catch (t: Throwable) {
+                Log.e(TAG, "FirebaseAuth.getInstance failed", t)
+                return FirebaseInitResult(
+                    errorMessage = "Could not initialize Google Sign-In (${t.localizedMessage ?: t.javaClass.simpleName})."
+                )
+            }
+
+            val repository = try {
+                val databaseId = context.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(firebaseApp, databaseId)
+                MembershipRepository(db = db, auth = firebaseAuth)
+            } catch (t: Throwable) {
+                Log.e(TAG, "FirebaseFirestore.getInstance failed", t)
+                return FirebaseInitResult(
+                    errorMessage = "Could not connect to Membership database (${t.localizedMessage ?: t.javaClass.simpleName})."
+                )
+            }
+
+            return FirebaseInitResult(auth = firebaseAuth, repository = repository)
+        }
 
         fun factory(): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
+                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 val context = app.applicationContext
-                val hasFirebase = try {
-                    FirebaseApp.getApps(context).isNotEmpty()
-                } catch (_: Throwable) {
-                    false
-                }
-                val firebaseAuth = if (hasFirebase) {
-                    try {
-                        Firebase.auth
-                    } catch (_: Throwable) {
-                        null
-                    }
-                } else {
-                    null
-                }
-                val repository = if (hasFirebase && firebaseAuth != null) {
-                    try {
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
-                        MembershipRepository(db = db, auth = firebaseAuth)
-                    } catch (_: Throwable) {
-                        null
-                    }
-                } else {
-                    null
-                }
+                val result = initFirebaseServices(context = context, allowAutoInit = false)
                 MembershipViewModel(
-                    repository = repository,
+                    repository = result.repository,
                     prefsStore = MembershipPrefsStore(context),
                     appContext = context,
-                    auth = firebaseAuth,
-                )
+                    auth = result.auth,
+                ).apply {
+                    lastCloudInitError = result.errorMessage
+                }
             }
         }
     }

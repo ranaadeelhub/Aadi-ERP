@@ -145,7 +145,8 @@ jobs:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "${{ runner.temp }}/aadi-release-key.jks"
-          keytool -list -keystore "${{ runner.temp }}/aadi-release-key.jks" -storepass "$STORE_PASSWORD" -alias upload
+          keytool -list -keystore "${{ runner.temp }}/aadi-release-key.jks" -storepass:env STORE_PASSWORD -alias upload
+          keytool -list -v -keystore "${{ runner.temp }}/aadi-release-key.jks" -storepass:env STORE_PASSWORD -alias upload | grep -E "SHA1:|SHA256:"
 
       - name: Build signed release APK and AAB
         env:
