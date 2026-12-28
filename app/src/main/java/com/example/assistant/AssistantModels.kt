@@ -56,6 +56,47 @@ data class AssistantRelatedTx(
     val referenceTag: String = "",
 )
 
+data class AssistantChartBar(
+    val label: String,
+    val valueText: String,
+    val fraction: Float, // 0f..1f
+    val tone: AssistantTone = AssistantTone.EXPENSE,
+)
+
+enum class AssistantActionStatus {
+    PENDING, CONFIRMED, CANCELLED
+}
+
+sealed interface AssistantPendingAction {
+    data class AddTransaction(
+        val typeName: String, // "EXPENSE" or "INCOME"
+        val amountMinor: Long,
+        val accountId: Long,
+        val accountName: String,
+        val categoryId: Long?,
+        val categoryName: String,
+        val note: String,
+        val currencyCode: String,
+    ) : AssistantPendingAction
+
+    data class SetBudget(
+        val isOverall: Boolean,
+        val targetId: Long?,
+        val targetName: String,
+        val limitMinor: Long,
+        val monthKey: String,
+        val currencyCode: String,
+    ) : AssistantPendingAction
+
+    data class AddBillReminder(
+        val title: String,
+        val billType: String,
+        val amountMinor: Long,
+        val dueDateMillis: Long,
+        val currencyCode: String,
+    ) : AssistantPendingAction
+}
+
 data class AssistantMessage(
     val id: Long,
     val isUser: Boolean,
@@ -63,6 +104,7 @@ data class AssistantMessage(
     val timestamp: Long = System.currentTimeMillis(),
     val title: String = "",
     val summaryLines: List<AssistantSummaryLine> = emptyList(),
+    val chartBars: List<AssistantChartBar> = emptyList(),
     val relatedTransactions: List<AssistantRelatedTx> = emptyList(),
     val clarificationOptions: List<String> = emptyList(),
     val followUpSuggestions: List<String> = emptyList(),
@@ -71,6 +113,11 @@ data class AssistantMessage(
     val note: String = "",
     val profileBadge: String = "",
     val responseLanguage: AssistantLanguage = AssistantLanguage.ROMAN_URDU,
+    val isBookmarked: Boolean = false,
+    val isCloudAi: Boolean = false,
+    val offerCloudAiPrompt: String? = null,
+    val pendingAction: AssistantPendingAction? = null,
+    val actionStatus: AssistantActionStatus = AssistantActionStatus.PENDING,
 )
 
 data class AssistantBusinessSnapshot(
@@ -148,6 +195,8 @@ data class AssistantConversationContext(
     val lastSupplierName: String? = null,
     val lastDetailed: Boolean = false,
     val lastWithReceiptsOnly: Boolean = false,
+    val lastKeywords: List<String> = emptyList(),
+    val lastKeywordLabel: String? = null,
     val turnCount: Int = 0,
 )
 
@@ -204,6 +253,66 @@ sealed interface ParsedAssistantQuery {
         val categoryName: String,
         val range: AssistantDateRange?,
         val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    /**
+     * Sub-type / reason keyword search across transaction notes, references, and
+     * Business descriptions (e.g. "chai", "biryani", "bike petrol", "wifi").
+     */
+    data class KeywordSummary(
+        val keywords: List<String>,
+        val displayLabel: String,
+        val range: AssistantDateRange?,
+        val focus: AssistantQueryFocus = AssistantQueryFocus.ALL,
+        val detailed: Boolean = false,
+    ) : ParsedAssistantQuery
+
+    data class FinancialInsights(
+        val range: AssistantDateRange? = null,
+    ) : ParsedAssistantQuery
+
+    data class GoalsAndBillsSummary(
+        val focusBillsOnly: Boolean = false,
+        val focusGoalsOnly: Boolean = false,
+        val targetAmountMinor: Long? = null,
+    ) : ParsedAssistantQuery
+
+    /**
+     * Multi-account + multi-period + multi-category + optional keyword deep query
+     * (e.g. "pichle 3 mahine mein sirf Cash account se Food aur Fuel ka total").
+     */
+    data class DeepFilterSummary(
+        val range: AssistantDateRange,
+        val accountIds: Set<Long>,
+        val accountLabels: List<String>,
+        val categoryIds: Set<Long>,
+        val categoryLabels: List<String>,
+        val keywords: List<String> = emptyList(),
+        val focus: AssistantQueryFocus = AssistantQueryFocus.EXPENSE,
+    ) : ParsedAssistantQuery
+
+    data class ActionAddTransaction(
+        val isIncome: Boolean,
+        val amountMinor: Long,
+        val accountId: Long?,
+        val categoryId: Long?,
+        val note: String,
+    ) : ParsedAssistantQuery
+
+    data class ActionSetBudget(
+        val categoryId: Long?,
+        val limitMinor: Long,
+    ) : ParsedAssistantQuery
+
+    data class ActionAddBillReminder(
+        val title: String,
+        val billType: String,
+        val amountMinor: Long,
+        val dueDateMillis: Long,
+    ) : ParsedAssistantQuery
+
+    data class OpenEndedAdvisor(
+        val rawQuery: String,
     ) : ParsedAssistantQuery
 
     data class BudgetSummary(
@@ -281,11 +390,12 @@ object AssistantSuggestedQuestions {
     val romanUrdu = listOf(
         "Aj meri kitni income hui?",
         "Is month mere total expenses kitne hain?",
-        "Mere cash aur bank account mein kitne paise hain?",
+        "Is month mera trend aur forecast kya hai?",
         "Sab se zyada expense kis category mein hua?",
+        "Mere goals aur upcoming bills ka status batao",
         "Pichle month aur is month ki income compare karo",
         "Meri monthly budget ki remaining amount kitni hai?",
-        "Mere expenses ki complete detail batao",
+        "Mere cash aur bank account mein kitne paise hain?",
         "Mujhe kis se kitne paise lene hain?",
     )
 
@@ -324,11 +434,10 @@ object AssistantSuggestedQuestions {
     )
 
     val english = listOf(
-        "Aj meri kitni income hui?",
-        "Is month mere total expenses kitne hain?",
-        "Mere cash aur bank account mein kitne paise hain?",
         "How much income today?",
         "Total expenses this month?",
+        "My spending trend and forecast?",
+        "Upcoming bills and savings goals?",
         "What is my remaining balance?",
         "What is my remaining monthly budget?",
         "Compare this month vs last month spending",

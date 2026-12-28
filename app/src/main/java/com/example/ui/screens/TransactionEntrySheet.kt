@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -226,7 +226,7 @@ fun TransactionEntrySheet(
                                 modifier = Modifier.testTag("entry_pdf_receipt_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ReceiptLong,
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                     contentDescription = strings.pdfReceipt,
                                     tint = MaterialTheme.colorScheme.primary
                                 )

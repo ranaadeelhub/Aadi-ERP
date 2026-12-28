@@ -1,6 +1,15 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,15 +45,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,16 +80,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.assistant.AssistantActionStatus
+import com.example.assistant.AssistantChartBar
 import com.example.assistant.AssistantMessage
+import com.example.assistant.AssistantPdfExporter
 import com.example.assistant.AssistantSuggestedQuestions
 import com.example.assistant.AssistantTone
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,13 +108,30 @@ fun SmartAssistantScreen(
     isProcessing: Boolean = false,
     profileBadge: String = "Personal Finance",
     isBusinessMode: Boolean = false,
+    useCloudAi: Boolean = false,
+    onToggleCloudAi: (Boolean) -> Unit = {},
+    onAskGemini: (String) -> Unit = {},
+    onToggleBookmark: (Long) -> Unit = {},
+    onConfirmAction: (Long) -> Unit = {},
+    onCancelAction: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
 
     val fin = LocalFinanceColors.current
+    val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
+    var voiceHint by remember { mutableStateOf<String?>(null) }
+    var showSavedOnly by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    val savedCount = remember(messages) { messages.count { it.isBookmarked } }
+    LaunchedEffect(savedCount) {
+        if (savedCount == 0 && showSavedOnly) showSavedOnly = false
+    }
+    val displayedMessages = remember(messages, showSavedOnly) {
+        if (showSavedOnly) messages.filter { it.isBookmarked } else messages
+    }
 
     val suggestions = remember(isUrdu, isBusinessMode) {
         when {
@@ -100,10 +142,17 @@ fun SmartAssistantScreen(
         }
     }
 
-    LaunchedEffect(messages.size, isProcessing) {
-        val total = messages.size + (if (isProcessing) 1 else 0)
-        if (total > 0) {
+    LaunchedEffect(displayedMessages.size, isProcessing, showSavedOnly) {
+        val total = displayedMessages.size + (if (isProcessing && !showSavedOnly) 1 else 0)
+        if (total > 0 && !showSavedOnly) {
             listState.animateScrollToItem(total)
+        }
+    }
+
+    LaunchedEffect(voiceHint) {
+        if (voiceHint != null) {
+            delay(3500L)
+            voiceHint = null
         }
     }
 
@@ -112,6 +161,36 @@ fun SmartAssistantScreen(
         if (clean.isNotEmpty()) {
             onAskQuestion(clean)
             inputText = ""
+            voiceHint = null
+        }
+    }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                inputText = spoken
+                submitQuery(spoken)
+            }
+        }
+    }
+
+    fun launchVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isUrdu) "ur-PK" else "en-US")
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                if (isBusinessMode) "Business sawal bolein..." else "Apna sawal bolein..."
+            )
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            voiceHint = "Is device par voice typing service available nahi hai."
         }
     }
 
@@ -160,7 +239,7 @@ fun SmartAssistantScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "BATVIO Offline Assistant",
+                        text = if (useCloudAi) "BATVIO AI Assistant" else "BATVIO Assistant",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -171,13 +250,13 @@ fun SmartAssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Lock,
+                            imageVector = if (useCloudAi) Icons.Filled.AutoAwesome else Icons.Filled.Lock,
                             contentDescription = null,
-                            tint = fin.income,
+                            tint = if (useCloudAi) MaterialTheme.colorScheme.primary else fin.income,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = "Offline • Read-Only",
+                            text = if (useCloudAi) "Hybrid • Gemini AI" else "Offline • Local",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -224,6 +303,103 @@ fun SmartAssistantScreen(
                 }
             }
 
+            // Mode Toggle (Offline vs Gemini AI) & Saved Bookmarks Filter
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (!useCloudAi) MaterialTheme.colorScheme.primary else fin.glassSurface,
+                    border = BorderStroke(1.dp, if (!useCloudAi) MaterialTheme.colorScheme.primary else fin.glassBorder),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clickable { onToggleCloudAi(false) }
+                        .testTag("assistant_mode_offline")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = if (!useCloudAi) MaterialTheme.colorScheme.onPrimary else fin.income,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (!useCloudAi) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (useCloudAi) MaterialTheme.colorScheme.primary else fin.glassSurface,
+                    border = BorderStroke(1.dp, if (useCloudAi) MaterialTheme.colorScheme.primary else fin.glassBorder),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clickable { onToggleCloudAi(true) }
+                        .testTag("assistant_mode_gemini")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (useCloudAi) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Gemini AI",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (useCloudAi) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (savedCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (showSavedOnly) MaterialTheme.colorScheme.secondaryContainer else fin.glassSurface,
+                        border = BorderStroke(1.dp, if (showSavedOnly) MaterialTheme.colorScheme.secondary else fin.glassBorder),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clickable { showSavedOnly = !showSavedOnly }
+                            .testTag("assistant_filter_saved")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Saved ($savedCount)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             // Optional Quick Questions Strip
             Row(
                 modifier = Modifier
@@ -266,7 +442,7 @@ fun SmartAssistantScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (messages.isEmpty()) {
+                if (displayedMessages.isEmpty() && !showSavedOnly) {
                     item {
                         GlassCard(cornerRadius = 22.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -280,7 +456,11 @@ fun SmartAssistantScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Ye 100% offline assistant Roman English, English, aur mixed sawalon ko samajhta hai. Follow-up sawal bhi poochh sakte hain (jaise \"aur expenses?\", \"uski detail batao\", \"pichle month se compare karo\"). Sara calculation aapke local database se hota hai — koi internet ya API required nahi.",
+                                    text = if (isBusinessMode) {
+                                        "Offline mode mein sales, purchases, dues aur keywords turant milte hain. Complex business advice ke liye upar Gemini AI toggle on karein — PDF export, bookmarks aur context save sab shamil hai."
+                                    } else {
+                                        "Reason keywords (\"chai\", \"wifi\"), multi-account queries, forecasts, aur direct commands (\"500 rupay food add kar do\" with Confirm/Cancel) support karta hai. Complex sawalon ke liye Gemini AI switch karein!"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -315,15 +495,25 @@ fun SmartAssistantScreen(
                     }
                 }
 
-                items(messages, key = { it.id }) { msg ->
+                items(displayedMessages, key = { it.id }) { msg ->
                     AssistantMessageBubble(
                         message = msg,
                         onSuggestionClick = { submitQuery(it) },
                         onViewAll = onViewAllTransactions,
+                        onAskGemini = onAskGemini,
+                        onToggleBookmark = { onToggleBookmark(msg.id) },
+                        onConfirmAction = { onConfirmAction(msg.id) },
+                        onCancelAction = { onCancelAction(msg.id) },
+                        onExportPdf = {
+                            val res = AssistantPdfExporter.exportAndShare(context, msg)
+                            if (res.isFailure) {
+                                voiceHint = "PDF export failed: ${res.exceptionOrNull()?.message ?: "unknown error"}"
+                            }
+                        },
                     )
                 }
 
-                if (isProcessing) {
+                if (isProcessing && !showSavedOnly) {
                     item(key = "assistant_thinking") {
                         AnimatedVisibility(visible = true) {
                             GlassCard(
@@ -343,7 +533,7 @@ fun SmartAssistantScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "Aapke local database se hisab check ho raha hai...",
+                                        text = if (useCloudAi) "Jawab tayyar ho raha hai..." else "Aapke local database se hisab check ho raha hai...",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -354,57 +544,83 @@ fun SmartAssistantScreen(
                 }
             }
 
-            // Conversational Input Bar (multi-line friendly)
+            // Conversational Input Bar (multi-line friendly + zero-permission voice mic)
             Surface(
                 color = fin.navSurface,
                 border = BorderStroke(1.dp, fin.glassBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                text = if (isBusinessMode) {
-                                    "Apna business sawal likhein..."
-                                } else {
-                                    "Apna sawal likhein... (e.g. Aj kitni income hui?)"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(24.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitQuery(inputText) }),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(visible = voiceHint != null) {
+                        Text(
+                            text = voiceHint.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fin.warning,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("assistant_input_field")
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = if (inputText.isNotBlank() && !isProcessing) fin.buttonColor else fin.buttonColor.copy(alpha = 0.5f),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = inputText.isNotBlank() && !isProcessing) { submitQuery(inputText) }
-                            .testTag("assistant_send_button")
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(
+                                    text = if (isBusinessMode) {
+                                        "Sawal ya keyword likhein..."
+                                    } else {
+                                        "Sawal ya reason keyword (e.g. chai, wifi)..."
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(24.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitQuery(inputText) }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("assistant_input_field")
+                        )
+                        IconButton(
+                            onClick = { launchVoiceInput() },
+                            enabled = !isProcessing,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(fin.glassSurfaceSecondary)
+                                .testTag("assistant_mic_button")
+                        ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Voice input",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
                             )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (inputText.isNotBlank() && !isProcessing) fin.buttonColor else fin.buttonColor.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = inputText.isNotBlank() && !isProcessing) { submitQuery(inputText) }
+                                .testTag("assistant_send_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -419,8 +635,21 @@ private fun AssistantMessageBubble(
     message: AssistantMessage,
     onSuggestionClick: (String) -> Unit,
     onViewAll: () -> Unit,
+    onAskGemini: (String) -> Unit = {},
+    onToggleBookmark: () -> Unit = {},
+    onConfirmAction: () -> Unit = {},
+    onCancelAction: () -> Unit = {},
+    onExportPdf: () -> Unit = {},
 ) {
     val fin = LocalFinanceColors.current
+    val context = LocalContext.current
+    var copied by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800L)
+            copied = false
+        }
+    }
     if (message.isUser) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -460,14 +689,45 @@ private fun AssistantMessageBubble(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (message.profileBadge.isNotBlank()) {
-                        Text(
-                            text = message.profileBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (message.isCloudAi) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.testTag("assistant_cloud_badge_${message.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "Gemini AI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                        if (message.profileBadge.isNotBlank()) {
+                            Text(
+                                text = message.profileBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 Text(
@@ -524,12 +784,106 @@ private fun AssistantMessageBubble(
                     }
                 }
 
+                // Visual Mini Horizontal Bars (breakdowns, comparisons, budgets, goals, forecast)
+                if (message.chartBars.isNotEmpty()) {
+                    AssistantChartBarsSection(bars = message.chartBars)
+                }
+
                 if (message.note.isNotBlank()) {
                     Text(
                         text = message.note,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                // Actionable Command Confirm / Cancel Card
+                if (message.pendingAction != null) {
+                    when (message.actionStatus) {
+                        AssistantActionStatus.PENDING -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onCancelAction,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("assistant_action_cancel_${message.id}")
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Cancel")
+                                }
+                                Button(
+                                    onClick = onConfirmAction,
+                                    colors = ButtonDefaults.buttonColors(containerColor = fin.income),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("assistant_action_confirm_${message.id}")
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Confirm & Save")
+                                }
+                            }
+                        }
+                        AssistantActionStatus.CONFIRMED -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = fin.income.copy(alpha = 0.16f),
+                                modifier = Modifier.testTag("assistant_action_saved_${message.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = fin.income, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "Saved to database",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fin.income
+                                    )
+                                }
+                            }
+                        }
+                        AssistantActionStatus.CANCELLED -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = fin.glassSurfaceSecondary,
+                                modifier = Modifier.testTag("assistant_action_cancelled_${message.id}")
+                            ) {
+                                Text(
+                                    text = "Cancelled — nothing saved",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // One-Tap Open-Ended Gemini AI Escalation CTA
+                val cloudPrompt = message.offerCloudAiPrompt
+                if (!cloudPrompt.isNullOrBlank()) {
+                    Button(
+                        onClick = { onAskGemini(cloudPrompt) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("assistant_ask_gemini_button_${message.id}")
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ask Gemini AI for Detailed Advice")
+                    }
                 }
 
                 // Clarification Options
@@ -656,7 +1010,169 @@ private fun AssistantMessageBubble(
                         }
                     }
                 }
+
+                // One-Tap Bookmark / Copy / PDF / Share Footer (48.dp touch targets)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val shareText = remember(message) { formatMessageForShare(message) }
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_bookmark_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (message.isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (message.isBookmarked) "Remove bookmark" else "Save bookmark",
+                            tint = if (message.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("BATVIO Assistant", shareText))
+                            copied = true
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_copy_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                            contentDescription = if (copied) "Copied" else "Copy answer",
+                            tint = if (copied) fin.income else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onExportPdf,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_pdf_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PictureAsPdf,
+                            contentDescription = "Export PDF",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Share summary"))
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_share_button_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Share answer",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }
 }
+
+@Composable
+private fun AssistantChartBarsSection(bars: List<AssistantChartBar>) {
+    val fin = LocalFinanceColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = fin.glassSurfaceSecondary.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, fin.glassBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assistant_chart_bars")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            bars.forEach { bar ->
+                val barColor = when (bar.tone) {
+                    AssistantTone.INCOME -> fin.income
+                    AssistantTone.EXPENSE -> fin.expense
+                    AssistantTone.TRANSFER -> fin.transfer
+                    AssistantTone.BALANCE -> MaterialTheme.colorScheme.primary
+                    AssistantTone.WARNING -> fin.warning
+                    AssistantTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = bar.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = bar.valueText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = barColor
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(fin.glassBorder.copy(alpha = 0.45f))
+                    ) {
+                        val safeFrac = bar.fraction.coerceIn(0f, 1f)
+                        if (safeFrac > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(safeFrac.coerceAtLeast(0.03f))
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(barColor)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatMessageForShare(message: AssistantMessage): String = buildString {
+    if (message.title.isNotBlank()) {
+        append(message.title)
+        append("\n")
+    }
+    if (message.text.isNotBlank()) {
+        append(message.text)
+    }
+    if (message.summaryLines.isNotEmpty()) {
+        append("\n\n")
+        message.summaryLines.forEach { line ->
+            append("- ${line.label}: ${line.valueText}\n")
+        }
+    }
+    if (message.note.isNotBlank()) {
+        append("\n${message.note}")
+    }
+}.trim()

@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
@@ -388,7 +388,7 @@ fun TransactionsScreen(
                                     modifier = Modifier.testTag("receipt_tx_${tx.id}")
                                 ) {
                                     Icon(
-                                        Icons.Filled.ReceiptLong,
+                                        Icons.AutoMirrored.Filled.ReceiptLong,
                                         contentDescription = strings.pdfReceipt,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)

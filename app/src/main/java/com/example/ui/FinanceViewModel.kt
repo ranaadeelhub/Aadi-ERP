@@ -6,11 +6,18 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.assistant.AssistantActionStatus
 import com.example.assistant.AssistantConversationContext
+import com.example.assistant.AssistantLanguage
 import com.example.assistant.AssistantLedgerSnapshot
 import com.example.assistant.AssistantMessage
+import com.example.assistant.AssistantPendingAction
 import com.example.assistant.AssistantProfileType
+import com.example.assistant.BatvioAssistantHistoryStore
+import com.example.assistant.BatvioGeminiAdvisor
 import com.example.assistant.BatvioSmartAssistantEngine
+import com.example.assistant.ParsedAssistantQuery
+import com.example.assistant.SmartQueryParser
 import com.example.business.db.BusinessDatabase
 import com.example.data.backup.AutoBackupManager
 import com.example.data.backup.AutoBackupWorkScheduler
@@ -70,8 +77,10 @@ import com.example.updater.UpdateNotificationHelper
 import com.example.updater.UpdateWorkScheduler
 import com.example.updater.VersionComparator
 import com.example.util.DateFormatUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -190,7 +199,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val assistantMessages: StateFlow<List<AssistantMessage>> = assistantMessagesFlow
     private val isAssistantProcessingFlow = MutableStateFlow(false)
     val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
+    private val useCloudAiFlow = MutableStateFlow(false)
+    val useCloudAi: StateFlow<Boolean> = useCloudAiFlow
     private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
+    private var geminiStreamJob: Job? = null
     private var nextUserMsgId = -1L
     private var downloadJob: Job? = null
     private var pendingAutoDownloadAfterCheck = false
@@ -406,6 +418,20 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 isUnlockedFlow.value = true
             }
             checkDueBillsNotification()
+            launch(Dispatchers.IO) {
+                val saved = BatvioAssistantHistoryStore.load(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY)
+                val savedCtx = BatvioAssistantHistoryStore.loadContext(
+                    getApplication(),
+                    BatvioAssistantHistoryStore.PERSONAL_KEY,
+                    AssistantProfileType.PERSONAL,
+                )
+                assistantContext = savedCtx
+                if (saved.isNotEmpty() && assistantMessagesFlow.value.isEmpty()) {
+                    assistantMessagesFlow.value = saved
+                    val minUserId = saved.filter { it.isUser }.minOfOrNull { it.id } ?: 0L
+                    nextUserMsgId = minOf(nextUserMsgId, minUserId - 1L)
+                }
+            }
             if (generated > 0) {
                 showMessage("$generated scheduled transaction(s) auto-posted")
             }
@@ -626,6 +652,32 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleCloudAiMode(enabled: Boolean) {
+        useCloudAiFlow.value = enabled
+    }
+
+    private fun buildPersonalSnapshot(currentState: FinanceUiState): AssistantLedgerSnapshot =
+        AssistantLedgerSnapshot(
+            accounts = currentState.accounts,
+            transactions = currentState.transactions,
+            categories = currentState.categories,
+            members = currentState.allMembersById.values.toList(),
+            splits = currentState.splitsByTxId.values.flatten(),
+            loans = currentState.loans,
+            repayments = currentState.repayments,
+            defaultCurrencyCode = currentState.prefs.currencyCode,
+            nowMillis = System.currentTimeMillis(),
+            budgets = currentState.budgets,
+            currentMonthKey = currentState.currentMonthKey,
+            goals = currentState.goals,
+            bills = currentState.bills,
+            profileName = "Personal Finance",
+        )
+
+    private fun resolveAssistantLang(rawQuery: String, isUrdu: Boolean): AssistantLanguage =
+        if (isUrdu) AssistantLanguage.URDU_SCRIPT
+        else SmartQueryParser.detectLanguage(rawQuery, isUrdu)
+
     fun askSmartAssistant(rawQuery: String) {
         val clean = rawQuery.trim()
         if (clean.isEmpty()) return
@@ -640,22 +692,22 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         isAssistantProcessingFlow.value = true
         viewModelScope.launch {
             try {
-                val snapshot = AssistantLedgerSnapshot(
-                    accounts = currentState.accounts,
-                    transactions = currentState.transactions,
-                    categories = currentState.categories,
-                    members = currentState.allMembersById.values.toList(),
-                    splits = currentState.splitsByTxId.values.flatten(),
-                    loans = currentState.loans,
-                    repayments = currentState.repayments,
-                    defaultCurrencyCode = currentState.prefs.currencyCode,
-                    nowMillis = System.currentTimeMillis(),
-                    budgets = currentState.budgets,
-                    currentMonthKey = currentState.currentMonthKey,
-                    goals = currentState.goals,
-                    bills = currentState.bills,
-                    profileName = "Personal Finance",
-                )
+                val snapshot = buildPersonalSnapshot(currentState)
+                val parsed = withContext(Dispatchers.Default) {
+                    SmartQueryParser.parse(
+                        rawQuery = clean,
+                        snapshot = snapshot,
+                        isUrduPreferred = currentState.prefs.language.isUrdu,
+                        context = assistantContext,
+                        activeProfile = AssistantProfileType.PERSONAL,
+                    )
+                }
+                val shouldStreamGemini = useCloudAiFlow.value &&
+                    (parsed is ParsedAssistantQuery.OpenEndedAdvisor || parsed is ParsedAssistantQuery.Unknown)
+                if (shouldStreamGemini) {
+                    streamGeminiPersonalInternal(clean, currentState, snapshot)
+                    return@launch
+                }
                 val result = withContext(Dispatchers.Default) {
                     BatvioSmartAssistantEngine.answerWithContext(
                         rawQuery = clean,
@@ -666,16 +718,184 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 assistantContext = result.updatedContext
-                assistantMessagesFlow.update { it + result.message }
+                val updated = assistantMessagesFlow.value + result.message
+                assistantMessagesFlow.value = updated
+                withContext(Dispatchers.IO) {
+                    BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
+                    BatvioAssistantHistoryStore.saveContext(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, assistantContext)
+                }
             } finally {
                 isAssistantProcessingFlow.value = false
             }
         }
     }
 
+    fun askGeminiCloud(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val currentState = uiState.value
+        val snapshot = buildPersonalSnapshot(currentState)
+        geminiStreamJob?.cancel()
+        isAssistantProcessingFlow.value = true
+        geminiStreamJob = viewModelScope.launch {
+            try {
+                streamGeminiPersonalInternal(clean, currentState, snapshot)
+            } finally {
+                isAssistantProcessingFlow.value = false
+            }
+        }
+    }
+
+    private suspend fun streamGeminiPersonalInternal(
+        clean: String,
+        currentState: FinanceUiState,
+        snapshot: AssistantLedgerSnapshot,
+    ) {
+        val lang = resolveAssistantLang(clean, currentState.prefs.language.isUrdu)
+        val placeholderId = System.currentTimeMillis()
+        val placeholder = AssistantMessage(
+            id = placeholderId,
+            isUser = false,
+            title = "Gemini AI Advisor",
+            text = "...",
+            profileBadge = "Personal Finance",
+            responseLanguage = lang,
+            isCloudAi = true,
+        )
+        assistantMessagesFlow.update { it + placeholder }
+        try {
+            val historyBefore = assistantMessagesFlow.value.filter { it.id != placeholderId }
+            val finalText = BatvioGeminiAdvisor.streamAdvice(
+                userQuery = clean,
+                snapshot = snapshot,
+                recentMessages = historyBefore,
+                lang = lang,
+                onChunk = { accumulated ->
+                    assistantMessagesFlow.update { list ->
+                        list.map { if (it.id == placeholderId) it.copy(text = accumulated) else it }
+                    }
+                }
+            )
+            val resolved = if (finalText.isBlank()) {
+                "Gemini AI se koi jawab wapis nahi aaya. Dobara koshish karein."
+            } else finalText
+            val updated = assistantMessagesFlow.value.map {
+                if (it.id == placeholderId) it.copy(text = resolved) else it
+            }
+            assistantMessagesFlow.value = updated
+            withContext(Dispatchers.IO) {
+                BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
+                BatvioAssistantHistoryStore.saveContext(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, assistantContext)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            val updated = assistantMessagesFlow.value.map {
+                if (it.id == placeholderId) it.copy(
+                    title = "Gemini AI Timeout",
+                    text = "Gemini AI request timeout ho gayi. Internet check karein ya dobara try karein.",
+                    noDataFound = true,
+                ) else it
+            }
+            assistantMessagesFlow.value = updated
+        } catch (e: Exception) {
+            val errDetail = e.message?.take(180)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            val updated = assistantMessagesFlow.value.map {
+                if (it.id == placeholderId) it.copy(
+                    title = "Gemini AI Error",
+                    text = "Gemini AI se connect nahi ho saka: $errDetail",
+                    noDataFound = true,
+                ) else it
+            }
+            assistantMessagesFlow.value = updated
+        }
+    }
+
+    fun toggleBookmark(messageId: Long) {
+        val updated = assistantMessagesFlow.value.map { msg ->
+            if (msg.id == messageId) msg.copy(isBookmarked = !msg.isBookmarked) else msg
+        }
+        assistantMessagesFlow.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
+        }
+    }
+
+    fun confirmPendingAction(messageId: Long) {
+        val target = assistantMessagesFlow.value.firstOrNull { it.id == messageId } ?: return
+        val action = target.pendingAction ?: return
+        if (target.actionStatus != AssistantActionStatus.PENDING) return
+        when (action) {
+            is AssistantPendingAction.AddTransaction -> {
+                val txType = if (action.typeName.equals("INCOME", ignoreCase = true)) {
+                    TransactionType.INCOME
+                } else {
+                    TransactionType.EXPENSE
+                }
+                saveTransaction(
+                    existing = null,
+                    type = txType,
+                    amountMinor = action.amountMinor,
+                    accountId = action.accountId,
+                    toAccountId = null,
+                    categoryId = action.categoryId,
+                    memberId = null,
+                    note = action.note,
+                    timestamp = System.currentTimeMillis(),
+                    transferFeeMinor = 0L,
+                    splits = emptyList(),
+                    receiptUri = null,
+                )
+                showMessage("Entry saved via Assistant ✓")
+            }
+            is AssistantPendingAction.SetBudget -> {
+                saveBudget(
+                    scope = if (action.isOverall) BudgetScope.OVERALL else BudgetScope.CATEGORY,
+                    targetId = action.targetId,
+                    limitMinor = action.limitMinor,
+                )
+                showMessage("Budget updated via Assistant ✓")
+            }
+            is AssistantPendingAction.AddBillReminder -> {
+                addBill(
+                    title = action.title,
+                    billType = action.billType,
+                    amountMinor = action.amountMinor,
+                    dueDateMillis = action.dueDateMillis,
+                    reminder = true,
+                )
+                showMessage("Bill reminder saved via Assistant ✓")
+            }
+        }
+        val updated = assistantMessagesFlow.value.map {
+            if (it.id == messageId) it.copy(actionStatus = AssistantActionStatus.CONFIRMED) else it
+        }
+        assistantMessagesFlow.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
+        }
+    }
+
+    fun cancelPendingAction(messageId: Long) {
+        val updated = assistantMessagesFlow.value.map {
+            if (it.id == messageId && it.actionStatus == AssistantActionStatus.PENDING) {
+                it.copy(actionStatus = AssistantActionStatus.CANCELLED)
+            } else it
+        }
+        assistantMessagesFlow.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
+        }
+        showMessage("Action cancelled — nothing saved.")
+    }
+
     fun clearAssistantConversation() {
+        geminiStreamJob?.cancel()
         assistantMessagesFlow.value = emptyList()
         assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.clear(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY)
+        }
     }
 
     fun setCurrency(code: String) {

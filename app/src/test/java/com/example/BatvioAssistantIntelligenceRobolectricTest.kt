@@ -1,11 +1,16 @@
 package com.example
 
+import com.example.assistant.AssistantActionStatus
 import com.example.assistant.AssistantBusinessSnapshot
 import com.example.assistant.AssistantConversationContext
 import com.example.assistant.AssistantLanguage
 import com.example.assistant.AssistantLedgerSnapshot
+import com.example.assistant.AssistantPendingAction
 import com.example.assistant.AssistantProfileType
+import com.example.assistant.BatvioAssistantHistoryStore
 import com.example.assistant.BatvioSmartAssistantEngine
+import com.example.assistant.ParsedAssistantQuery
+import com.example.assistant.SmartQueryParser
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessAccountType
 import com.example.business.db.BusinessCategoryEntity
@@ -22,11 +27,13 @@ import com.example.business.repo.SupplierSummary
 import com.example.data.db.AccountEntity
 import com.example.data.db.AccountScope
 import com.example.data.db.AccountType
+import com.example.data.db.BillEntity
 import com.example.data.db.BudgetEntity
 import com.example.data.db.BudgetScope
 import com.example.data.db.CategoryEntity
 import com.example.data.db.CategoryType
 import com.example.data.db.FamilyMemberEntity
+import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionType
 import com.example.util.DateFormatUtil
@@ -37,6 +44,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.Calendar
 
@@ -285,5 +293,300 @@ class BatvioAssistantIntelligenceRobolectricTest {
         assertTrue(r.message.text.contains("1"))
         assertTrue(r.message.summaryLines.any { it.label.contains("Attached Receipts") && it.valueText.contains("1 / 1") })
         assertTrue(r.message.profileBadge.contains("Alpha Mart"))
+    }
+
+    @Test
+    fun `reason keyword subtypes match single, phrase, multi-keyword, typo, cross-category, and follow-ups`() {
+        val base = buildPersonalSnapshot()
+        val now = base.nowMillis
+        val calPrev = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            add(java.util.Calendar.MONTH, -1)
+        }
+        val prevMonthTs = calPrev.timeInMillis
+
+        val extraCategories = base.categories + CategoryEntity(id = 99L, name = "Office", nameUrdu = "دفتر", type = CategoryType.EXPENSE)
+        val extraTxs = base.transactions + listOf(
+            TransactionEntity(id = 101L, type = TransactionType.EXPENSE, amountMinor = 15_000L, accountId = 1L, categoryId = 10L, note = "Evening chai biscuit", timestamp = now),
+            TransactionEntity(id = 102L, type = TransactionType.EXPENSE, amountMinor = 25_000L, accountId = 1L, categoryId = 99L, note = "Office chai", timestamp = now),
+            TransactionEntity(id = 103L, type = TransactionType.EXPENSE, amountMinor = 20_000L, accountId = 1L, categoryId = 10L, note = "Chai with friends", timestamp = prevMonthTs),
+            TransactionEntity(id = 104L, type = TransactionType.EXPENSE, amountMinor = 120_000L, accountId = 1L, categoryId = 11L, note = "Bike petrol pump", timestamp = now),
+            TransactionEntity(id = 105L, type = TransactionType.EXPENSE, amountMinor = 60_000L, accountId = 1L, categoryId = 10L, note = "Chicken biryani", timestamp = now),
+            TransactionEntity(id = 106L, type = TransactionType.EXPENSE, amountMinor = 90_000L, accountId = 1L, categoryId = 10L, note = "Cheese pizza", timestamp = now),
+        )
+        val snap = base.copy(categories = extraCategories, transactions = extraTxs)
+
+        // Single keyword with date range + cross-category breakdown + auto previous-month note
+        val chai = BatvioSmartAssistantEngine.answerWithContext("Is month chai pe kitna kharch hua?", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(chai.message.title.contains("Chai"))
+        assertTrue(chai.message.summaryLines.any { it.valueText.contains("400") }) // 150 + 250 = 400
+        assertTrue(chai.message.text.contains("Food"))
+        assertTrue(chai.message.text.contains("Office"))
+        assertTrue(chai.message.text.contains("200")) // last month chai comparison!
+        assertEquals(2, chai.message.chartBars.size)
+        assertEquals("keyword_summary", chai.updatedContext.lastIntentKey)
+
+        // Follow-up detail expand on keyword
+        val chaiDetail = BatvioSmartAssistantEngine.answerWithContext("detail se batao", snap, isUrdu = true, chai.updatedContext)
+        assertTrue(chaiDetail.message.title.contains("Chai"))
+        assertEquals(2, chaiDetail.message.relatedTransactions.size)
+
+        // Follow-up compare with last month on keyword
+        val chaiCompare = BatvioSmartAssistantEngine.answerWithContext("pichle month compare karo", snap, isUrdu = true, chai.updatedContext)
+        assertTrue(chaiCompare.message.title.contains("Chai"))
+        assertTrue(chaiCompare.message.summaryLines.any { it.valueText.contains("400") })
+        assertTrue(chaiCompare.message.summaryLines.any { it.valueText.contains("200") })
+
+        // Multi-word phrase inside category ("bike petrol")
+        val bikePetrol = BatvioSmartAssistantEngine.answerWithContext("Is month bike petrol pe kitna kharch hua?", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(bikePetrol.message.summaryLines.any { it.valueText.contains("1,200") })
+
+        // Multi-keyword query ("biryani aur pizza")
+        val multi = BatvioSmartAssistantEngine.answerWithContext("biryani aur pizza ka total batao", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(multi.message.summaryLines.any { it.valueText.contains("1,500") }) // 600 + 900
+
+        // Fuzzy typo tolerance ("biriyani" -> "Chicken biryani")
+        val typo = BatvioSmartAssistantEngine.answerWithContext("biriyani kitni hui?", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(typo.message.summaryLines.any { it.valueText.contains("600") })
+    }
+
+    @Test
+    fun `business keyword search stays isolated from personal transactions`() {
+        val baseBiz = buildBusinessSnapshot()
+        val bizData = baseBiz.businessSnapshot!!
+        val enrichedBiz = baseBiz.copy(
+            businessSnapshot = bizData.copy(
+                ledgerEntries = bizData.ledgerEntries + BusinessLedgerEntryEntity(
+                    id = 55L,
+                    businessId = bizData.businessId,
+                    type = BusinessLedgerType.BUSINESS_EXPENSE,
+                    amountMinor = 350_000L,
+                    accountId = 1L,
+                    categoryId = 1L,
+                    description = "Generator diesel refill",
+                    timestamp = bizData.nowMillis,
+                )
+            )
+        )
+        val res = BatvioSmartAssistantEngine.answerWithContext(
+            "Is month diesel ka kharch batao",
+            enrichedBiz,
+            isUrdu = true,
+            AssistantConversationContext(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = bizData.businessId),
+            activeProfile = AssistantProfileType.BUSINESS,
+        )
+        assertTrue(res.message.title.contains("Diesel"))
+        assertTrue(res.message.summaryLines.any { it.valueText.contains("3,500") })
+        assertTrue(res.message.profileBadge.contains("Alpha Mart"))
+        assertTrue(res.message.chartBars.isNotEmpty())
+    }
+
+    @Test
+    fun `insights forecast and goals bills summary return real calculations and chart bars`() {
+        val base = buildPersonalSnapshot()
+        val now = base.nowMillis
+        val snap = base.copy(
+            goals = listOf(
+                SavingsGoalEntity(id = 1L, name = "Emergency Fund", targetMinor = 10_000_000L, currentMinor = 4_000_000L)
+            ),
+            bills = listOf(
+                BillEntity(id = 1L, title = "Internet WiFi", billType = "INTERNET", amountMinor = 450_000L, dueDateMillis = now + 86_400_000L, isPaid = false)
+            ),
+        )
+
+        val insights = BatvioSmartAssistantEngine.answerWithContext("Is month mera trend aur forecast kya hai?", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(insights.message.title.contains("Forecast"))
+        assertTrue(insights.message.summaryLines.any { it.label.contains("Daily Burn Rate") })
+        assertEquals(3, insights.message.chartBars.size)
+
+        val gb = BatvioSmartAssistantEngine.answerWithContext("Mere goals aur upcoming bills ka status batao", snap, isUrdu = true, AssistantConversationContext())
+        assertTrue(gb.message.text.contains("Emergency Fund"))
+        assertTrue(gb.message.text.contains("Internet WiFi"))
+        assertTrue(gb.message.chartBars.any { it.label == "Emergency Fund" && it.valueText == "40%" })
+
+        // Savings target forecast with positive surplus
+        val targetSnap = snap.copy(
+            transactions = snap.transactions + TransactionEntity(id = 900L, type = TransactionType.INCOME, amountMinor = 2_000_000L, accountId = 1L, note = "Bonus", timestamp = now)
+        )
+        val targetReply = BatvioSmartAssistantEngine.answerWithContext("50k kab save honge?", targetSnap, isUrdu = true, AssistantConversationContext())
+        assertTrue(targetReply.message.title.contains("Target Forecast"))
+        assertTrue(targetReply.message.summaryLines.any { it.label.contains("Estimated Time") })
+    }
+
+    @Test
+    fun `assistant history store persists messages per profile and clears cleanly`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        BatvioAssistantHistoryStore.clear(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY)
+        BatvioAssistantHistoryStore.clear(ctx, BatvioAssistantHistoryStore.businessKey(7L))
+
+        val personal = buildPersonalSnapshot()
+        val reply = BatvioSmartAssistantEngine.answerWithContext("Is month mere total expenses kitne hain?", personal, isUrdu = true, AssistantConversationContext()).message
+        BatvioAssistantHistoryStore.save(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY, listOf(reply))
+
+        val loadedPersonal = BatvioAssistantHistoryStore.load(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY)
+        val loadedBiz = BatvioAssistantHistoryStore.load(ctx, BatvioAssistantHistoryStore.businessKey(7L))
+
+        assertEquals(1, loadedPersonal.size)
+        assertEquals(reply.title, loadedPersonal.first().title)
+        assertEquals(reply.chartBars.size, loadedPersonal.first().chartBars.size)
+        assertTrue(loadedBiz.isEmpty())
+
+        BatvioAssistantHistoryStore.clear(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY)
+        assertTrue(BatvioAssistantHistoryStore.load(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY).isEmpty())
+    }
+
+    @Test
+    fun `deep multi period multi account multi category query filters strictly`() {
+        val snap = buildPersonalSnapshot()
+        val parsed = SmartQueryParser.parse(
+            "pichle 3 mahine mein sirf Cash account se Food aur Transport ka total",
+            snap,
+            isUrduPreferred = true,
+        )
+        assertTrue("Expected DeepFilterSummary, got $parsed", parsed is ParsedAssistantQuery.DeepFilterSummary)
+
+        val res = BatvioSmartAssistantEngine.answerWithContext(
+            "pichle 3 mahine mein sirf Cash account se Food aur Transport ka total",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        // Cash Food = 5,000 + 3,000 + 14,000 = 22,000 (excludes Bank Transport 5,000!)
+        assertTrue(res.message.summaryLines.any { it.valueText.contains("22,000") })
+        assertTrue(res.message.chartBars.isNotEmpty())
+        assertTrue(res.message.title.contains("Filtered", ignoreCase = true) || res.message.title.contains("Deep", ignoreCase = true))
+
+        // Ensure existing balance query is NOT hijacked by deep filter
+        val balParsed = SmartQueryParser.parse(
+            "Mere cash aur bank account mein kitne paise hain?",
+            snap,
+            isUrduPreferred = true,
+        )
+        assertTrue("Balance query should remain AccountBalance, got $balParsed", balParsed is ParsedAssistantQuery.AccountBalance)
+    }
+
+    @Test
+    fun `actionable commands produce pending confirmation cards and never trigger on questions`() {
+        val snap = buildPersonalSnapshot()
+
+        val txRes = BatvioSmartAssistantEngine.answerWithContext(
+            "500 rupay food add kar do",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        val txAction = txRes.message.pendingAction as? AssistantPendingAction.AddTransaction
+        assertNotNull("Expected AddTransaction pending action, got ${txRes.message.title}", txAction)
+        assertEquals(500_00L, txAction!!.amountMinor)
+        assertEquals("EXPENSE", txAction.typeName)
+        assertEquals(AssistantActionStatus.PENDING, txRes.message.actionStatus)
+
+        val budRes = BatvioSmartAssistantEngine.answerWithContext(
+            "monthly budget 40000 set kar do",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        val budAction = budRes.message.pendingAction as? AssistantPendingAction.SetBudget
+        assertNotNull("Expected SetBudget pending action, got ${budRes.message.title}", budAction)
+        assertEquals(40_000_00L, budAction!!.limitMinor)
+        assertTrue(budAction.isOverall)
+
+        val billRes = BatvioSmartAssistantEngine.answerWithContext(
+            "wifi bill reminder 3500 add kar do",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        val billAction = billRes.message.pendingAction as? AssistantPendingAction.AddBillReminder
+        assertNotNull("Expected AddBillReminder pending action, got ${billRes.message.title}", billAction)
+        assertEquals(3_500_00L, billAction!!.amountMinor)
+
+        // Question safety guard: MUST NOT create a write action
+        val qRes = BatvioSmartAssistantEngine.answerWithContext(
+            "kitna food add hua?",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        assertTrue("Question must never return pendingAction", qRes.message.pendingAction == null)
+    }
+
+    @Test
+    fun `open ended advisor question offers Gemini AI escalation`() {
+        val snap = buildPersonalSnapshot()
+        val query = "budget tight hai, agle 2 mahine kya cut karoon?"
+        val parsed = SmartQueryParser.parse(query, snap, isUrduPreferred = true)
+        assertTrue("Expected OpenEndedAdvisor, got $parsed", parsed is ParsedAssistantQuery.OpenEndedAdvisor)
+
+        val res = BatvioSmartAssistantEngine.answerWithContext(
+            query,
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        )
+        assertNotNull(res.message.offerCloudAiPrompt)
+        assertTrue(res.message.offerCloudAiPrompt!!.contains("budget tight", ignoreCase = true))
+    }
+
+    @Test
+    fun `history store persists bookmarks cloud flag pending action and conversation context`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        BatvioAssistantHistoryStore.clear(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY)
+
+        val snap = buildPersonalSnapshot()
+        val cmdMsg = BatvioSmartAssistantEngine.answerWithContext(
+            "500 rupay food add kar do",
+            snap,
+            isUrdu = true,
+            AssistantConversationContext(),
+        ).message.copy(
+            isBookmarked = true,
+            isCloudAi = true,
+            offerCloudAiPrompt = "suggest savings",
+            actionStatus = AssistantActionStatus.CONFIRMED,
+        )
+
+        val savedCtx = AssistantConversationContext(
+            lastProfile = AssistantProfileType.PERSONAL,
+            lastIntentKey = "category",
+            lastCategoryId = 10L,
+            lastCategoryName = "Food",
+            lastKeywords = listOf("chai"),
+            lastKeywordLabel = "chai",
+            lastLanguage = AssistantLanguage.ROMAN_URDU,
+            turnCount = 4,
+        )
+
+        BatvioAssistantHistoryStore.save(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY, listOf(cmdMsg))
+        BatvioAssistantHistoryStore.saveContext(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY, savedCtx)
+
+        val loadedMsg = BatvioAssistantHistoryStore.load(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY).single()
+        assertTrue(loadedMsg.isBookmarked)
+        assertTrue(loadedMsg.isCloudAi)
+        assertEquals("suggest savings", loadedMsg.offerCloudAiPrompt)
+        assertEquals(AssistantActionStatus.CONFIRMED, loadedMsg.actionStatus)
+        assertTrue(loadedMsg.pendingAction is AssistantPendingAction.AddTransaction)
+
+        val loadedCtx = BatvioAssistantHistoryStore.loadContext(
+            ctx,
+            BatvioAssistantHistoryStore.PERSONAL_KEY,
+            AssistantProfileType.PERSONAL,
+        )
+        assertEquals("category", loadedCtx.lastIntentKey)
+        assertEquals(10L, loadedCtx.lastCategoryId)
+        assertEquals("Food", loadedCtx.lastCategoryName)
+        assertEquals(listOf("chai"), loadedCtx.lastKeywords)
+        assertEquals(4, loadedCtx.turnCount)
+
+        BatvioAssistantHistoryStore.clear(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY)
+        assertTrue(BatvioAssistantHistoryStore.load(ctx, BatvioAssistantHistoryStore.PERSONAL_KEY).isEmpty())
+        val clearedCtx = BatvioAssistantHistoryStore.loadContext(
+            ctx,
+            BatvioAssistantHistoryStore.PERSONAL_KEY,
+            AssistantProfileType.PERSONAL,
+        )
+        assertEquals(0, clearedCtx.turnCount)
+        assertFalse(clearedCtx.lastCategoryName == "Food")
     }
 }

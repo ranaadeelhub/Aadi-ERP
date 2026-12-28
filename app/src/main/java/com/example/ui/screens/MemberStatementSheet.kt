@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -420,7 +420,7 @@ fun MemberStatementDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Icon(
-                                            Icons.Filled.ReceiptLong,
+                                            Icons.AutoMirrored.Filled.ReceiptLong,
                                             contentDescription = strings.pdfReceipt,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.height(16.dp)

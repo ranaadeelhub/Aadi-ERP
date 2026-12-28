@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,9 +34,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Palette
@@ -71,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
+import com.example.diagnostics.BatvioCrashLogger
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.membership.MembershipStatus
@@ -747,6 +754,93 @@ fun SettingsScreen(
                                 else -> strings.updater.checkForUpdates
                             }
                             Text(label)
+                        }
+                    }
+                }
+            }
+
+            // Offline Crash Diagnostics (no financial data, no cloud upload)
+            item {
+                var crashReport by remember { mutableStateOf(BatvioCrashLogger.readLastCrash(context)) }
+                var copiedNotice by remember { mutableStateOf(false) }
+                GlassCard(cornerRadius = 22.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.BugReport, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = if (isUrdu) "ایپ ڈائیگنوسٹکس (آف لائن)" else "App Diagnostics (Offline)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Text(
+                            text = if (isUrdu) {
+                                "ورژن ${BuildConfig.VERSION_NAME} • اینڈرائیڈ API ${Build.VERSION.SDK_INT} (${Build.MODEL})"
+                            } else {
+                                "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • Android API ${Build.VERSION.SDK_INT} (${Build.MODEL})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (crashReport == null) {
+                            Text(
+                                text = if (isUrdu) {
+                                    "کوئی کریش ریکارڈ نہیں ملا۔ صرف تکنیکی ایرر محفوظ ہوتے ہیں، مالی ڈیٹا نہیں۔"
+                                } else {
+                                    "No crashes recorded. Only technical error logs are stored locally — never financial data."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("settings_diagnostics_status"),
+                            )
+                        } else {
+                            Text(
+                                text = if (isUrdu) {
+                                    "آخری کریش رپورٹ محفوظ ہے۔ سپورٹ کو بھیجنے کے لیے کاپی کریں۔"
+                                } else {
+                                    "A recent crash report was captured locally. Copy it to share with support."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.testTag("settings_diagnostics_status"),
+                            )
+                            if (copiedNotice) {
+                                Text(
+                                    text = if (isUrdu) "رپورٹ کاپی ہو گئی۔" else "Crash report copied to clipboard.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("BATVIO Crash Report", crashReport))
+                                        copiedNotice = true
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_copy_crash_button"),
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isUrdu) "رپورٹ کاپی" else "Copy Report", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        BatvioCrashLogger.clearLastCrash(context)
+                                        crashReport = null
+                                        copiedNotice = false
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_clear_crash_button"),
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isUrdu) "صاف کریں" else "Clear", maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }

@@ -91,6 +91,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.assistant.configureAppCheck
 import com.example.business.db.BusinessProfileEntity
 import com.example.business.ui.BusinessViewModel
 import com.example.business.ui.screens.BusinessShell
@@ -145,6 +146,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
@@ -336,6 +338,7 @@ private fun MainShell(
     val context = LocalContext.current
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
+    val useCloudAi by viewModel.useCloudAi.collectAsStateWithLifecycle()
     val membershipState by membershipViewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
@@ -586,6 +589,12 @@ private fun MainShell(
                             isProcessing = isAssistantProcessing,
                             profileBadge = "Personal Finance",
                             isBusinessMode = false,
+                            useCloudAi = useCloudAi,
+                            onToggleCloudAi = viewModel::toggleCloudAiMode,
+                            onAskGemini = viewModel::askGeminiCloud,
+                            onToggleBookmark = viewModel::toggleBookmark,
+                            onConfirmAction = viewModel::confirmPendingAction,
+                            onCancelAction = viewModel::cancelPendingAction,
                         )
                     } else if (showTransactionsScreen) {
                         TransactionsScreen(

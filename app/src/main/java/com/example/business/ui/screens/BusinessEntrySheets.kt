@@ -202,7 +202,7 @@ fun SaleEntrySheet(
 
     SheetDialogShell(
         title = if (isEditing) {
-            if (isUrdu) "فروخت ترمیم • ${editingSale!!.invoiceNumber}" else "Edit Sale • ${editingSale!!.invoiceNumber}"
+            if (isUrdu) "فروخت ترمیم • ${editingSale.invoiceNumber}" else "Edit Sale • ${editingSale.invoiceNumber}"
         } else {
             bStr.newSale
         },
@@ -698,7 +698,7 @@ fun PurchaseEntrySheet(
 
     SheetDialogShell(
         title = if (isEditing) {
-            if (isUrdu) "خریداری ترمیم • ${editingPurchase!!.invoiceNumber}" else "Edit Purchase • ${editingPurchase!!.invoiceNumber}"
+            if (isUrdu) "خریداری ترمیم • ${editingPurchase.invoiceNumber}" else "Edit Purchase • ${editingPurchase.invoiceNumber}"
         } else {
             bStr.newPurchase
         },

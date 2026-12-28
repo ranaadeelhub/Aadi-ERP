@@ -12,7 +12,9 @@ import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Calendar
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ceil
 
 /**
  * 100% offline, read-only, context-aware financial assistant engine for BATVIO.
@@ -152,6 +154,101 @@ object BatvioSmartAssistantEngine {
                 badge = badge,
                 context = context,
             )
+
+            is ParsedAssistantQuery.KeywordSummary -> buildKeywordSummary(
+                keywords = parsed.keywords,
+                displayLabel = parsed.displayLabel,
+                range = parsed.range,
+                focus = parsed.focus,
+                detailed = parsed.detailed,
+                snapshot = snapshot,
+                activeTxs = activeTxs,
+                accountMap = accountMap,
+                categoryMap = categoryMap,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.FinancialInsights -> buildFinancialInsights(
+                range = parsed.range ?: SmartQueryParser.monthRange(snapshot.nowMillis, 0),
+                snapshot = snapshot,
+                activeTxs = activeTxs,
+                accountMap = accountMap,
+                categoryMap = categoryMap,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.GoalsAndBillsSummary -> buildGoalsAndBillsSummary(
+                focusBillsOnly = parsed.focusBillsOnly,
+                focusGoalsOnly = parsed.focusGoalsOnly,
+                targetAmountMinor = parsed.targetAmountMinor,
+                snapshot = snapshot,
+                activeTxs = activeTxs,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.DeepFilterSummary -> buildDeepFilterSummary(
+                parsed = parsed,
+                snapshot = snapshot,
+                activeTxs = activeTxs,
+                accountMap = accountMap,
+                categoryMap = categoryMap,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.ActionAddTransaction -> buildAddTransactionPreview(
+                parsed = parsed,
+                snapshot = snapshot,
+                accountMap = accountMap,
+                categoryMap = categoryMap,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.ActionSetBudget -> buildSetBudgetPreview(
+                parsed = parsed,
+                snapshot = snapshot,
+                categoryMap = categoryMap,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.ActionAddBillReminder -> buildAddBillPreview(
+                parsed = parsed,
+                snapshot = snapshot,
+                lang = lang,
+                badge = badge,
+                context = context,
+            )
+
+            is ParsedAssistantQuery.OpenEndedAdvisor -> {
+                val insights = buildFinancialInsights(
+                    range = SmartQueryParser.monthRange(snapshot.nowMillis, 0),
+                    snapshot = snapshot,
+                    activeTxs = activeTxs,
+                    accountMap = accountMap,
+                    categoryMap = categoryMap,
+                    lang = lang,
+                    badge = badge,
+                    context = context,
+                )
+                insights.copy(
+                    message = insights.message.copy(
+                        title = "Smart Advisor • Offline Summary",
+                        text = insights.message.text + "\n\nDeep personalized advice ke liye neeche \"Ask Gemini AI\" tap karein (ya upar Gemini AI mode ON karein).",
+                        offerCloudAiPrompt = parsed.rawQuery,
+                    )
+                )
+            }
 
             is ParsedAssistantQuery.FamilyMembersOverview -> buildFamilyMembersOverview(
                 range = parsed.range ?: SmartQueryParser.monthRange(snapshot.nowMillis, 0),
@@ -603,6 +700,12 @@ object BatvioSmartAssistantEngine {
             }
         }
 
+        val bars = grouped.take(5).map { (_, name, list) ->
+            val sum = list.sumOf { it.amountMinor }
+            val frac = if (topAmt > 0L) (sum.toFloat() / topAmt.toFloat()).coerceIn(0f, 1f) else 0f
+            AssistantChartBar(label = name, valueText = MoneyFormat.format(sum, cur), fraction = frac, tone = AssistantTone.EXPENSE)
+        }
+
         return AssistantTurnResult(
             message = AssistantMessage(
                 id = nextId.incrementAndGet(),
@@ -610,6 +713,7 @@ object BatvioSmartAssistantEngine {
                 title = "$lbl Expense Breakdown",
                 text = text,
                 summaryLines = lines,
+                chartBars = bars,
                 relatedTransactions = toRelated(expenseTxs.take(if (detailed) 15 else 8), accountMap, categoryMap, defaultCurrency, lang),
                 followUpSuggestions = listOf("Uski detail batao", "Ab pichle month se compare karo", "Aur income?"),
                 showViewAllAction = true,
@@ -681,6 +785,11 @@ object BatvioSmartAssistantEngine {
         } else {
             "$lbl sab se zyada kharch ${top.second} category mein hua hai: ${MoneyFormat.format(topAmt, cur)} (total ${MoneyFormat.format(totalExp, cur)} ka $pct%, ${top.third.size} entries).\n\nAgar aap chahein to \"uski detail batao\" likhein, main ${top.second} ki sari transactions aur dates dikha dunga."
         }
+        val bars = grouped.take(5).map { (_, name, list) ->
+            val sum = list.sumOf { it.amountMinor }
+            val frac = if (topAmt > 0L) (sum.toFloat() / topAmt.toFloat()).coerceIn(0f, 1f) else 0f
+            AssistantChartBar(label = name, valueText = MoneyFormat.format(sum, cur), fraction = frac, tone = AssistantTone.EXPENSE)
+        }
         return AssistantTurnResult(
             message = AssistantMessage(
                 id = nextId.incrementAndGet(),
@@ -688,6 +797,7 @@ object BatvioSmartAssistantEngine {
                 title = "Top Expense • ${top.second}",
                 text = text,
                 summaryLines = lines,
+                chartBars = bars,
                 relatedTransactions = toRelated(top.third.sortedByDescending { it.timestamp }.take(5), accountMap, categoryMap, defaultCurrency, lang),
                 followUpSuggestions = listOf("Uski detail batao", "Is report ko aur detail se samjhao", "Ab pichle month se compare karo"),
                 showViewAllAction = true,
@@ -838,6 +948,32 @@ object BatvioSmartAssistantEngine {
             narrative.append("\n\nAlert: Aap apne monthly budget se ${MoneyFormat.format(-remaining, cur)} upar ja chuke hain.")
         }
 
+        val budgetBars = buildList {
+            val usedFrac = if (totalLimit > 0L) (effectiveSpent.toFloat() / totalLimit.toFloat()).coerceIn(0f, 1f) else 0f
+            add(
+                AssistantChartBar(
+                    label = "Overall Budget Used",
+                    valueText = "$pct%",
+                    fraction = usedFrac,
+                    tone = if (remaining >= 0L) AssistantTone.INCOME else AssistantTone.EXPENSE,
+                )
+            )
+            catBudgets.take(4).forEach { b ->
+                val catName = b.targetId?.let { categoryMap[it]?.name } ?: "Category"
+                val spent = monthExpenses.filter { it.categoryId == b.targetId }.sumOf { it.amountMinor }
+                val frac = if (b.limitMinor > 0L) (spent.toFloat() / b.limitMinor.toFloat()).coerceIn(0f, 1f) else 0f
+                val over = spent > b.limitMinor
+                add(
+                    AssistantChartBar(
+                        label = catName,
+                        valueText = "${MoneyFormat.format(spent, cur)} / ${MoneyFormat.format(b.limitMinor, cur)}",
+                        fraction = frac,
+                        tone = if (over) AssistantTone.EXPENSE else AssistantTone.BALANCE,
+                    )
+                )
+            }
+        }
+
         return AssistantTurnResult(
             message = AssistantMessage(
                 id = nextId.incrementAndGet(),
@@ -845,6 +981,7 @@ object BatvioSmartAssistantEngine {
                 title = "Monthly Budget • $monthKey",
                 text = narrative.toString(),
                 summaryLines = lines,
+                chartBars = budgetBars,
                 followUpSuggestions = listOf("Is month mere total expenses kitne hain?", "Sab se zyada kis cheez par hua?", "Ab pichle month se compare karo"),
                 profileBadge = badge,
                 responseLanguage = lang,
@@ -870,6 +1007,36 @@ object BatvioSmartAssistantEngine {
         context: AssistantConversationContext,
     ): AssistantTurnResult {
         return when (context.lastIntentKey) {
+            "keyword_summary" -> {
+                if (context.lastKeywords.isNotEmpty()) {
+                    buildKeywordSummary(
+                        keywords = context.lastKeywords,
+                        displayLabel = context.lastKeywordLabel ?: context.lastKeywords.joinToString(", "),
+                        range = context.lastRange,
+                        focus = context.lastFocus,
+                        detailed = true,
+                        snapshot = snapshot,
+                        activeTxs = activeTxs,
+                        accountMap = accountMap,
+                        categoryMap = categoryMap,
+                        lang = lang,
+                        badge = badge,
+                        context = context,
+                    )
+                } else {
+                    buildExpenseBreakdown(
+                        range = context.lastRange ?: SmartQueryParser.monthRange(snapshot.nowMillis, 0),
+                        detailed = true,
+                        activeTxs = activeTxs,
+                        accountMap = accountMap,
+                        categoryMap = categoryMap,
+                        defaultCurrency = snapshot.defaultCurrencyCode,
+                        lang = lang,
+                        badge = badge,
+                        context = context,
+                    )
+                }
+            }
             "comparison" -> buildComparisonAnswer(
                 cur = context.lastRange ?: SmartQueryParser.monthRange(snapshot.nowMillis, 0),
                 prev = context.lastPreviousRange ?: SmartQueryParser.monthRange(snapshot.nowMillis, -1),
@@ -1425,14 +1592,29 @@ object BatvioSmartAssistantEngine {
         badge: String,
         context: AssistantConversationContext,
     ): AssistantTurnResult {
+        // If previous turn was a keyword/reason search, compare THAT keyword across periods!
+        val activeKeywords = if (context.lastIntentKey == "keyword_summary") context.lastKeywords else emptyList()
+        val scopedActiveTxs = if (activeKeywords.isNotEmpty()) {
+            activeTxs.filter { tx ->
+                val text = "${tx.note} ${tx.reference}"
+                activeKeywords.any { kw -> SmartQueryParser.matchesReasonKeyword(text, kw) }
+            }
+        } else {
+            activeTxs
+        }
+        val kwPrefix = if (activeKeywords.isNotEmpty()) {
+            "${context.lastKeywordLabel ?: activeKeywords.joinToString(", ")} • "
+        } else ""
+
         val targetType = if (focus == AssistantQueryFocus.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
-        val curTxs = activeTxs.filter { it.type == targetType && it.timestamp in cur.startMillis..cur.endMillis }
-        val prevTxs = activeTxs.filter { it.type == targetType && it.timestamp in prev.startMillis..prev.endMillis }
+        val curTxs = scopedActiveTxs.filter { it.type == targetType && it.timestamp in cur.startMillis..cur.endMillis }
+        val prevTxs = scopedActiveTxs.filter { it.type == targetType && it.timestamp in prev.startMillis..prev.endMillis }
 
         val currencies = (curTxs + prevTxs).map { currencyOf(it, accountMap, defaultCurrency) }.distinct()
             .ifEmpty { listOf(defaultCurrency) }
 
         val lines = mutableListOf<AssistantSummaryLine>()
+        val chartBars = mutableListOf<AssistantChartBar>()
         val explanation = StringBuilder()
         val curLbl = labelFor(cur, lang)
         val prevLbl = labelFor(prev, lang)
@@ -1444,6 +1626,11 @@ object BatvioSmartAssistantEngine {
             val prefix = if (currencies.size > 1) "[$c] " else ""
             lines.add(AssistantSummaryLine("$prefix$curLbl", MoneyFormat.format(curVal, c), if (targetType == TransactionType.INCOME) AssistantTone.INCOME else AssistantTone.EXPENSE))
             lines.add(AssistantSummaryLine("$prefix$prevLbl", MoneyFormat.format(prevVal, c), AssistantTone.NEUTRAL))
+            val maxVal = maxOf(curVal, prevVal, 1L)
+            if (curVal > 0L || prevVal > 0L) {
+                chartBars.add(AssistantChartBar("$prefix$curLbl", MoneyFormat.format(curVal, c), curVal.toFloat() / maxVal.toFloat(), if (targetType == TransactionType.INCOME) AssistantTone.INCOME else AssistantTone.EXPENSE))
+                chartBars.add(AssistantChartBar("$prefix$prevLbl", MoneyFormat.format(prevVal, c), prevVal.toFloat() / maxVal.toFloat(), AssistantTone.NEUTRAL))
+            }
             val pctText = if (prevVal > 0L) {
                 val pct = BigDecimal(diff).multiply(BigDecimal(100))
                     .divide(BigDecimal(prevVal), 1, RoundingMode.HALF_UP)
@@ -1458,7 +1645,7 @@ object BatvioSmartAssistantEngine {
             )
             if (currencies.size == 1 && lang != AssistantLanguage.URDU_SCRIPT) {
                 val kind = if (targetType == TransactionType.INCOME) "income" else "expenses"
-                explanation.append("$prevLbl ke muqable mein $curLbl $kind ")
+                explanation.append("$kwPrefix$prevLbl ke muqable mein $curLbl $kind ")
                 explanation.append(
                     when {
                         diff > 0L -> "${MoneyFormat.format(diff, c)}$pctText zyada hain."
@@ -1483,15 +1670,16 @@ object BatvioSmartAssistantEngine {
         }
 
         val kindUr = if (targetType == TransactionType.INCOME) "آمدنی" else "خرچ"
-        val finalText = if (lang == AssistantLanguage.URDU_SCRIPT) "$kindUr کا اصل موازنہ:" else explanation.toString().ifBlank { "Direct comparison of saved records:" }
+        val finalText = if (lang == AssistantLanguage.URDU_SCRIPT) "$kwPrefix$kindUr کا اصل موازنہ:" else explanation.toString().ifBlank { "Direct comparison of saved records:" }
 
         return AssistantTurnResult(
             message = AssistantMessage(
                 id = nextId.incrementAndGet(),
                 isUser = false,
-                title = if (lang == AssistantLanguage.URDU_SCRIPT) "$prevLbl بمقابلہ $curLbl" else "$curLbl vs $prevLbl",
+                title = if (lang == AssistantLanguage.URDU_SCRIPT) "$kwPrefix$prevLbl بمقابلہ $curLbl" else "$kwPrefix$curLbl vs $prevLbl",
                 text = finalText,
                 summaryLines = lines,
+                chartBars = chartBars,
                 followUpSuggestions = listOf("Aur detail se samjhao", "Sab se zyada kis cheez par hua?", "Dono ka difference batao"),
                 noDataFound = curTxs.isEmpty() && prevTxs.isEmpty(),
                 showViewAllAction = curTxs.isNotEmpty() || prevTxs.isNotEmpty(),
@@ -1589,6 +1777,631 @@ object BatvioSmartAssistantEngine {
                 responseLanguage = lang,
             ),
             updatedContext = context.copy(lastIntentKey = "loans", lastLanguage = lang, turnCount = context.turnCount + 1),
+        )
+    }
+
+    private fun buildKeywordSummary(
+        keywords: List<String>,
+        displayLabel: String,
+        range: AssistantDateRange?,
+        focus: AssistantQueryFocus,
+        detailed: Boolean,
+        snapshot: AssistantLedgerSnapshot,
+        activeTxs: List<TransactionEntity>,
+        accountMap: Map<Long, AccountEntity>,
+        categoryMap: Map<Long, CategoryEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val allMatched = activeTxs.filter { tx ->
+            val haystack = "${tx.note} ${tx.reference}"
+            keywords.any { kw -> SmartQueryParser.matchesReasonKeyword(haystack, kw) }
+        }
+        val scopedByRange = if (range != null) {
+            allMatched.filter { it.timestamp in range.startMillis..range.endMillis }
+        } else {
+            allMatched
+        }
+        val filtered = when (focus) {
+            AssistantQueryFocus.EXPENSE -> scopedByRange.filter { it.type == TransactionType.EXPENSE }
+            AssistantQueryFocus.INCOME -> scopedByRange.filter { it.type == TransactionType.INCOME }
+            else -> scopedByRange.filter { it.type != TransactionType.TRANSFER }
+        }.sortedByDescending { it.timestamp }
+
+        val periodLabel = range?.let { labelFor(it, lang) }
+            ?: if (lang == AssistantLanguage.URDU_SCRIPT) "مکمل ریکارڈ" else "All Time"
+
+        if (filtered.isEmpty()) {
+            val emptyHint = if (range != null && allMatched.isNotEmpty()) {
+                "$periodLabel mein \"$displayLabel\" ki koi entry nahi mili (lekin all-time mein ${allMatched.size} matching entries mojood hain)."
+            } else {
+                "$periodLabel mein \"$displayLabel\" se milti julti koi transaction reason/note entry nahi mili."
+            }
+            return AssistantTurnResult(
+                message = AssistantMessage(
+                    id = nextId.incrementAndGet(),
+                    isUser = false,
+                    title = "Keyword • $displayLabel",
+                    text = emptyHint,
+                    noDataFound = true,
+                    followUpSuggestions = listOf("Is month mere total expenses kitne hain?", "Sab se zyada expense kis category mein hua?"),
+                    profileBadge = badge,
+                    responseLanguage = lang,
+                ),
+                updatedContext = context.copy(
+                    lastProfile = AssistantProfileType.PERSONAL,
+                    lastIntentKey = "keyword_summary",
+                    lastKeywords = keywords,
+                    lastKeywordLabel = displayLabel,
+                    lastRange = range,
+                    lastFocus = focus,
+                    lastLanguage = lang,
+                    turnCount = context.turnCount + 1,
+                ),
+            )
+        }
+
+        val cur = currencyOf(filtered.first(), accountMap, snapshot.defaultCurrencyCode)
+        val totalExp = filtered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor }
+        val totalInc = filtered.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor }
+        val primaryTotal = when {
+            focus == AssistantQueryFocus.INCOME -> totalInc
+            focus == AssistantQueryFocus.EXPENSE -> totalExp
+            totalExp > 0L && totalInc == 0L -> totalExp
+            totalInc > 0L && totalExp == 0L -> totalInc
+            else -> totalExp + totalInc
+        }
+        val avgMinor = if (filtered.isNotEmpty()) primaryTotal / filtered.size else 0L
+
+        val byCategory = filtered.groupBy { it.categoryId }
+            .map { (catId, list) ->
+                val catName = catId?.let { categoryMap[it]?.name } ?: "Uncategorized"
+                Triple(catName, list.size, list.sumOf { it.amountMinor })
+            }
+            .sortedByDescending { it.third }
+
+        val maxCatAmt = byCategory.firstOrNull()?.third ?: 1L
+        val chartBars = byCategory.take(5).map { (catName, _, sum) ->
+            val tone = if (totalInc > totalExp) AssistantTone.INCOME else AssistantTone.EXPENSE
+            AssistantChartBar(
+                label = catName,
+                valueText = MoneyFormat.format(sum, cur),
+                fraction = if (maxCatAmt > 0L) (sum.toFloat() / maxCatAmt.toFloat()).coerceIn(0f, 1f) else 0f,
+                tone = tone,
+            )
+        }
+
+        val lines = mutableListOf<AssistantSummaryLine>()
+        if (totalExp > 0L) lines.add(AssistantSummaryLine("$displayLabel Expense", MoneyFormat.format(totalExp, cur), AssistantTone.EXPENSE))
+        if (totalInc > 0L) lines.add(AssistantSummaryLine("$displayLabel Income", MoneyFormat.format(totalInc, cur), AssistantTone.INCOME))
+        lines.add(AssistantSummaryLine("Matching Entries", "${filtered.size} transactions", AssistantTone.NEUTRAL))
+        lines.add(AssistantSummaryLine("Average Per Entry", MoneyFormat.format(avgMinor, cur), AssistantTone.BALANCE))
+        byCategory.take(5).forEach { (catName, count, sum) ->
+            lines.add(AssistantSummaryLine("Category: $catName ($count tx)", MoneyFormat.format(sum, cur), AssistantTone.NEUTRAL))
+        }
+
+        // Compare with previous month automatically when user asked about current month
+        var prevComparisonNote = ""
+        if (range != null && range.labelRoman.equals("Is Month", ignoreCase = true) ||
+            (range != null && range.labelEn.equals("This Month", ignoreCase = true))
+        ) {
+            val prevRange = SmartQueryParser.monthRange(snapshot.nowMillis, -1)
+            val prevTotal = allMatched.filter {
+                it.timestamp in prevRange.startMillis..prevRange.endMillis &&
+                    (if (totalInc > totalExp) it.type == TransactionType.INCOME else it.type == TransactionType.EXPENSE)
+            }.sumOf { it.amountMinor }
+            if (prevTotal > 0L) {
+                val diff = primaryTotal - prevTotal
+                val pct = BigDecimal(diff).multiply(BigDecimal(100))
+                    .divide(BigDecimal(prevTotal), 1, RoundingMode.HALF_UP)
+                val trendWord = when {
+                    diff > 0L -> "zyada"
+                    diff < 0L -> "kam"
+                    else -> "barabar"
+                }
+                prevComparisonNote = "\nPichle month \"$displayLabel\" ${MoneyFormat.format(prevTotal, cur)} tha (${if (diff > 0) "+" else ""}${pct}% $trendWord)."
+                lines.add(AssistantSummaryLine("Last Month ($displayLabel)", MoneyFormat.format(prevTotal, cur), AssistantTone.NEUTRAL))
+            }
+        }
+
+        val text = buildString {
+            if (lang == AssistantLanguage.ENGLISH) {
+                append("For $periodLabel, transactions matching reason keyword \"$displayLabel\" total ${MoneyFormat.format(primaryTotal, cur)} across ${filtered.size} entries (avg ${MoneyFormat.format(avgMinor, cur)}).")
+                if (byCategory.isNotEmpty()) {
+                    append("\n\nFound under category:")
+                    byCategory.take(5).forEach { (catName, count, sum) ->
+                        append("\n- $catName: ${MoneyFormat.format(sum, cur)} ($count tx)")
+                    }
+                }
+                if (prevComparisonNote.isNotBlank()) append(prevComparisonNote)
+            } else {
+                append("$periodLabel mein \"$displayLabel\" reason keyword ka total ${MoneyFormat.format(primaryTotal, cur)} hai (${filtered.size} entries, average ${MoneyFormat.format(avgMinor, cur)}).")
+                if (byCategory.isNotEmpty()) {
+                    append("\n\nYe entries kin categories ke andar hain:")
+                    byCategory.take(5).forEach { (catName, count, sum) ->
+                        append("\n- $catName: ${MoneyFormat.format(sum, cur)} ($count tx)")
+                    }
+                }
+                if (prevComparisonNote.isNotBlank()) append(prevComparisonNote)
+                if (!detailed && filtered.size > 6) {
+                    append("\n\nSari ${filtered.size} entries dekhne ke liye \"detail se batao\" likhein.")
+                }
+            }
+        }
+
+        val relatedLimit = if (detailed) 20 else 8
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Reason Keyword • $displayLabel ($periodLabel)",
+                text = text,
+                summaryLines = lines,
+                chartBars = chartBars,
+                relatedTransactions = toRelated(filtered.take(relatedLimit), accountMap, categoryMap, snapshot.defaultCurrencyCode, lang),
+                followUpSuggestions = listOf("Detail se batao", "Ab pichle month se compare karo", "Is month mere total expenses kitne hain?"),
+                showViewAllAction = true,
+                note = "Ye calculation category ke andar likhe reason/note keywords se exact match karke ki gayi hai.",
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(
+                lastProfile = AssistantProfileType.PERSONAL,
+                lastIntentKey = "keyword_summary",
+                lastKeywords = keywords,
+                lastKeywordLabel = displayLabel,
+                lastRange = range,
+                lastFocus = if (totalInc > totalExp) AssistantQueryFocus.INCOME else AssistantQueryFocus.EXPENSE,
+                lastLanguage = lang,
+                lastDetailed = detailed,
+                turnCount = context.turnCount + 1,
+            ),
+        )
+    }
+
+    private fun buildFinancialInsights(
+        range: AssistantDateRange,
+        snapshot: AssistantLedgerSnapshot,
+        activeTxs: List<TransactionEntity>,
+        accountMap: Map<Long, AccountEntity>,
+        categoryMap: Map<Long, CategoryEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val prevRange = SmartQueryParser.monthRange(snapshot.nowMillis, -1)
+        val curTxs = activeTxs.filter { it.timestamp in range.startMillis..range.endMillis }
+        val prevTxs = activeTxs.filter { it.timestamp in prevRange.startMillis..prevRange.endMillis }
+        val curExpTxs = curTxs.filter { it.type == TransactionType.EXPENSE }
+        val curInc = curTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor }
+        val curExp = curExpTxs.sumOf { it.amountMinor }
+        val prevExp = prevTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor }
+        val cur = curTxs.firstOrNull()?.let { currencyOf(it, accountMap, snapshot.defaultCurrencyCode) }
+            ?: snapshot.defaultCurrencyCode
+
+        val cal = Calendar.getInstance().apply { timeInMillis = snapshot.nowMillis }
+        val daysElapsed = cal.get(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
+        val totalDaysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(daysElapsed)
+        val dailyBurn = curExp / daysElapsed
+        val projectedExp = dailyBurn * totalDaysInMonth
+        val projectedNet = curInc - projectedExp
+        val savingsRate = if (curInc > 0L) {
+            BigDecimal(curInc - curExp).multiply(BigDecimal(100))
+                .divide(BigDecimal(curInc), 1, RoundingMode.HALF_UP)
+        } else BigDecimal.ZERO
+
+        // Detect top spending spike vs last month by category
+        val curByCat = curExpTxs.groupBy { it.categoryId }.mapValues { (_, l) -> l.sumOf { it.amountMinor } }
+        val prevByCat = prevTxs.filter { it.type == TransactionType.EXPENSE }.groupBy { it.categoryId }.mapValues { (_, l) -> l.sumOf { it.amountMinor } }
+        val spikes = curByCat.map { (catId, curAmt) ->
+            val pAmt = prevByCat[catId] ?: 0L
+            val delta = curAmt - pAmt
+            val pct = if (pAmt > 0L) BigDecimal(delta).multiply(BigDecimal(100)).divide(BigDecimal(pAmt), 0, RoundingMode.HALF_UP).toInt() else 100
+            val name = catId?.let { categoryMap[it]?.name } ?: "Other"
+            Triple(name, delta, pct)
+        }.filter { it.second > 0L }.sortedByDescending { it.second }
+
+        // Top recurring reason keywords this month
+        val topKeywords = curExpTxs
+            .map { it.note.trim() }
+            .filter { it.length >= 3 }
+            .groupingBy { SmartQueryParser.normalize(it) }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(3)
+
+        val lines = mutableListOf(
+            AssistantSummaryLine("Daily Burn Rate", "${MoneyFormat.format(dailyBurn, cur)} / day", AssistantTone.BALANCE),
+            AssistantSummaryLine("Projected Month-End Expense", MoneyFormat.format(projectedExp, cur), if (prevExp > 0 && projectedExp > prevExp) AssistantTone.WARNING else AssistantTone.EXPENSE),
+            AssistantSummaryLine("Savings Rate", "$savingsRate%", if (curInc >= curExp) AssistantTone.INCOME else AssistantTone.EXPENSE),
+            AssistantSummaryLine("Projected Net", (if (projectedNet >= 0) "+" else "") + MoneyFormat.format(projectedNet, cur), if (projectedNet >= 0) AssistantTone.INCOME else AssistantTone.EXPENSE),
+        )
+        spikes.take(2).forEach { (catName, delta, pct) ->
+            lines.add(AssistantSummaryLine("Spike: $catName", "+${MoneyFormat.format(delta, cur)} (+$pct%)", AssistantTone.WARNING))
+        }
+
+        val maxBar = maxOf(curExp, prevExp, projectedExp, 1L)
+        val chartBars = listOf(
+            AssistantChartBar("Current Expense", MoneyFormat.format(curExp, cur), curExp.toFloat() / maxBar.toFloat(), AssistantTone.EXPENSE),
+            AssistantChartBar("Projected Month-End", MoneyFormat.format(projectedExp, cur), projectedExp.toFloat() / maxBar.toFloat(), AssistantTone.WARNING),
+            AssistantChartBar("Last Month Expense", MoneyFormat.format(prevExp, cur), prevExp.toFloat() / maxBar.toFloat(), AssistantTone.NEUTRAL),
+        )
+
+        val text = buildString {
+            append("Aapke actual spending pace ($daysElapsed/$totalDaysInMonth din) ke mutabiq:")
+            append("\n- Daily average kharch: ${MoneyFormat.format(dailyBurn, cur)} / day")
+            append("\n- Month-end estimated kharch: ${MoneyFormat.format(projectedExp, cur)}")
+            if (curInc > 0L) {
+                append("\n- Savings rate: $savingsRate% (Income: ${MoneyFormat.format(curInc, cur)})")
+            }
+            if (spikes.isNotEmpty()) {
+                val topSpike = spikes.first()
+                append("\n\nSab se bara spending jump: ${topSpike.first} (+${MoneyFormat.format(topSpike.second, cur)} vs last month).")
+            }
+            if (topKeywords.isNotEmpty()) {
+                val kwList = topKeywords.joinToString(", ") { (k, cnt) -> "${k.replaceFirstChar { c -> c.uppercaseChar() }} (${cnt}x)" }
+                append("\nZyada repeat hone wale reasons: $kwList.")
+            }
+            if (curExpTxs.isEmpty()) {
+                append("\nAbhi is month koi expense entry nahi hai — entries add karein to forecast aur accurate hoga.")
+            }
+        }
+
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Spending Insights & Forecast",
+                text = text,
+                summaryLines = lines,
+                chartBars = chartBars,
+                followUpSuggestions = listOf("Sab se zyada expense kis category mein hua?", "Mere goals aur upcoming bills ka status batao", "Pichle month aur is month ki income compare karo"),
+                noDataFound = curTxs.isEmpty() && prevTxs.isEmpty(),
+                note = "Forecast aapke current month daily average pace se offline calculate hua hai.",
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(
+                lastProfile = AssistantProfileType.PERSONAL,
+                lastIntentKey = "insights",
+                lastRange = range,
+                lastLanguage = lang,
+                turnCount = context.turnCount + 1,
+            ),
+        )
+    }
+
+    private fun buildGoalsAndBillsSummary(
+        focusBillsOnly: Boolean,
+        focusGoalsOnly: Boolean,
+        targetAmountMinor: Long?,
+        snapshot: AssistantLedgerSnapshot,
+        activeTxs: List<TransactionEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val cur = snapshot.defaultCurrencyCode
+        val now = snapshot.nowMillis
+        val lines = mutableListOf<AssistantSummaryLine>()
+        val chartBars = mutableListOf<AssistantChartBar>()
+        val sb = StringBuilder()
+
+        // Optional savings target projection (e.g. "50k kab save honge?")
+        if (targetAmountMinor != null && targetAmountMinor > 0L) {
+            val curRange = SmartQueryParser.monthRange(now, 0)
+            val prevRange = SmartQueryParser.monthRange(now, -1)
+            val curNet = activeTxs.filter { it.timestamp in curRange.startMillis..curRange.endMillis }
+                .let { list -> list.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor } - list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor } }
+            val prevNet = activeTxs.filter { it.timestamp in prevRange.startMillis..prevRange.endMillis }
+                .let { list -> list.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor } - list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor } }
+            val avgMonthlySaving = when {
+                curNet > 0L && prevNet > 0L -> (curNet + prevNet) / 2L
+                curNet > 0L -> curNet
+                prevNet > 0L -> prevNet
+                else -> 0L
+            }
+            lines.add(AssistantSummaryLine("Savings Target", MoneyFormat.format(targetAmountMinor, cur), AssistantTone.BALANCE))
+            lines.add(AssistantSummaryLine("Avg Monthly Saving", MoneyFormat.format(avgMonthlySaving, cur), if (avgMonthlySaving > 0L) AssistantTone.INCOME else AssistantTone.WARNING))
+            if (avgMonthlySaving > 0L) {
+                val monthsNeeded = ceil(targetAmountMinor.toDouble() / avgMonthlySaving.toDouble()).toInt().coerceAtLeast(1)
+                lines.add(AssistantSummaryLine("Estimated Time", "~$monthsNeeded month(s)", AssistantTone.INCOME))
+                sb.append("${MoneyFormat.format(targetAmountMinor, cur)} save karne mein aapki current monthly bachat (${MoneyFormat.format(avgMonthlySaving, cur)}/month) ke mutabiq taqreeban $monthsNeeded month(s) lagenge.")
+            } else {
+                sb.append("Abhi aapki monthly net bachat positive nahi hai (${MoneyFormat.format(avgMonthlySaving, cur)}), is liye ${MoneyFormat.format(targetAmountMinor, cur)} save hone ka timeline calculate nahi ho sakta. Kharch kam kar ke ya income add karke dobara check karein.")
+            }
+            sb.append("\n\n")
+        }
+
+        if (!focusBillsOnly) {
+            val goals = snapshot.goals
+            if (goals.isEmpty() && targetAmountMinor == null) {
+                sb.append("Abhi koi savings goal save nahi hai.\n")
+            } else if (goals.isNotEmpty()) {
+                sb.append("Savings Goals (${goals.size}):")
+                goals.forEach { g ->
+                    val pct = if (g.targetMinor > 0L) ((g.currentMinor * 100L) / g.targetMinor).coerceIn(0L, 100L) else 0L
+                    val rem = (g.targetMinor - g.currentMinor).coerceAtLeast(0L)
+                    lines.add(AssistantSummaryLine("Goal: ${g.name} ($pct%)", "Rem: ${MoneyFormat.format(rem, cur)}", if (rem == 0L) AssistantTone.INCOME else AssistantTone.BALANCE))
+                    chartBars.add(AssistantChartBar(g.name, "$pct%", (pct / 100f).coerceIn(0f, 1f), if (rem == 0L) AssistantTone.INCOME else AssistantTone.BALANCE))
+                    sb.append("\n- ${g.name}: ${MoneyFormat.format(g.currentMinor, cur)} / ${MoneyFormat.format(g.targetMinor, cur)} ($pct%)")
+                }
+                sb.append("\n")
+            }
+        }
+
+        if (!focusGoalsOnly) {
+            val unpaid = snapshot.bills.filter { !it.isPaid }.sortedBy { it.dueDateMillis }
+            val overdue = unpaid.filter { it.dueDateMillis < now }
+            val totalDue = unpaid.sumOf { it.amountMinor }
+            if (sb.isNotEmpty()) sb.append("\n")
+            if (unpaid.isEmpty()) {
+                sb.append("Koi pending ya unpaid bill nahi hai — sab clear hain!")
+                lines.add(AssistantSummaryLine("Unpaid Bills", "0 (All Paid)", AssistantTone.INCOME))
+            } else {
+                lines.add(AssistantSummaryLine("Unpaid Bills (${unpaid.size})", MoneyFormat.format(totalDue, cur), if (overdue.isNotEmpty()) AssistantTone.EXPENSE else AssistantTone.WARNING))
+                if (overdue.isNotEmpty()) {
+                    lines.add(AssistantSummaryLine("Overdue Bills", "${overdue.size} bill(s)", AssistantTone.EXPENSE))
+                }
+                sb.append("Pending Bills (${unpaid.size}, Total ${MoneyFormat.format(totalDue, cur)}):")
+                unpaid.take(5).forEach { b ->
+                    val statusTag = if (b.dueDateMillis < now) "OVERDUE" else "Due ${DateFormatUtil.formatDate(b.dueDateMillis, false)}"
+                    sb.append("\n- ${b.title}: ${MoneyFormat.format(b.amountMinor, cur)} ($statusTag)")
+                }
+            }
+        }
+
+        val title = when {
+            focusBillsOnly -> "Upcoming & Due Bills"
+            focusGoalsOnly && targetAmountMinor != null -> "Savings Target Forecast"
+            focusGoalsOnly -> "Savings Goals Progress"
+            else -> "Goals & Upcoming Bills"
+        }
+
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = title,
+                text = sb.toString().trim(),
+                summaryLines = lines,
+                chartBars = chartBars,
+                followUpSuggestions = listOf("Is month mera trend aur forecast kya hai?", "Meri monthly budget ki remaining amount kitni hai?", "Mere cash aur bank account mein kitne paise hain?"),
+                noDataFound = snapshot.goals.isEmpty() && snapshot.bills.isEmpty() && targetAmountMinor == null,
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(
+                lastProfile = AssistantProfileType.PERSONAL,
+                lastIntentKey = "goals_bills",
+                lastLanguage = lang,
+                turnCount = context.turnCount + 1,
+            ),
+        )
+    }
+
+    private fun buildDeepFilterSummary(
+        parsed: ParsedAssistantQuery.DeepFilterSummary,
+        snapshot: AssistantLedgerSnapshot,
+        activeTxs: List<TransactionEntity>,
+        accountMap: Map<Long, AccountEntity>,
+        categoryMap: Map<Long, CategoryEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val targetType = if (parsed.focus == AssistantQueryFocus.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
+        val matched = activeTxs.filter { tx ->
+            tx.type == targetType &&
+                tx.timestamp in parsed.range.startMillis..parsed.range.endMillis &&
+                (parsed.accountIds.isEmpty() || tx.accountId in parsed.accountIds) &&
+                (parsed.categoryIds.isEmpty() || tx.categoryId in parsed.categoryIds) &&
+                (parsed.keywords.isEmpty() || parsed.keywords.any { kw -> SmartQueryParser.matchesReasonKeyword("${tx.note} ${tx.reference}", kw) })
+        }.sortedByDescending { it.timestamp }
+
+        val cur = matched.firstOrNull()?.let { currencyOf(it, accountMap, snapshot.defaultCurrencyCode) }
+            ?: snapshot.defaultCurrencyCode
+        val total = matched.sumOf { it.amountMinor }
+        val periodLbl = labelFor(parsed.range, lang)
+        val filterDesc = buildList {
+            if (parsed.accountLabels.isNotEmpty()) add("Accounts: ${parsed.accountLabels.joinToString(", ")}")
+            if (parsed.categoryLabels.isNotEmpty()) add("Categories: ${parsed.categoryLabels.joinToString(", ")}")
+            if (parsed.keywords.isNotEmpty()) add("Keywords: ${parsed.keywords.joinToString(", ")}")
+        }.joinToString(" • ").ifBlank { "All records" }
+
+        val byCat = matched.groupBy { it.categoryId }
+            .map { (id, list) -> (id?.let { categoryMap[it]?.name } ?: "Other") to list.sumOf { it.amountMinor } }
+            .sortedByDescending { it.second }
+        val maxAmt = byCat.firstOrNull()?.second ?: 1L
+        val chartBars = byCat.take(5).map { (name, sum) ->
+            AssistantChartBar(
+                label = name,
+                valueText = MoneyFormat.format(sum, cur),
+                fraction = if (maxAmt > 0L) (sum.toFloat() / maxAmt.toFloat()).coerceIn(0f, 1f) else 0f,
+                tone = if (targetType == TransactionType.INCOME) AssistantTone.INCOME else AssistantTone.EXPENSE,
+            )
+        }
+        val lines = buildList {
+            add(AssistantSummaryLine("Filtered Total ($periodLbl)", MoneyFormat.format(total, cur), if (targetType == TransactionType.INCOME) AssistantTone.INCOME else AssistantTone.EXPENSE))
+            add(AssistantSummaryLine("Matching Entries", "${matched.size} transactions", AssistantTone.NEUTRAL))
+            byCat.take(6).forEach { (name, sum) ->
+                add(AssistantSummaryLine(name, MoneyFormat.format(sum, cur), AssistantTone.NEUTRAL))
+            }
+        }
+        val text = if (matched.isEmpty()) {
+            "$periodLbl mein ($filterDesc) koi matching transaction nahi mili."
+        } else {
+            buildString {
+                append("$periodLbl mein ($filterDesc) total ${MoneyFormat.format(total, cur)} hain (${matched.size} entries).")
+                if (byCat.isNotEmpty()) {
+                    append("\n\nCategory breakdown:")
+                    byCat.take(6).forEach { (name, sum) ->
+                        append("\n- $name: ${MoneyFormat.format(sum, cur)}")
+                    }
+                }
+            }
+        }
+
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Deep Filter • $periodLbl",
+                text = text,
+                summaryLines = lines,
+                chartBars = chartBars,
+                relatedTransactions = toRelated(matched.take(15), accountMap, categoryMap, snapshot.defaultCurrencyCode, lang),
+                followUpSuggestions = listOf("Is month mera trend aur forecast kya hai?", "Ab pichle month se compare karo"),
+                noDataFound = matched.isEmpty(),
+                showViewAllAction = matched.isNotEmpty(),
+                note = "Filters: $filterDesc",
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(
+                lastProfile = AssistantProfileType.PERSONAL,
+                lastIntentKey = "deep_filter",
+                lastRange = parsed.range,
+                lastFocus = parsed.focus,
+                lastLanguage = lang,
+                turnCount = context.turnCount + 1,
+            ),
+        )
+    }
+
+    private fun buildAddTransactionPreview(
+        parsed: ParsedAssistantQuery.ActionAddTransaction,
+        snapshot: AssistantLedgerSnapshot,
+        accountMap: Map<Long, AccountEntity>,
+        categoryMap: Map<Long, CategoryEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val acc = parsed.accountId?.let { accountMap[it] } ?: snapshot.accounts.firstOrNull { !it.isArchived }
+        if (acc == null) {
+            return AssistantTurnResult(
+                message = AssistantMessage(
+                    id = nextId.incrementAndGet(),
+                    isUser = false,
+                    title = "Account Required",
+                    text = "Entry add karne se pehle kam az kam aik active account create karein.",
+                    noDataFound = true,
+                    profileBadge = badge,
+                    responseLanguage = lang,
+                ),
+                updatedContext = context,
+            )
+        }
+        val cat = parsed.categoryId?.let { categoryMap[it] }
+        val cur = acc.currency.ifBlank { snapshot.defaultCurrencyCode }
+        val kindLabel = if (parsed.isIncome) "Income" else "Expense"
+        val action = AssistantPendingAction.AddTransaction(
+            typeName = if (parsed.isIncome) TransactionType.INCOME.name else TransactionType.EXPENSE.name,
+            amountMinor = parsed.amountMinor,
+            accountId = acc.id,
+            accountName = acc.name,
+            categoryId = cat?.id,
+            categoryName = cat?.name ?: "General",
+            note = parsed.note,
+            currencyCode = cur,
+        )
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Confirm New $kindLabel Entry",
+                text = "Confirm dabane par ye $kindLabel aapke local database mein save ho jayegi. Abhi kuch save nahi hua hai.",
+                summaryLines = listOf(
+                    AssistantSummaryLine("Type", kindLabel, if (parsed.isIncome) AssistantTone.INCOME else AssistantTone.EXPENSE),
+                    AssistantSummaryLine("Amount", MoneyFormat.format(parsed.amountMinor, cur), if (parsed.isIncome) AssistantTone.INCOME else AssistantTone.EXPENSE),
+                    AssistantSummaryLine("Account", acc.name, AssistantTone.BALANCE),
+                    AssistantSummaryLine("Category", cat?.name ?: "General", AssistantTone.NEUTRAL),
+                    AssistantSummaryLine("Note / Reason", parsed.note, AssistantTone.NEUTRAL),
+                ),
+                pendingAction = action,
+                actionStatus = AssistantActionStatus.PENDING,
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(lastIntentKey = "action_preview", lastLanguage = lang, turnCount = context.turnCount + 1),
+        )
+    }
+
+    private fun buildSetBudgetPreview(
+        parsed: ParsedAssistantQuery.ActionSetBudget,
+        snapshot: AssistantLedgerSnapshot,
+        categoryMap: Map<Long, CategoryEntity>,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val monthKey = snapshot.currentMonthKey.ifBlank { DateFormatUtil.monthKey(snapshot.nowMillis) }
+        val cat = parsed.categoryId?.let { categoryMap[it] }
+        val targetName = cat?.name ?: "Overall Monthly Budget"
+        val cur = snapshot.defaultCurrencyCode
+        val action = AssistantPendingAction.SetBudget(
+            isOverall = cat == null,
+            targetId = cat?.id,
+            targetName = targetName,
+            limitMinor = parsed.limitMinor,
+            monthKey = monthKey,
+            currencyCode = cur,
+        )
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Confirm Budget Update",
+                text = "Confirm dabane par $monthKey ke liye $targetName update ho jayega.",
+                summaryLines = listOf(
+                    AssistantSummaryLine("Scope", targetName, AssistantTone.BALANCE),
+                    AssistantSummaryLine("Month", monthKey, AssistantTone.NEUTRAL),
+                    AssistantSummaryLine("New Limit", MoneyFormat.format(parsed.limitMinor, cur), AssistantTone.INCOME),
+                ),
+                pendingAction = action,
+                actionStatus = AssistantActionStatus.PENDING,
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(lastIntentKey = "action_preview", lastLanguage = lang, turnCount = context.turnCount + 1),
+        )
+    }
+
+    private fun buildAddBillPreview(
+        parsed: ParsedAssistantQuery.ActionAddBillReminder,
+        snapshot: AssistantLedgerSnapshot,
+        lang: AssistantLanguage,
+        badge: String,
+        context: AssistantConversationContext,
+    ): AssistantTurnResult {
+        val cur = snapshot.defaultCurrencyCode
+        val action = AssistantPendingAction.AddBillReminder(
+            title = parsed.title,
+            billType = parsed.billType,
+            amountMinor = parsed.amountMinor,
+            dueDateMillis = parsed.dueDateMillis,
+            currencyCode = cur,
+        )
+        return AssistantTurnResult(
+            message = AssistantMessage(
+                id = nextId.incrementAndGet(),
+                isUser = false,
+                title = "Confirm Bill Reminder",
+                text = "Confirm dabane par ye bill reminder aapke Bills list mein add ho jayega.",
+                summaryLines = listOf(
+                    AssistantSummaryLine("Bill", parsed.title, AssistantTone.BALANCE),
+                    AssistantSummaryLine("Amount", MoneyFormat.format(parsed.amountMinor, cur), AssistantTone.WARNING),
+                    AssistantSummaryLine("Due Date", DateFormatUtil.formatDate(parsed.dueDateMillis, false), AssistantTone.NEUTRAL),
+                ),
+                pendingAction = action,
+                actionStatus = AssistantActionStatus.PENDING,
+                profileBadge = badge,
+                responseLanguage = lang,
+            ),
+            updatedContext = context.copy(lastIntentKey = "action_preview", lastLanguage = lang, turnCount = context.turnCount + 1),
         )
     }
 

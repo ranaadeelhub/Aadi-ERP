@@ -169,9 +169,9 @@ jobs:
 
           OUTPUT_DIR="app/build/outputs/apk/release"
           SOURCE_APK="${OUTPUT_DIR}/app-release.apk"
-          APK_NAME="aadi-erp-${RELEASE_TAG}-release.apk"
+          APK_NAME="batvio-${RELEASE_TAG}-release.apk"
           AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
-          AAB_NAME="aadi-erp-${RELEASE_TAG}-release.aab"
+          AAB_NAME="batvio-${RELEASE_TAG}-release.aab"
           echo "signing_mode=Release-signed APK + AAB (upload)" >> "$GITHUB_OUTPUT"
 
           echo "Inspecting build output directory: ${OUTPUT_DIR}"
@@ -253,7 +253,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: aadi-erp-android-apk
+          name: batvio-android-apk
           path: ${{ steps.artifacts.outputs.apk_path }}
           if-no-files-found: error
           compression-level: 0
@@ -269,7 +269,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${RELEASE_TAG}" "${TARGET_SHA}" -m "Aadi-ERP Android ${RELEASE_TAG}"
+          git tag -a "${RELEASE_TAG}" "${TARGET_SHA}" -m "BATVIO Android ${RELEASE_TAG}"
           git push origin "refs/tags/${RELEASE_TAG}"
 
       - name: Publish GitHub Release
@@ -278,23 +278,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.release_meta.outputs.release_tag }}
-          name: Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
+          name: BATVIO Android ${{ steps.release_meta.outputs.release_tag }}
           draft: false
           prerelease: false
           make_latest: 'true'
           overwrite_files: true
           fail_on_unmatched_files: true
           body: |
-            ## Aadi-ERP Android ${{ steps.release_meta.outputs.release_tag }}
+            ## BATVIO Android ${{ steps.release_meta.outputs.release_tag }}
 
-            A privacy-focused, 100% offline personal and family finance management Android application built with Kotlin, Jetpack Compose, and Room (SQLite).
+            Your Money, Clearly. A privacy-first personal, family, and business finance Android application built with Kotlin, Jetpack Compose, and Room (SQLite).
 
             **Build Mode:** ${{ steps.artifacts.outputs.signing_mode }}
 
-            ### What's New
-            - Verified direct `.apk` GitHub Release asset publishing and Node.js 24 CI workflow.
-            - In-App Auto Updater connected to GitHub Releases with real-time download progress, SHA-256 checksum verification, and signing validation.
-            - All existing accounts, family members, ledger transactions, balances, and Room database records remain safely preserved across updates.
+            ### Highlights
+            - Personal & Business finance separation with independent themes and detailed category ledgers.
+            - Offline-first Room databases with encrypted `.ffbak` backup/restore, PDF receipts & statements, and smart Roman Urdu/English Offline Assistant.
+            - R8-hardened release build with Firebase Membership & Admin support and in-app GitHub release auto-updater.
+            - All existing accounts, family members, business records, ledger transactions, balances, and Room databases remain safely preserved across updates.
 
             ### Direct APK Download & Verification
             - **App Version:** `v${{ steps.artifacts.outputs.apk_version_name }}` (Version Code: `${{ steps.artifacts.outputs.apk_version_code }}`)

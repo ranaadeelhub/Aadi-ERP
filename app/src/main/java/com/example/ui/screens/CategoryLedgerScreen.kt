@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
@@ -810,7 +810,7 @@ fun StyledLedgerTransactionRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = if (hasReceipt) Icons.Filled.AttachFile else Icons.Filled.ReceiptLong,
+                            imageVector = if (hasReceipt) Icons.Filled.AttachFile else Icons.AutoMirrored.Filled.ReceiptLong,
                             contentDescription = if (hasReceipt) {
                                 if (isUrdu) "رسید منسلک ہے" else "Receipt attached"
                             } else {
@@ -844,7 +844,7 @@ fun StyledLedgerTransactionRow(
 private fun formatLedgerDate(timestamp: Long, style: LedgerDateStyle, isUrdu: Boolean): String {
     return when (style) {
         LedgerDateStyle.FULL_DATE -> DateFormatUtil.formatDate(timestamp, isUrdu)
-        LedgerDateStyle.SHORT_DATE -> SimpleDateFormat("dd MMM", if (isUrdu) Locale("ur") else Locale.US).format(Date(timestamp))
+        LedgerDateStyle.SHORT_DATE -> SimpleDateFormat("dd MMM", if (isUrdu) Locale.forLanguageTag("ur") else Locale.US).format(Date(timestamp))
         LedgerDateStyle.DATE_AND_TIME -> DateFormatUtil.formatDateTime(timestamp, isUrdu)
     }
 }

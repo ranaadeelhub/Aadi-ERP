@@ -5,10 +5,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.AssistantBusinessSnapshot
 import com.example.assistant.AssistantConversationContext
+import com.example.assistant.AssistantLanguage
 import com.example.assistant.AssistantLedgerSnapshot
 import com.example.assistant.AssistantMessage
 import com.example.assistant.AssistantProfileType
+import com.example.assistant.BatvioAssistantHistoryStore
+import com.example.assistant.BatvioGeminiAdvisor
 import com.example.assistant.BatvioSmartAssistantEngine
+import com.example.assistant.ParsedAssistantQuery
+import com.example.assistant.SmartQueryParser
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessAccountType
 import com.example.business.db.BusinessAuditLogEntity
@@ -48,8 +53,11 @@ import com.example.ui.theme.LedgerDesignConfig
 import com.example.ui.theme.ProfileAppearanceConfig
 import com.example.ui.theme.ProfileAppearanceKeys
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -152,7 +160,10 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     val assistantMessages: StateFlow<List<AssistantMessage>> = assistantMessagesFlow
     private val isAssistantProcessingFlow = MutableStateFlow(false)
     val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
+    private val useCloudAiFlow = MutableStateFlow(false)
+    val useCloudAi: StateFlow<Boolean> = useCloudAiFlow
     private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.BUSINESS)
+    private var geminiStreamJob: Job? = null
     private var nextUserMsgId = -1L
 
     private val coreFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
@@ -320,7 +331,20 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val prefs = prefsRepo.preferencesFlow.first()
             repo.ensureSeeded(prefs.currencyCode)
+            loadAssistantHistory(activeBusinessIdFlow.value)
             isReadyFlow.value = true
+        }
+    }
+
+    private fun loadAssistantHistory(businessId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val key = BatvioAssistantHistoryStore.businessKey(businessId)
+            val saved = BatvioAssistantHistoryStore.load(getApplication(), key)
+            val savedCtx = BatvioAssistantHistoryStore.loadContext(getApplication(), key, AssistantProfileType.BUSINESS)
+            assistantContext = savedCtx.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = businessId)
+            assistantMessagesFlow.value = saved
+            val minUserId = saved.filter { it.isUser }.minOfOrNull { it.id } ?: 0L
+            nextUserMsgId = minOf(-1L, minUserId - 1L)
         }
     }
 
@@ -340,15 +364,59 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun switchBusinessProfile(businessId: Long) {
-        if (repo.activeBusinessId != businessId) {
-            clearAssistantConversation()
-        }
+        val changed = repo.activeBusinessId != businessId
         repo.activeBusinessId = businessId
         activeBusinessIdFlow.value = businessId
+        if (changed) {
+            assistantContext = AssistantConversationContext(
+                lastProfile = AssistantProfileType.BUSINESS,
+                lastBusinessId = businessId,
+            )
+            loadAssistantHistory(businessId)
+        }
         viewModelScope.launch {
             val prefs = prefsRepo.preferencesFlow.first()
             repo.ensureSeeded(prefs.currencyCode, businessId)
         }
+    }
+
+    fun toggleCloudAiMode(enabled: Boolean) {
+        useCloudAiFlow.value = enabled
+    }
+
+    private fun buildBusinessLedgerSnapshot(st: BusinessUiState): AssistantLedgerSnapshot {
+        val badge = "Business • ${st.profile.businessName}"
+        val bizSnapshot = AssistantBusinessSnapshot(
+            businessId = st.activeBusinessId,
+            businessName = st.profile.businessName,
+            currencyCode = st.prefs.currencyCode,
+            accounts = st.accounts,
+            accountBalances = st.accountBalances,
+            customers = st.customers,
+            customerSummaries = st.customerSummaries,
+            suppliers = st.suppliers,
+            supplierSummaries = st.supplierSummaries,
+            categories = st.categories,
+            sales = st.sales,
+            purchases = st.purchases,
+            customerPayments = st.customerPayments,
+            supplierPayments = st.supplierPayments,
+            ledgerEntries = st.unifiedLedger.map { it.entry },
+            nowMillis = System.currentTimeMillis(),
+        )
+        return AssistantLedgerSnapshot(
+            accounts = emptyList(),
+            transactions = emptyList(),
+            categories = emptyList(),
+            members = emptyList(),
+            splits = emptyList(),
+            loans = emptyList(),
+            repayments = emptyList(),
+            defaultCurrencyCode = st.prefs.currencyCode,
+            nowMillis = bizSnapshot.nowMillis,
+            profileName = badge,
+            businessSnapshot = bizSnapshot,
+        )
     }
 
     fun askSmartAssistant(rawQuery: String) {
@@ -366,60 +434,155 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         isAssistantProcessingFlow.value = true
         viewModelScope.launch {
             try {
-                val bizSnapshot = AssistantBusinessSnapshot(
-                    businessId = st.activeBusinessId,
-                    businessName = st.profile.businessName,
-                    currencyCode = st.prefs.currencyCode,
-                    accounts = st.accounts,
-                    accountBalances = st.accountBalances,
-                    customers = st.customers,
-                    customerSummaries = st.customerSummaries,
-                    suppliers = st.suppliers,
-                    supplierSummaries = st.supplierSummaries,
-                    categories = st.categories,
-                    sales = st.sales,
-                    purchases = st.purchases,
-                    customerPayments = st.customerPayments,
-                    supplierPayments = st.supplierPayments,
-                    ledgerEntries = st.unifiedLedger.map { it.entry },
-                    nowMillis = System.currentTimeMillis(),
-                )
-                val snapshot = AssistantLedgerSnapshot(
-                    accounts = emptyList(),
-                    transactions = emptyList(),
-                    categories = emptyList(),
-                    members = emptyList(),
-                    splits = emptyList(),
-                    loans = emptyList(),
-                    repayments = emptyList(),
-                    defaultCurrencyCode = st.prefs.currencyCode,
-                    nowMillis = bizSnapshot.nowMillis,
-                    profileName = badge,
-                    businessSnapshot = bizSnapshot,
-                )
+                val snapshot = buildBusinessLedgerSnapshot(st)
+                val ctx = assistantContext.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = st.activeBusinessId)
+                val parsed = withContext(Dispatchers.Default) {
+                    SmartQueryParser.parse(
+                        rawQuery = clean,
+                        snapshot = snapshot,
+                        isUrduPreferred = st.prefs.language.isUrdu,
+                        context = ctx,
+                        activeProfile = AssistantProfileType.BUSINESS,
+                    )
+                }
+                val shouldStreamGemini = useCloudAiFlow.value &&
+                    (parsed is ParsedAssistantQuery.OpenEndedAdvisor || parsed is ParsedAssistantQuery.Unknown)
+                if (shouldStreamGemini) {
+                    streamGeminiBusinessInternal(clean, st, snapshot, badge)
+                    return@launch
+                }
                 val result = withContext(Dispatchers.Default) {
                     BatvioSmartAssistantEngine.answerWithContext(
                         rawQuery = clean,
                         snapshot = snapshot,
                         isUrdu = st.prefs.language.isUrdu,
-                        context = assistantContext.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = st.activeBusinessId),
+                        context = ctx,
                         activeProfile = AssistantProfileType.BUSINESS,
                     )
                 }
                 assistantContext = result.updatedContext
-                assistantMessagesFlow.update { it + result.message }
+                val updated = assistantMessagesFlow.value + result.message
+                assistantMessagesFlow.value = updated
+                val key = BatvioAssistantHistoryStore.businessKey(st.activeBusinessId)
+                withContext(Dispatchers.IO) {
+                    BatvioAssistantHistoryStore.save(getApplication(), key, updated)
+                    BatvioAssistantHistoryStore.saveContext(getApplication(), key, assistantContext)
+                }
             } finally {
                 isAssistantProcessingFlow.value = false
             }
         }
     }
 
+    fun askGeminiCloud(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val st = uiState.value
+        val badge = "Business • ${st.profile.businessName}"
+        val snapshot = buildBusinessLedgerSnapshot(st)
+        geminiStreamJob?.cancel()
+        isAssistantProcessingFlow.value = true
+        geminiStreamJob = viewModelScope.launch {
+            try {
+                streamGeminiBusinessInternal(clean, st, snapshot, badge)
+            } finally {
+                isAssistantProcessingFlow.value = false
+            }
+        }
+    }
+
+    private suspend fun streamGeminiBusinessInternal(
+        clean: String,
+        st: BusinessUiState,
+        snapshot: AssistantLedgerSnapshot,
+        badge: String,
+    ) {
+        val lang = if (st.prefs.language.isUrdu) AssistantLanguage.URDU_SCRIPT
+        else SmartQueryParser.detectLanguage(clean, st.prefs.language.isUrdu)
+        val placeholderId = System.currentTimeMillis()
+        val placeholder = AssistantMessage(
+            id = placeholderId,
+            isUser = false,
+            title = "Gemini AI Business Advisor",
+            text = "...",
+            profileBadge = badge,
+            responseLanguage = lang,
+            isCloudAi = true,
+        )
+        assistantMessagesFlow.update { it + placeholder }
+        val key = BatvioAssistantHistoryStore.businessKey(st.activeBusinessId)
+        try {
+            val historyBefore = assistantMessagesFlow.value.filter { it.id != placeholderId }
+            val finalText = BatvioGeminiAdvisor.streamAdvice(
+                userQuery = clean,
+                snapshot = snapshot,
+                recentMessages = historyBefore,
+                lang = lang,
+                onChunk = { accumulated ->
+                    assistantMessagesFlow.update { list ->
+                        list.map { if (it.id == placeholderId) it.copy(text = accumulated) else it }
+                    }
+                }
+            )
+            val resolved = if (finalText.isBlank()) {
+                "Gemini AI se koi jawab wapis nahi aaya. Dobara koshish karein."
+            } else finalText
+            val updated = assistantMessagesFlow.value.map {
+                if (it.id == placeholderId) it.copy(text = resolved) else it
+            }
+            assistantMessagesFlow.value = updated
+            withContext(Dispatchers.IO) {
+                BatvioAssistantHistoryStore.save(getApplication(), key, updated)
+                BatvioAssistantHistoryStore.saveContext(getApplication(), key, assistantContext)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            assistantMessagesFlow.update { list ->
+                list.map {
+                    if (it.id == placeholderId) it.copy(
+                        title = "Gemini AI Timeout",
+                        text = "Gemini AI request timeout ho gayi. Internet check karein ya dobara try karein.",
+                        noDataFound = true,
+                    ) else it
+                }
+            }
+        } catch (e: Exception) {
+            val errDetail = e.message?.take(180)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            assistantMessagesFlow.update { list ->
+                list.map {
+                    if (it.id == placeholderId) it.copy(
+                        title = "Gemini AI Error",
+                        text = "Gemini AI se connect nahi ho saka: $errDetail",
+                        noDataFound = true,
+                    ) else it
+                }
+            }
+        }
+    }
+
+    fun toggleBookmark(messageId: Long) {
+        val bizId = activeBusinessIdFlow.value
+        val updated = assistantMessagesFlow.value.map { msg ->
+            if (msg.id == messageId) msg.copy(isBookmarked = !msg.isBookmarked) else msg
+        }
+        assistantMessagesFlow.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.businessKey(bizId), updated)
+        }
+    }
+
     fun clearAssistantConversation() {
+        geminiStreamJob?.cancel()
+        val bizId = activeBusinessIdFlow.value
         assistantMessagesFlow.value = emptyList()
         assistantContext = AssistantConversationContext(
             lastProfile = AssistantProfileType.BUSINESS,
-            lastBusinessId = activeBusinessIdFlow.value,
+            lastBusinessId = bizId,
         )
+        viewModelScope.launch(Dispatchers.IO) {
+            BatvioAssistantHistoryStore.clear(getApplication(), BatvioAssistantHistoryStore.businessKey(bizId))
+        }
     }
 
     fun createBusinessProfile(name: String, onCreated: (Long) -> Unit = {}) {

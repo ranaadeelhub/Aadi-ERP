@@ -49,7 +49,7 @@ class GitHubReleaseClient(
                 .url(releasesUrl)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "Aadi-ERP-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "BATVIO-Android/${BuildConfig.VERSION_NAME}")
                 .get()
                 .build()
 
@@ -161,7 +161,7 @@ class GitHubReleaseClient(
         if (apkName.isBlank() || apkUrl.isBlank()) return null
 
         val rawBody = obj.optString("body", "")
-        val releaseName = obj.optString("name", "").trim().ifBlank { "Aadi-ERP $tagName" }
+        val releaseName = obj.optString("name", "").trim().ifBlank { "BATVIO $tagName" }
         val publishedAtIso = obj.optString("published_at", obj.optString("created_at", ""))
         val htmlUrl = obj.optString("html_url", "")
 
@@ -188,7 +188,7 @@ class GitHubReleaseClient(
         if (!isAllowedUrl(url)) return null
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Aadi-ERP-Android/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "BATVIO-Android/${BuildConfig.VERSION_NAME}")
             .get()
             .build()
         return try {

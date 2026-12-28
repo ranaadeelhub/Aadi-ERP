@@ -27,7 +27,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -615,7 +615,7 @@ fun MoneyMoveOutSheet(
                                     },
                                     modifier = Modifier.weight(1f).testTag("move_out_receipt_button")
                                 ) {
-                                    Icon(Icons.Filled.ReceiptLong, contentDescription = null)
+                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text(strings.pdfTransferReceipt, maxLines = 1)
                                 }

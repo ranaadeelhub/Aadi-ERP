@@ -27,11 +27,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -102,6 +102,7 @@ fun BusinessShell(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
+    val useCloudAi by viewModel.useCloudAi.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val fin = LocalFinanceColors.current
@@ -164,7 +165,7 @@ fun BusinessShell(
 
     val navItems = listOf(
         BizNavDest(BusinessTab.DASHBOARD, bStr.navDashboard, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-        BizNavDest(BusinessTab.OPERATIONS, bStr.navOperations, Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+        BizNavDest(BusinessTab.OPERATIONS, bStr.navOperations, Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
         BizNavDest(BusinessTab.PARTIES, bStr.navParties, Icons.Filled.Group, Icons.Outlined.Group),
         BizNavDest(BusinessTab.REPORTS, bStr.navReports, Icons.Filled.Assessment, Icons.Outlined.Assessment),
     )
@@ -291,6 +292,10 @@ fun BusinessShell(
                             isProcessing = isAssistantProcessing,
                             profileBadge = state.profile.businessName,
                             isBusinessMode = true,
+                            useCloudAi = useCloudAi,
+                            onToggleCloudAi = viewModel::toggleCloudAiMode,
+                            onAskGemini = viewModel::askGeminiCloud,
+                            onToggleBookmark = viewModel::toggleBookmark,
                         )
                     } else when (currentTab) {
                         BusinessTab.DASHBOARD -> BusinessDashboardScreen(
