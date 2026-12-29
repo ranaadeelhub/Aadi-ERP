@@ -53,7 +53,7 @@ class BusinessConverters {
         BusinessLedgerEntryEntity::class,
         BusinessAuditLogEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(BusinessConverters::class)
@@ -116,6 +116,13 @@ abstract class BusinessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sales ADD COLUMN dueDateMillis INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE purchases ADD COLUMN dueDateMillis INTEGER DEFAULT NULL")
+            }
+        }
+
         fun getInstance(context: Context): BusinessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -123,7 +130,7 @@ abstract class BusinessDatabase : RoomDatabase() {
                     BusinessDatabase::class.java,
                     "business_management.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

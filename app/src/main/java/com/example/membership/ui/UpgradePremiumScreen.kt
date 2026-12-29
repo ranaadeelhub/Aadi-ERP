@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -60,6 +60,7 @@ import com.example.membership.PaymentMethod
 import com.example.membership.normalizeTransactionRef
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
+import com.example.util.indexedStableKey
 import kotlinx.coroutines.launch
 
 @Composable
@@ -127,6 +128,26 @@ fun UpgradePremiumScreen(
                 }
             }
 
+            if (state.isTrialExpired) {
+                item(key = "trial_expired_banner") {
+                    GlassCard(cornerRadius = 18.dp, secondary = true) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Your 14-Day Free Trial Has Ended",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = fin.expense,
+                            )
+                            Text(
+                                text = "Choose a plan below to continue using Premium features. All your existing local finance records remain completely safe.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (activePlans.isEmpty()) {
                 item {
                     GlassCard(cornerRadius = 22.dp) {
@@ -145,7 +166,7 @@ fun UpgradePremiumScreen(
                     Text("1. Choose a Plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
 
-                items(activePlans, key = { it.planId }) { plan ->
+                itemsIndexed(activePlans, key = { idx, it -> indexedStableKey("plan", it.planId, idx) }) { _, plan ->
                     val isSelected = plan.planId == selectedPlan?.planId
                     Surface(
                         shape = RoundedCornerShape(20.dp),

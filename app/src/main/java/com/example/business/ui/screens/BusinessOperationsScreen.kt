@@ -69,7 +69,7 @@ import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
 
 enum class BusinessOperationsTab {
-    SALES, PURCHASES, EXPENSES, INCOME, LEDGER, AUDIT
+    CASH_IN, CASH_OUT, SALES, PURCHASES, EXPENSES, INCOME, LEDGER, AUDIT
 }
 
 @Composable
@@ -133,6 +133,8 @@ fun BusinessOperationsScreen(
                     Button(
                         onClick = {
                             when (currentTab) {
+                                BusinessOperationsTab.CASH_IN -> onNewOtherIncome()
+                                BusinessOperationsTab.CASH_OUT -> onNewExpense()
                                 BusinessOperationsTab.SALES -> onNewSale()
                                 BusinessOperationsTab.PURCHASES -> onNewPurchase()
                                 BusinessOperationsTab.EXPENSES -> onNewExpense()
@@ -146,6 +148,8 @@ fun BusinessOperationsScreen(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             when (currentTab) {
+                                BusinessOperationsTab.CASH_IN -> if (isUrdu) "کیش اِن" else "Cash In"
+                                BusinessOperationsTab.CASH_OUT -> if (isUrdu) "کیش آؤٹ" else "Cash Out"
                                 BusinessOperationsTab.PURCHASES -> bStr.quickNewPurchase
                                 BusinessOperationsTab.EXPENSES -> bStr.quickExpense
                                 BusinessOperationsTab.INCOME -> bStr.quickOtherIncome
@@ -162,6 +166,8 @@ fun BusinessOperationsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val tabs = listOf(
+                        BusinessOperationsTab.CASH_IN to (if (isUrdu) "کیش اِن" else "Cash In"),
+                        BusinessOperationsTab.CASH_OUT to (if (isUrdu) "کیش آؤٹ" else "Cash Out"),
                         BusinessOperationsTab.SALES to bStr.tabSales,
                         BusinessOperationsTab.PURCHASES to bStr.tabPurchases,
                         BusinessOperationsTab.EXPENSES to bStr.tabExpenses,
@@ -193,6 +199,106 @@ fun BusinessOperationsScreen(
             }
 
             when (currentTab) {
+                BusinessOperationsTab.CASH_IN -> {
+                    val list = state.unifiedLedger.filter { row ->
+                        val e = row.entry
+                        !e.isVoided && (
+                            e.type == BusinessLedgerType.CUSTOMER_PAYMENT ||
+                                e.type == BusinessLedgerType.OTHER_INCOME ||
+                                (e.type == BusinessLedgerType.BALANCE_ADJUSTMENT && e.amountMinor > 0L)
+                            ) && (
+                            q.isBlank() ||
+                                e.description.contains(q, true) ||
+                                e.partyName.contains(q, true) ||
+                                e.paymentMethod.contains(q, true) ||
+                                row.accountName.contains(q, true)
+                            )
+                    }
+                    val totalIn = list.sumOf { it.entry.amountMinor }
+                    item {
+                        GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (isUrdu) "کل کیش اِن (${list.size})" else "Total Cash In (${list.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(MoneyFormat.format(totalIn, currency), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold), color = fin.income)
+                            }
+                        }
+                    }
+                    if (list.isEmpty()) {
+                        item { EmptyStateCard(title = if (isUrdu) "ابھی کوئی کیش اِن نہیں" else "No Cash In entries yet", subtitle = if (isUrdu) "رقم موصول ہونے پر یہاں درج کریں۔" else "Tap + Cash In to record money received.") }
+                    } else {
+                        items(list.distinctBy { it.entry.id }, key = { "cashin_${it.entry.id}" }) { row ->
+                            val e = row.entry
+                            val cat = e.categoryId?.let { categoryMap[it] }
+                            val methodSuffix = if (e.paymentMethod.isNotBlank()) " • ${e.paymentMethod}" else ""
+                            LedgerEntryCard(
+                                entry = e,
+                                accountLabel = row.accountName + methodSuffix,
+                                categoryLabel = if (isUrdu) cat?.nameUrdu ?: e.type.labelUr else cat?.name ?: e.type.labelEn,
+                                leadingIcon = cat?.let { businessCategoryIcon(it.iconKey) },
+                                runningBalanceMinor = row.runningCashBalanceMinor,
+                                currency = currency,
+                                isUrdu = isUrdu,
+                                accentColor = fin.income,
+                                onViewReceipt = onViewReceipt,
+                                onEdit = { onEditLedgerEntry(e) },
+                                onVoid = { onVoidLedgerEntry(e) },
+                            )
+                        }
+                    }
+                }
+
+                BusinessOperationsTab.CASH_OUT -> {
+                    val list = state.unifiedLedger.filter { row ->
+                        val e = row.entry
+                        !e.isVoided && (
+                            e.type == BusinessLedgerType.SUPPLIER_PAYMENT ||
+                                e.type == BusinessLedgerType.BUSINESS_EXPENSE ||
+                                (e.type == BusinessLedgerType.SALE_RETURN && e.debitMinor > 0L) ||
+                                (e.type == BusinessLedgerType.BALANCE_ADJUSTMENT && e.amountMinor < 0L)
+                            ) && (
+                            q.isBlank() ||
+                                e.description.contains(q, true) ||
+                                e.partyName.contains(q, true) ||
+                                e.paymentMethod.contains(q, true) ||
+                                row.accountName.contains(q, true)
+                            )
+                    }
+                    val totalOut = list.sumOf { row ->
+                        val e = row.entry
+                        if (e.type == BusinessLedgerType.SALE_RETURN) e.debitMinor else kotlin.math.abs(e.amountMinor)
+                    }
+                    item {
+                        GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (isUrdu) "کل کیش آؤٹ (${list.size})" else "Total Cash Out (${list.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(MoneyFormat.format(totalOut, currency), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold), color = fin.expense)
+                            }
+                        }
+                    }
+                    if (list.isEmpty()) {
+                        item { EmptyStateCard(title = if (isUrdu) "ابھی کوئی کیش آؤٹ نہیں" else "No Cash Out entries yet", subtitle = if (isUrdu) "ادائیگی یا خرچ یہاں درج کریں۔" else "Tap + Cash Out to record expenses or supplier payments.") }
+                    } else {
+                        items(list.distinctBy { it.entry.id }, key = { "cashout_${it.entry.id}" }) { row ->
+                            val e = row.entry
+                            val cat = e.categoryId?.let { categoryMap[it] }
+                            val methodSuffix = if (e.paymentMethod.isNotBlank()) " • ${e.paymentMethod}" else ""
+                            LedgerEntryCard(
+                                entry = e,
+                                accountLabel = row.accountName + methodSuffix,
+                                categoryLabel = if (isUrdu) cat?.nameUrdu ?: e.type.labelUr else cat?.name ?: e.type.labelEn,
+                                leadingIcon = cat?.let { businessCategoryIcon(it.iconKey) },
+                                runningBalanceMinor = row.runningCashBalanceMinor,
+                                currency = currency,
+                                isUrdu = isUrdu,
+                                accentColor = fin.expense,
+                                onViewReceipt = onViewReceipt,
+                                onEdit = { onEditLedgerEntry(e) },
+                                onVoid = { onVoidLedgerEntry(e) },
+                            )
+                        }
+                    }
+                }
+
                 BusinessOperationsTab.SALES -> {
                     val list = state.sales.filter { !it.isVoided }.filter {
                         val itemsText = state.saleItemsBySaleId[it.id].orEmpty().joinToString(" ") { item -> item.productName }
@@ -204,7 +310,7 @@ fun BusinessOperationsScreen(
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.newSale) }
                     } else {
-                        items(list, key = { it.id }) { sale ->
+                        items(list.distinctBy { it.id }, key = { "sale_${it.id}" }) { sale ->
                             val items = state.saleItemsBySaleId[sale.id].orEmpty()
                             val rets = returnsBySaleId[sale.id].orEmpty()
                             val returnedTotal = rets.sumOf { it.amountMinor }
@@ -338,7 +444,7 @@ fun BusinessOperationsScreen(
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.newPurchase) }
                     } else {
-                        items(list, key = { it.id }) { p ->
+                        items(list.distinctBy { it.id }, key = { "pur_${it.id}" }) { p ->
                             val items = state.purchaseItemsByPurchaseId[p.id].orEmpty()
                             val due = (p.totalAmountMinor - p.paidMinor).coerceAtLeast(0L)
                             val statusColor = when (p.status) {
@@ -503,7 +609,7 @@ fun BusinessOperationsScreen(
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.quickExpense) }
                     } else {
-                        items(list, key = { it.entry.id }) { row ->
+                        items(list.distinctBy { it.entry.id }, key = { "exp_${it.entry.id}" }) { row ->
                             val e = row.entry
                             val cat = e.categoryId?.let { categoryMap[it] }
                             val icon = businessCategoryIcon(cat?.iconKey ?: "other", cat?.name ?: "")
@@ -530,7 +636,7 @@ fun BusinessOperationsScreen(
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.quickOtherIncome) }
                     } else {
-                        items(list, key = { it.entry.id }) { row ->
+                        items(list.distinctBy { it.entry.id }, key = { "inc_${it.entry.id}" }) { row ->
                             val e = row.entry
                             val cat = e.categoryId?.let { categoryMap[it] }
                             val icon = businessCategoryIcon(cat?.iconKey ?: "commission", cat?.name ?: "")
@@ -561,7 +667,7 @@ fun BusinessOperationsScreen(
                     if (list.isEmpty()) {
                         item { EmptyStateCard(title = bStr.noEntriesYet, subtitle = bStr.tabUnifiedLedger) }
                     } else {
-                        items(list, key = { it.entry.id }) { row ->
+                        items(list.distinctBy { it.entry.id }, key = { "led_${it.entry.id}" }) { row ->
                             val e = row.entry
                             val typeColor = when {
                                 e.isVoided -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -600,7 +706,7 @@ fun BusinessOperationsScreen(
                             )
                         }
                     } else {
-                        items(list, key = { it.id }) { audit ->
+                        items(list.distinctBy { it.id }, key = { "biz_audit_${it.id}" }) { audit ->
                             val canRestorePurchase = audit.entityType == "PURCHASE" &&
                                 (audit.action == "DELETE" || audit.action == "VOID") &&
                                 state.purchases.any { it.id == audit.entityId && it.isVoided }

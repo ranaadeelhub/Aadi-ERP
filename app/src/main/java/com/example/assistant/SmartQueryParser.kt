@@ -518,9 +518,10 @@ object SmartQueryParser {
                     detailed = true,
                 )
             }
-            if (context.lastIntentKey == "top_expense" && (context.lastTopCategoryId != null || context.lastCategoryId != null)) {
+            val targetTopOrLastCatId = context.lastTopCategoryId ?: context.lastCategoryId
+            if (context.lastIntentKey == "top_expense" && targetTopOrLastCatId != null) {
                 return ParsedAssistantQuery.CategorySummary(
-                    categoryId = context.lastTopCategoryId ?: context.lastCategoryId!!,
+                    categoryId = targetTopOrLastCatId,
                     categoryName = context.lastTopCategoryName ?: context.lastCategoryName ?: "Category",
                     range = context.lastRange,
                     detailed = true,
@@ -574,12 +575,13 @@ object SmartQueryParser {
         }
 
         // 7. Follow-up category transactions ("Us category ki complete transaction detail batao", "Uski detail batao")
+        val pronounCatId = context.lastTopCategoryId ?: context.lastCategoryId
         if (isPronounRef && (q.contains("category") || wantsTxHistory || wantsDetail) &&
-            (context.lastTopCategoryId != null || context.lastCategoryId != null) &&
+            pronounCatId != null &&
             activeProfile == AssistantProfileType.PERSONAL
         ) {
             return ParsedAssistantQuery.CategorySummary(
-                categoryId = context.lastTopCategoryId ?: context.lastCategoryId!!,
+                categoryId = pronounCatId,
                 categoryName = context.lastTopCategoryName ?: context.lastCategoryName ?: "Category",
                 range = explicitRange ?: context.lastRange,
                 detailed = true,

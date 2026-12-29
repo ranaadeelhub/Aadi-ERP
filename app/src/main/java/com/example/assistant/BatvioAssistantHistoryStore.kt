@@ -33,10 +33,21 @@ object BatvioAssistantHistoryStore {
         if (!file.exists()) return emptyList()
         return runCatching {
             val arr = JSONArray(file.readText(Charsets.UTF_8))
-            buildList {
+            val decoded = buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    add(decodeMessage(obj))
+                    runCatching { decodeMessage(obj) }.getOrNull()?.let { add(it) }
+                }
+            }
+            val seenIds = HashSet<Long>(decoded.size)
+            var nextFallbackId = (decoded.maxOfOrNull { it.id } ?: 0L).coerceAtLeast(System.currentTimeMillis()) + 1L
+            decoded.map { msg ->
+                if (seenIds.add(msg.id)) {
+                    msg
+                } else {
+                    val uniqueId = nextFallbackId++
+                    seenIds.add(uniqueId)
+                    msg.copy(id = uniqueId)
                 }
             }
         }.getOrDefault(emptyList())
@@ -228,7 +239,7 @@ object BatvioAssistantHistoryStore {
                 put(JSONObject().apply {
                     put("label", bar.label)
                     put("valueText", bar.valueText)
-                    put("fraction", bar.fraction.toDouble())
+                    put("fraction", if (bar.fraction.isFinite()) bar.fraction.coerceIn(0f, 1f).toDouble() else 0.0)
                     put("tone", bar.tone.name)
                 })
             }
@@ -277,7 +288,7 @@ object BatvioAssistantHistoryStore {
                     AssistantChartBar(
                         label = o.optString("label"),
                         valueText = o.optString("valueText"),
-                        fraction = o.optDouble("fraction", 0.0).toFloat().coerceIn(0f, 1f),
+                        fraction = o.optDouble("fraction", 0.0).let { if (it.isFinite()) it.toFloat().coerceIn(0f, 1f) else 0f },
                         tone = runCatching { AssistantTone.valueOf(o.optString("tone")) }
                             .getOrDefault(AssistantTone.EXPENSE),
                     )

@@ -32,9 +32,11 @@ import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.db.SupplierPaymentEntity
 import com.example.business.pdf.BusinessPdfGenerator
+import com.example.business.backup.BusinessBackupManager
 import com.example.business.repo.BusinessAnalytics
 import com.example.business.repo.BusinessDashboardMetrics
 import com.example.business.repo.BusinessDateFilter
+import com.example.business.repo.BusinessDueReminder
 import com.example.business.repo.BusinessFinancialReports
 import com.example.business.repo.BusinessRepository
 import com.example.business.repo.CustomerStatementReport
@@ -64,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -115,6 +118,7 @@ data class BusinessUiState(
         digitalWalletBalanceMinor = 0L,
         totalLiquidBalanceMinor = 0L,
     ),
+    val dueReminders: List<BusinessDueReminder> = emptyList(),
     val snackbarMessage: String? = null,
 )
 
@@ -162,9 +166,15 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
     private val useCloudAiFlow = MutableStateFlow(false)
     val useCloudAi: StateFlow<Boolean> = useCloudAiFlow
+    private val assistantErrorFlow = MutableStateFlow<String?>(null)
+    val assistantError: StateFlow<String?> = assistantErrorFlow
+    @Volatile
+    private var lastFailedAssistantQuery: String? = null
+    @Volatile
     private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.BUSINESS)
+    private var assistantQueryJob: Job? = null
     private var geminiStreamJob: Job? = null
-    private var nextUserMsgId = -1L
+    private val nextUserMsgId = java.util.concurrent.atomic.AtomicLong(-1L)
 
     private val coreFlow = activeBusinessIdFlow.flatMapLatest { bizId ->
         combine(
@@ -290,6 +300,12 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             reports = reports,
             sales = docs.sales,
             saleReturns = docs.saleReturns,
+            ledgerEntries = meta.entries,
+            purchases = docs.purchases,
+        )
+        val dueReminders = BusinessAnalytics.computeDueReminders(
+            sales = docs.sales,
+            purchases = docs.purchases,
         )
 
         BusinessUiState(
@@ -312,6 +328,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             saleItemsBySaleId = itemsBySaleId,
             saleReturns = docs.saleReturns,
             purchases = docs.purchases,
+            dueReminders = dueReminders,
             purchaseItemsByPurchaseId = itemsByPurchaseId,
             customerPayments = docs.customerPayments,
             supplierPayments = docs.supplierPayments,
@@ -321,11 +338,12 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             dashboard = dashboard,
             snackbarMessage = snackbar,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = BusinessUiState()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = BusinessUiState()
+        )
 
     init {
         viewModelScope.launch {
@@ -338,13 +356,19 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
 
     private fun loadAssistantHistory(businessId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            val key = BatvioAssistantHistoryStore.businessKey(businessId)
-            val saved = BatvioAssistantHistoryStore.load(getApplication(), key)
-            val savedCtx = BatvioAssistantHistoryStore.loadContext(getApplication(), key, AssistantProfileType.BUSINESS)
-            assistantContext = savedCtx.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = businessId)
-            assistantMessagesFlow.value = saved
-            val minUserId = saved.filter { it.isUser }.minOfOrNull { it.id } ?: 0L
-            nextUserMsgId = minOf(-1L, minUserId - 1L)
+            runCatching {
+                val key = BatvioAssistantHistoryStore.businessKey(businessId)
+                val saved = BatvioAssistantHistoryStore.load(getApplication(), key)
+                val savedCtx = BatvioAssistantHistoryStore.loadContext(getApplication(), key, AssistantProfileType.BUSINESS)
+                val maxSavedId = saved.maxOfOrNull { it.id } ?: 0L
+                BatvioSmartAssistantEngine.ensureIdAbove(maxSavedId)
+                val minUserId = saved.filter { it.isUser }.minOfOrNull { it.id } ?: 0L
+                nextUserMsgId.updateAndGet { current -> minOf(current, minUserId - 1L) }
+                if (activeBusinessIdFlow.value == businessId) {
+                    assistantContext = savedCtx.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = businessId)
+                    assistantMessagesFlow.value = saved
+                }
+            }
         }
     }
 
@@ -424,15 +448,18 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
         if (clean.isEmpty()) return
         val st = uiState.value
         val badge = "Business • ${st.profile.businessName}"
+        assistantErrorFlow.value = null
+        assistantQueryJob?.cancel()
+        geminiStreamJob?.cancel()
         val userMsg = AssistantMessage(
-            id = nextUserMsgId--,
+            id = nextUserMsgId.getAndDecrement(),
             isUser = true,
             text = clean,
             profileBadge = badge,
         )
         assistantMessagesFlow.update { it + userMsg }
         isAssistantProcessingFlow.value = true
-        viewModelScope.launch {
+        assistantQueryJob = viewModelScope.launch {
             try {
                 val snapshot = buildBusinessLedgerSnapshot(st)
                 val ctx = assistantContext.copy(lastProfile = AssistantProfileType.BUSINESS, lastBusinessId = st.activeBusinessId)
@@ -449,6 +476,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     (parsed is ParsedAssistantQuery.OpenEndedAdvisor || parsed is ParsedAssistantQuery.Unknown)
                 if (shouldStreamGemini) {
                     streamGeminiBusinessInternal(clean, st, snapshot, badge)
+                    lastFailedAssistantQuery = null
                     return@launch
                 }
                 val result = withContext(Dispatchers.Default) {
@@ -461,6 +489,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 assistantContext = result.updatedContext
+                lastFailedAssistantQuery = null
                 val updated = assistantMessagesFlow.value + result.message
                 assistantMessagesFlow.value = updated
                 val key = BatvioAssistantHistoryStore.businessKey(st.activeBusinessId)
@@ -468,10 +497,35 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     BatvioAssistantHistoryStore.save(getApplication(), key, updated)
                     BatvioAssistantHistoryStore.saveContext(getApplication(), key, assistantContext)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errDetail = t.message?.take(180)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                lastFailedAssistantQuery = clean
+                assistantErrorFlow.value = "Could not process question: $errDetail"
+                val errMsg = AssistantMessage(
+                    id = BatvioSmartAssistantEngine.nextUniqueId(),
+                    isUser = false,
+                    title = "Business Assistant Error",
+                    text = "Is sawal ka jawab process karte waqt masla aaya: $errDetail",
+                    profileBadge = badge,
+                    noDataFound = true,
+                )
+                assistantMessagesFlow.update { it + errMsg }
             } finally {
                 isAssistantProcessingFlow.value = false
             }
         }
+    }
+
+    fun retryLastAssistantQuery() {
+        val q = lastFailedAssistantQuery?.takeIf { it.isNotBlank() } ?: return
+        assistantErrorFlow.value = null
+        askSmartAssistant(q)
+    }
+
+    fun dismissAssistantError() {
+        assistantErrorFlow.value = null
     }
 
     fun askGeminiCloud(rawQuery: String) {
@@ -499,7 +553,7 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     ) {
         val lang = if (st.prefs.language.isUrdu) AssistantLanguage.URDU_SCRIPT
         else SmartQueryParser.detectLanguage(clean, st.prefs.language.isUrdu)
-        val placeholderId = System.currentTimeMillis()
+        val placeholderId = BatvioSmartAssistantEngine.nextUniqueId()
         val placeholder = AssistantMessage(
             id = placeholderId,
             isUser = false,
@@ -547,8 +601,9 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                     ) else it
                 }
             }
-        } catch (e: Exception) {
-            val errDetail = e.message?.take(180)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            val errDetail = t.message?.take(180)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
             assistantMessagesFlow.update { list ->
                 list.map {
                     if (it.id == placeholderId) it.copy(
@@ -573,7 +628,11 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearAssistantConversation() {
+        assistantQueryJob?.cancel()
         geminiStreamJob?.cancel()
+        isAssistantProcessingFlow.value = false
+        assistantErrorFlow.value = null
+        lastFailedAssistantQuery = null
         val bizId = activeBusinessIdFlow.value
         assistantMessagesFlow.value = emptyList()
         assistantContext = AssistantConversationContext(
@@ -1304,5 +1363,40 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
                 PdfReportGenerator.sharePdfFile(getApplication(), file, "Share Business Report")
             }
         }
+    }
+
+    suspend fun exportBusinessBackupJson(): String = withContext(Dispatchers.IO) {
+        BusinessBackupManager(db).exportBusinessJson()
+    }
+
+    fun importBusinessBackupJson(
+        json: String,
+        replaceExisting: Boolean = false,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    BusinessBackupManager(db).importBusinessJson(json, replaceExisting)
+                }
+            }.fold(
+                onSuccess = { summary ->
+                    val msg = "Business backup restored: ${summary.ledgerEntriesRestored} ledger rows, ${summary.salesRestored} sales, ${summary.purchasesRestored} purchases."
+                    snackbarFlow.value = msg
+                    onResult(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = "Restore failed: ${err.localizedMessage ?: "Invalid backup file"}"
+                    snackbarFlow.value = msg
+                    onResult(false, msg)
+                },
+            )
+        }
+    }
+
+    override fun onCleared() {
+        assistantQueryJob?.cancel()
+        geminiStreamJob?.cancel()
+        super.onCleared()
     }
 }

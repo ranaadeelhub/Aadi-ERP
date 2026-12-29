@@ -76,6 +76,12 @@ fun MembershipStatusBadge(
             Icons.Filled.CheckCircle,
             "Lifetime Premium",
         )
+        status == MembershipStatus.TRIAL -> Quad(
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            Icons.Filled.HourglassTop,
+            status.label,
+        )
         status == MembershipStatus.PREMIUM -> Quad(
             fin.income.copy(alpha = 0.14f),
             fin.income,

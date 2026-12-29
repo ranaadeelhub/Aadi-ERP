@@ -36,9 +36,9 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         (
-          request.auth.token.email_verified == true &&
-          request.auth.token.email is string &&
-          request.auth.token.email.lower() == 'ranaadeelhub@gmail.com'
+          exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.active == true &&
+          get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role in ['OWNER', 'ADMIN']
         ) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -77,27 +77,122 @@ service cloud.firestore {
                'registrationDate', 'lastActiveAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'uid', 'batvioUserId', 'email', 'displayName',
+               'uid', 'batvioUserId', 'email', 'displayName', 'photoUrl',
                'membershipStatus', 'planId', 'planName',
-               'lifetime', 'suspended', 'activatedAt', 'expiryAt',
+               'lifetime', 'suspended', 'trialUsed', 'trialStartAt', 'trialExpiryAt',
+               'activatedAt', 'expiryAt',
                'latestRequestId', 'latestRequestStatus',
+               'subscriptionSource', 'financeEntryCount', 'businessEntryCount',
+               'businessProfileCount', 'assistantUsageCount', 'lastActivityDate',
                'registrationDate', 'lastActiveAt', 'updatedAt'
              ]) &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              isValidBatvioId(data.batvioUserId) &&
              data.email is string && data.email.size() <= 160 &&
              data.displayName is string && data.displayName.size() <= 80 &&
-             data.membershipStatus in ['FREE', 'PENDING', 'PREMIUM', 'EXPIRED', 'REJECTED', 'SUSPENDED'] &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.membershipStatus in ['FREE', 'TRIAL', 'PENDING', 'PREMIUM', 'EXPIRED', 'REJECTED', 'SUSPENDED'] &&
              data.planId is string && data.planId.size() <= 40 &&
              data.planName is string && data.planName.size() <= 60 &&
              data.lifetime is bool &&
              data.suspended is bool &&
+             (!('trialUsed' in data) || data.trialUsed is bool) &&
+             isOptionalTimestamp(data, 'trialStartAt') &&
+             isOptionalTimestamp(data, 'trialExpiryAt') &&
              isOptionalTimestamp(data, 'activatedAt') &&
              isOptionalTimestamp(data, 'expiryAt') &&
+             (!('subscriptionSource' in data) || data.subscriptionSource in ['FREE', 'TRIAL', 'PAYMENT_VERIFIED', 'ADMIN_ACTIVATED', 'ADMIN_REVOKED', 'COMPLIMENTARY']) &&
+             (!('financeEntryCount' in data) || (data.financeEntryCount is int && data.financeEntryCount >= 0 && data.financeEntryCount <= 10000000)) &&
+             (!('businessEntryCount' in data) || (data.businessEntryCount is int && data.businessEntryCount >= 0 && data.businessEntryCount <= 10000000)) &&
+             (!('businessProfileCount' in data) || (data.businessProfileCount is int && data.businessProfileCount >= 0 && data.businessProfileCount <= 10000)) &&
+             (!('assistantUsageCount' in data) || (data.assistantUsageCount is int && data.assistantUsageCount >= 0 && data.assistantUsageCount <= 10000000)) &&
+             isOptionalTimestamp(data, 'lastActivityDate') &&
              data.latestRequestId is string && data.latestRequestId.size() <= 128 &&
              data.latestRequestStatus in ['', 'PENDING', 'APPROVED', 'REJECTED'] &&
              isPastOrNow(data.registrationDate) &&
              isPastOrNow(data.lastActiveAt) &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidSubscriptionRecord(data) {
+      return data.keys().hasAll(['uid', 'status', 'source', 'lifetime', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'uid', 'batvioUserId', 'status', 'source', 'planId', 'planName',
+               'billingCycle', 'paymentProvider', 'lifetime',
+               'trialStartAt', 'trialExpiryAt', 'activatedAt', 'expiryAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.status in ['FREE', 'TRIAL', 'PENDING', 'PREMIUM', 'EXPIRED', 'REJECTED', 'SUSPENDED'] &&
+             data.source in ['FREE', 'TRIAL', 'PAYMENT_VERIFIED', 'ADMIN_ACTIVATED', 'ADMIN_REVOKED', 'COMPLIMENTARY'] &&
+             (!('planId' in data) || (data.planId is string && data.planId.size() <= 40)) &&
+             (!('planName' in data) || (data.planName is string && data.planName.size() <= 60)) &&
+             (!('billingCycle' in data) || data.billingCycle in ['TRIAL', 'MONTHLY', 'YEARLY', 'LIFETIME', 'CUSTOM', 'NONE']) &&
+             (!('paymentProvider' in data) || data.paymentProvider in ['MANUAL_VERIFICATION', 'GOOGLE_PLAY_FUTURE', 'GATEWAY_FUTURE']) &&
+             data.lifetime is bool &&
+             isOptionalTimestamp(data, 'trialStartAt') &&
+             isOptionalTimestamp(data, 'trialExpiryAt') &&
+             isOptionalTimestamp(data, 'activatedAt') &&
+             isOptionalTimestamp(data, 'expiryAt') &&
+             isPastOrNow(data.updatedAt);
+    }
+
+    function isValidUsageEvent(data) {
+      return data.keys().hasAll(['uid', 'eventType', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'eventType', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.eventType in ['FINANCE_ENTRY', 'BUSINESS_ENTRY', 'ASSISTANT_USAGE', 'BUSINESS_PROFILE_CREATED'] &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidAccountActivity(data) {
+      return data.keys().hasAll(['uid', 'eventType', 'detail', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'eventType', 'detail', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.eventType in ['LOGIN', 'SESSION_RESTORE', 'LOGOUT', 'SUBSCRIPTION_CHANGE', 'TRIAL_START'] &&
+             data.detail is string && data.detail.size() <= 160 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['uid', 'dedupeKey', 'type', 'title', 'body', 'read', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'dedupeKey', 'type', 'title', 'body', 'read', 'createdAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.dedupeKey is string && data.dedupeKey.size() >= 2 && data.dedupeKey.size() <= 120 &&
+             data.type is string && data.type.size() >= 2 && data.type.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() <= 400 &&
+             data.read is bool &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.keys().hasAll([
+               'adminUid', 'adminEmail', 'targetUid', 'targetBatvioId',
+               'action', 'previousStatus', 'newStatus', 'reason', 'details', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'adminUid', 'adminEmail', 'targetUid', 'targetBatvioId',
+               'action', 'previousStatus', 'newStatus', 'reason', 'details', 'createdAt'
+             ]) &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.adminEmail is string && data.adminEmail.size() <= 160 &&
+             data.targetUid is string && data.targetUid.size() <= 128 &&
+             data.targetBatvioId is string && data.targetBatvioId.size() <= 30 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.previousStatus is string && data.previousStatus.size() <= 40 &&
+             data.newStatus is string && data.newStatus.size() <= 40 &&
+             data.reason is string && data.reason.size() <= 300 &&
+             data.details is string && data.details.size() <= 400 &&
+             isPastOrNow(data.createdAt);
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll(['paymentProvider', 'trialDurationDays', 'manualVerificationEnabled', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['paymentProvider', 'trialDurationDays', 'manualVerificationEnabled', 'updatedBy', 'updatedAt']) &&
+             data.paymentProvider in ['MANUAL_VERIFICATION', 'GOOGLE_PLAY_FUTURE', 'GATEWAY_FUTURE'] &&
+             data.trialDurationDays is int && data.trialDurationDays >= 1 && data.trialDurationDays <= 90 &&
+             data.manualVerificationEnabled is bool &&
+             data.updatedBy is string && data.updatedBy.size() <= 160 &&
              isPastOrNow(data.updatedAt);
     }
 
@@ -286,7 +381,7 @@ service cloud.firestore {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
 
-      // Users can ONLY create their own initial FREE profile
+      // Users can ONLY create their own initial TRIAL (exactly 14 days, server-bounded) or legacy FREE profile
       allow create: if isValidId(uid) &&
                        isValidMembershipUser(incoming()) &&
                        (
@@ -294,21 +389,38 @@ service cloud.firestore {
                          (
                            isOwner(uid) &&
                            incoming().uid == request.auth.uid &&
-                           incoming().membershipStatus == 'FREE' &&
                            incoming().planId == '' &&
-                           incoming().planName == '' &&
                            incoming().lifetime == false &&
                            incoming().suspended == false &&
                            !('activatedAt' in incoming()) &&
                            !('expiryAt' in incoming()) &&
                            incoming().latestRequestId == '' &&
                            incoming().latestRequestStatus == '' &&
+                           (
+                             (
+                               incoming().membershipStatus == 'FREE' &&
+                               incoming().planName == '' &&
+                               (!('trialUsed' in incoming()) || incoming().trialUsed == false) &&
+                               !('trialStartAt' in incoming()) &&
+                               !('trialExpiryAt' in incoming())
+                             ) ||
+                             (
+                               incoming().membershipStatus == 'TRIAL' &&
+                               incoming().trialUsed == true &&
+                               ('trialStartAt' in incoming()) &&
+                               incoming().trialStartAt == request.time &&
+                               ('trialExpiryAt' in incoming()) &&
+                               incoming().trialExpiryAt is timestamp &&
+                               incoming().trialExpiryAt >= request.time + duration.value(13, 'd') &&
+                               incoming().trialExpiryAt <= request.time + duration.value(14, 'd') + duration.value(10, 'm')
+                             )
+                           ) &&
                            existsAfter(/databases/$(database)/documents/userIdIndex/$(incoming().batvioUserId)) &&
                            getAfter(/databases/$(database)/documents/userIdIndex/$(incoming().batvioUserId)).data.uid == request.auth.uid
                          )
                        );
 
-      // Action-based update preventing self-upgrade
+      // Action-based update preventing self-upgrade or trial reset
       allow update: if isValidMembershipUser(incoming()) &&
                        isValidId(uid) &&
                        incoming().uid == existing().uid &&
@@ -319,12 +431,16 @@ service cloud.firestore {
                          (
                            isOwner(uid) &&
                            (
-                             // Action 1: Profile / heartbeat update
-                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveAt', 'updatedAt']) ||
+                             // Action 1: Profile / heartbeat / privacy-safe usage counters (never resets trial or membership!)
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'displayName', 'email', 'photoUrl', 'lastActiveAt', 'updatedAt',
+                               'financeEntryCount', 'businessEntryCount', 'businessProfileCount',
+                               'assistantUsageCount', 'lastActivityDate'
+                             ]) ||
                              // Action 2: Submit payment request (moves to PENDING only; linked request must existAfter)
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly(['membershipStatus', 'latestRequestId', 'latestRequestStatus', 'lastActiveAt', 'updatedAt']) &&
-                               existing().membershipStatus in ['FREE', 'EXPIRED', 'REJECTED', 'PENDING'] &&
+                               existing().membershipStatus in ['FREE', 'TRIAL', 'EXPIRED', 'REJECTED', 'PENDING'] &&
                                existing().suspended == false &&
                                incoming().membershipStatus == 'PENDING' &&
                                incoming().latestRequestStatus == 'PENDING' &&
@@ -336,12 +452,22 @@ service cloud.firestore {
                              // Action 3: Server-time verified expiry transition (cannot extend or activate!)
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly(['membershipStatus', 'updatedAt']) &&
-                               existing().membershipStatus == 'PREMIUM' &&
-                               existing().lifetime == false &&
-                               ('expiryAt' in existing()) &&
-                               existing().expiryAt is timestamp &&
-                               existing().expiryAt < request.time &&
-                               incoming().membershipStatus == 'EXPIRED'
+                               incoming().membershipStatus == 'EXPIRED' &&
+                               (
+                                 (
+                                   existing().membershipStatus == 'PREMIUM' &&
+                                   existing().lifetime == false &&
+                                   ('expiryAt' in existing()) &&
+                                   existing().expiryAt is timestamp &&
+                                   existing().expiryAt < request.time
+                                 ) ||
+                                 (
+                                   existing().membershipStatus == 'TRIAL' &&
+                                   ('trialExpiryAt' in existing()) &&
+                                   existing().trialExpiryAt is timestamp &&
+                                   existing().trialExpiryAt < request.time
+                                 )
+                               )
                              )
                            )
                          )
@@ -463,6 +589,102 @@ service cloud.firestore {
       allow create: if isValidId(logId) && isAdmin() && isValidAdminLog(incoming()) &&
                        incoming().adminUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // 12. Role-Based Admin Access Control (never client-writable; grant via Firebase Console/server only)
+    match /admin_roles/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // 13. Centralized Subscriptions (mirrored plan state per UID)
+    match /subscriptions/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidSubscriptionRecord(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(uid) &&
+          incoming().uid == request.auth.uid &&
+          incoming().status in ['FREE', 'TRIAL'] &&
+          incoming().lifetime == false &&
+          incoming().source in ['FREE', 'TRIAL'] &&
+          (
+            incoming().status == 'FREE' ||
+            (
+              ('trialStartAt' in incoming()) &&
+              incoming().trialStartAt == request.time &&
+              ('trialExpiryAt' in incoming()) &&
+              incoming().trialExpiryAt is timestamp &&
+              incoming().trialExpiryAt >= request.time + duration.value(13, 'd') &&
+              incoming().trialExpiryAt <= request.time + duration.value(14, 'd') + duration.value(10, 'm')
+            )
+          )
+        )
+      );
+      allow update: if isValidId(uid) && isValidSubscriptionRecord(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(uid) &&
+          incoming().uid == existing().uid &&
+          incoming().status == 'EXPIRED' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          (
+            (existing().status == 'TRIAL' && existing().trialExpiryAt < request.time) ||
+            (existing().status == 'PREMIUM' && existing().lifetime == false && existing().expiryAt < request.time)
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 14. Privacy-Safe Usage Events (event type counts only — NO financial amounts/descriptions/receipts/chat text)
+    match /usage_events/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(eventId) && isSignedIn() && isValidUsageEvent(incoming()) &&
+                       incoming().uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // 15. Account Activity (login, restore, logout, trial/subscription events)
+    match /account_activity/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(activityId) && isSignedIn() && isValidAccountActivity(incoming()) &&
+                       incoming().uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // 16. Deduplicated In-App Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId) && isSignedIn() && isValidNotification(incoming()) &&
+                       (isAdmin() || incoming().uid == request.auth.uid);
+      allow update: if isValidId(notifId) && isSignedIn() && (
+        isAdmin() ||
+        (existing().uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 17. Structured Admin Audit Logs (immutable; previousStatus -> newStatus + reason)
+    match /admin_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAdminAuditLog(incoming()) &&
+                       incoming().adminUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // 18. Configurable Global App Settings (payment provider, trial duration)
+    match /app_settings/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId) && isAdmin() && isValidAppSettings(incoming());
+      allow delete: if isValidId(docId) && isAdmin();
     }
   }
 }

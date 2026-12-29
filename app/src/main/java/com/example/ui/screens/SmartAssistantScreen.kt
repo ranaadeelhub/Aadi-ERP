@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -114,6 +114,9 @@ fun SmartAssistantScreen(
     onToggleBookmark: (Long) -> Unit = {},
     onConfirmAction: (Long) -> Unit = {},
     onCancelAction: (Long) -> Unit = {},
+    errorMessage: String? = null,
+    onRetryLastQuery: (() -> Unit)? = null,
+    onDismissError: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -145,7 +148,9 @@ fun SmartAssistantScreen(
     LaunchedEffect(displayedMessages.size, isProcessing, showSavedOnly) {
         val total = displayedMessages.size + (if (isProcessing && !showSavedOnly) 1 else 0)
         if (total > 0 && !showSavedOnly) {
-            listState.animateScrollToItem(total)
+            runCatching {
+                listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+            }
         }
     }
 
@@ -191,6 +196,8 @@ fun SmartAssistantScreen(
             speechLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
             voiceHint = "Is device par voice typing service available nahi hai."
+        } catch (_: Exception) {
+            voiceHint = "Voice input is waqt available nahi hai. Kripya type karke poochhein."
         }
     }
 
@@ -495,7 +502,10 @@ fun SmartAssistantScreen(
                     }
                 }
 
-                items(displayedMessages, key = { it.id }) { msg ->
+                itemsIndexed(
+                    items = displayedMessages,
+                    key = { index, msg -> "msg_${index}_${msg.id}" },
+                ) { _, msg ->
                     AssistantMessageBubble(
                         message = msg,
                         onSuggestionClick = { submitQuery(it) },
@@ -537,6 +547,53 @@ fun SmartAssistantScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!errorMessage.isNullOrBlank() && !showSavedOnly) {
+                    item(key = "assistant_error_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = fin.expense.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, fin.expense.copy(alpha = 0.38f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("assistant_error_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = fin.expense,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (onRetryLastQuery != null) {
+                                        Button(
+                                            onClick = onRetryLastQuery,
+                                            enabled = !isProcessing,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("assistant_retry_button"),
+                                        ) {
+                                            Text("Retry")
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = onDismissError,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("assistant_dismiss_error_button"),
+                                    ) {
+                                        Text("Dismiss")
+                                    }
                                 }
                             }
                         }
@@ -1033,9 +1090,11 @@ private fun AssistantMessageBubble(
                     }
                     IconButton(
                         onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("BATVIO Assistant", shareText))
-                            copied = true
+                            runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("BATVIO Assistant", shareText))
+                                copied = true
+                            }
                         },
                         modifier = Modifier
                             .size(48.dp)
@@ -1068,7 +1127,10 @@ private fun AssistantMessageBubble(
                                 putExtra(Intent.EXTRA_TEXT, shareText)
                             }
                             runCatching {
-                                context.startActivity(Intent.createChooser(sendIntent, "Share summary"))
+                                val chooser = Intent.createChooser(sendIntent, "Share summary").apply {
+                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(chooser)
                             }
                         },
                         modifier = Modifier
@@ -1141,7 +1203,7 @@ private fun AssistantChartBarsSection(bars: List<AssistantChartBar>) {
                             .clip(RoundedCornerShape(999.dp))
                             .background(fin.glassBorder.copy(alpha = 0.45f))
                     ) {
-                        val safeFrac = bar.fraction.coerceIn(0f, 1f)
+                        val safeFrac = if (bar.fraction.isFinite()) bar.fraction.coerceIn(0f, 1f) else 0f
                         if (safeFrac > 0f) {
                             Box(
                                 modifier = Modifier

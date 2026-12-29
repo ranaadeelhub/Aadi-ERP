@@ -509,7 +509,7 @@ fun CategoryLedgerScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(filteredTxs, key = { _, tx -> tx.id }) { idx, tx ->
+                    itemsIndexed(filteredTxs.distinctBy { it.id }, key = { idx, tx -> "cat_tx_${tx.id}_$idx" }) { idx, tx ->
                         val accName = accountMap[tx.accountId]?.name ?: "Account #${tx.accountId}"
                         val hasReceipt = state.attachmentsByTxId[tx.id]?.isNotEmpty() == true
                         StyledLedgerTransactionRow(

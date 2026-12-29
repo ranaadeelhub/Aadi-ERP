@@ -31,17 +31,21 @@ class MembershipRepository(
     private fun requireUser(): FirebaseUser =
         auth.currentUser ?: error("Please sign in with Google first.")
 
-    fun isVerifiedAdmin(user: FirebaseUser?): Boolean {
-        val email = user?.email ?: return false
-        return user.isEmailVerified && email.equals(MembershipConstants.ADMIN_EMAIL, ignoreCase = true)
-    }
-
+    /**
+     * Strict role-based admin verification.
+     * NEVER grants admin access purely from email address or Google registration.
+     */
     suspend fun checkIsAdmin(user: FirebaseUser?): Boolean {
         if (user == null) return false
-        if (isVerifiedAdmin(user)) return true
         return try {
-            val doc = db.collection("admins").document(user.uid).get().await()
-            doc.exists()
+            val roleDoc = db.collection("admin_roles").document(user.uid).get().await()
+            if (roleDoc.exists()) {
+                val active = roleDoc.getBoolean("active") == true
+                val role = roleDoc.getString("role").orEmpty().uppercase()
+                if (active && role in setOf("OWNER", "ADMIN")) return true
+            }
+            val legacyDoc = db.collection("admins").document(user.uid).get().await()
+            legacyDoc.exists()
         } catch (_: Exception) {
             false
         }
@@ -61,10 +65,14 @@ class MembershipRepository(
                     .ifBlank { "BATVIO Member" }
                     .take(80)
                 val safeEmail = user.email.orEmpty().take(160)
+                val safePhoto = user.photoUrl?.toString().orEmpty()
+                    .ifBlank { existingSnap.getString("photoUrl").orEmpty() }
+                    .take(500)
                 userRef.update(
                     mapOf(
                         "displayName" to safeName,
                         "email" to safeEmail,
+                        "photoUrl" to safePhoto,
                         "lastActiveAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -97,6 +105,9 @@ class MembershipRepository(
 
                     val safeName = user.displayName.orEmpty().ifBlank { "BATVIO Member" }.take(80)
                     val safeEmail = user.email.orEmpty().take(160)
+                    val safePhoto = user.photoUrl?.toString().orEmpty().take(500)
+                    val nowMillis = System.currentTimeMillis()
+                    val trialExpiryTs = Timestamp(Date(nowMillis + MembershipConstants.TRIAL_DURATION_MILLIS))
 
                     val counterPayload = mapOf(
                         "nextSeq" to nextSeq,
@@ -119,15 +130,36 @@ class MembershipRepository(
                             "batvioUserId" to batvioId,
                             "email" to safeEmail,
                             "displayName" to safeName,
-                            "membershipStatus" to MembershipStatus.FREE.name,
+                            "photoUrl" to safePhoto,
+                            "membershipStatus" to MembershipStatus.TRIAL.name,
                             "planId" to "",
-                            "planName" to "",
+                            "planName" to "14-Day Free Trial",
                             "lifetime" to false,
                             "suspended" to false,
+                            "trialUsed" to true,
+                            "trialStartAt" to FieldValue.serverTimestamp(),
+                            "trialExpiryAt" to trialExpiryTs,
                             "latestRequestId" to "",
                             "latestRequestStatus" to "",
                             "registrationDate" to FieldValue.serverTimestamp(),
                             "lastActiveAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    tx.set(
+                        db.collection("subscriptions").document(user.uid),
+                        mapOf(
+                            "uid" to user.uid,
+                            "batvioUserId" to batvioId,
+                            "status" to MembershipStatus.TRIAL.name,
+                            "source" to SubscriptionSource.TRIAL.name,
+                            "planId" to "",
+                            "planName" to "14-Day Free Trial",
+                            "billingCycle" to "TRIAL",
+                            "paymentProvider" to PaymentProviderType.MANUAL_VERIFICATION.name,
+                            "lifetime" to false,
+                            "trialStartAt" to FieldValue.serverTimestamp(),
+                            "trialExpiryAt" to trialExpiryTs,
                             "updatedAt" to FieldValue.serverTimestamp(),
                         )
                     )
@@ -137,7 +169,12 @@ class MembershipRepository(
                         batvioUserId = batvioId,
                         email = safeEmail,
                         displayName = safeName,
-                        membershipStatus = MembershipStatus.FREE.name,
+                        photoUrl = safePhoto,
+                        membershipStatus = MembershipStatus.TRIAL.name,
+                        planName = "14-Day Free Trial",
+                        trialUsed = true,
+                        trialStartAt = Timestamp(Date(nowMillis)),
+                        trialExpiryAt = trialExpiryTs,
                     )
                 }
             }.await()
@@ -225,10 +262,187 @@ class MembershipRepository(
                 qs.toObjects(AdminLogEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
 
+    fun observeAdminAuditLogs(): Flow<List<AdminAuditLogEntry>> =
+        db.collection("admin_audit_logs")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(150)
+            .snapshots()
+            .map { qs ->
+                qs.toObjects(AdminAuditLogEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    fun observeAppSettings(): Flow<AppSettingsConfig> =
+        db.collection("app_settings").document(MembershipConstants.APP_SETTINGS_DOC)
+            .snapshots()
+            .map { snap ->
+                snap.toObject(AppSettingsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: AppSettingsConfig()
+            }
+
+    fun observeOwnNotifications(uid: String): Flow<List<AppNotificationEntry>> =
+        db.collection("notifications")
+            .whereEqualTo("uid", uid)
+            .snapshots()
+            .map { qs ->
+                qs.toObjects(AppNotificationEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeUserActivity(uid: String): Flow<List<AccountActivityEntry>> =
+        db.collection("account_activity")
+            .whereEqualTo("uid", uid)
+            .snapshots()
+            .map { qs ->
+                qs.toObjects(AccountActivityEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    .take(40)
+            }
+
+    suspend fun recordUsageEvent(eventType: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.success(Unit)
+        val counterField = when (eventType) {
+            SubscriptionManager.EVENT_FINANCE_ENTRY -> "financeEntryCount"
+            SubscriptionManager.EVENT_BUSINESS_ENTRY -> "businessEntryCount"
+            SubscriptionManager.EVENT_ASSISTANT_USAGE -> "assistantUsageCount"
+            SubscriptionManager.EVENT_BUSINESS_PROFILE_CREATED -> "businessProfileCount"
+            else -> return Result.success(Unit)
+        }
+        return try {
+            val batch = db.batch()
+            batch.set(
+                db.collection("usage_events").document(),
+                mapOf(
+                    "uid" to user.uid,
+                    "eventType" to eventType,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.update(
+                db.collection("users").document(user.uid),
+                mapOf(
+                    counterField to FieldValue.increment(1L),
+                    "lastActivityDate" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-blocking best-effort telemetry; never interrupt offline finance actions
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun recordAccountActivity(eventType: String, detail: String = ""): Result<Unit> {
+        val user = auth.currentUser ?: return Result.success(Unit)
+        return try {
+            db.collection("account_activity").document().set(
+                mapOf(
+                    "uid" to user.uid,
+                    "eventType" to eventType,
+                    "detail" to detail.take(160),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun saveInAppNotificationIfAbsent(uid: String, spec: DueNotificationSpec): Result<Unit> {
+        if (uid.isBlank() || spec.dedupeKey.isBlank()) return Result.success(Unit)
+        val safeDocId = "${uid.take(24)}_${spec.dedupeKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(90)}"
+        val ref = db.collection("notifications").document(safeDocId)
+        return try {
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "uid" to uid,
+                        "dedupeKey" to spec.dedupeKey.take(120),
+                        "type" to spec.type.take(60),
+                        "title" to spec.title.take(120),
+                        "body" to spec.body.take(400),
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun markNotificationRead(notifId: String): Result<Unit> {
+        if (notifId.isBlank()) return Result.success(Unit)
+        return try {
+            db.collection("notifications").document(notifId).update("read", true).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "notifications/$notifId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAppSettings(config: AppSettingsConfig): Result<Unit> {
+        val path = "app_settings/${MembershipConstants.APP_SETTINGS_DOC}"
+        return try {
+            val admin = requireUser()
+            val adminEmail = admin.email.orEmpty().take(160)
+            val batch = db.batch()
+            batch.set(
+                db.collection("app_settings").document(MembershipConstants.APP_SETTINGS_DOC),
+                mapOf(
+                    "paymentProvider" to PaymentProviderType.fromRaw(config.paymentProvider).name,
+                    "trialDurationDays" to config.trialDurationDays.coerceIn(1L, 90L),
+                    "manualVerificationEnabled" to config.manualVerificationEnabled,
+                    "updatedBy" to adminEmail,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.set(
+                db.collection("admin_audit_logs").document(),
+                mapOf(
+                    "adminUid" to admin.uid,
+                    "adminEmail" to adminEmail,
+                    "targetUid" to "",
+                    "targetBatvioId" to "",
+                    "action" to "UPDATE_APP_SETTINGS",
+                    "previousStatus" to "",
+                    "newStatus" to config.paymentProvider,
+                    "reason" to "Updated global subscription settings",
+                    "details" to "Provider=${config.paymentProvider}, Trial=${config.trialDurationDays}d, Manual=${config.manualVerificationEnabled}".take(400),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncExpiredStatusIfPast(user: MembershipUser): Result<Unit> {
-        val expiryMs = user.expiryAt?.toDate()?.time ?: return Result.success(Unit)
-        if (user.statusEnum != MembershipStatus.PREMIUM || user.lifetime) return Result.success(Unit)
-        if (System.currentTimeMillis() < expiryMs) return Result.success(Unit)
+        val isTrialPast = user.statusEnum == MembershipStatus.TRIAL &&
+            (user.trialExpiryAt?.toDate()?.time?.let { System.currentTimeMillis() >= it } == true)
+        val isPremiumPast = user.statusEnum == MembershipStatus.PREMIUM && !user.lifetime &&
+            (user.expiryAt?.toDate()?.time?.let { System.currentTimeMillis() >= it } == true)
+        if (!isTrialPast && !isPremiumPast) return Result.success(Unit)
+        val previousStatus = if (isTrialPast) MembershipStatus.TRIAL.name else MembershipStatus.PREMIUM.name
+        val noteText = if (isTrialPast) "14-day free trial ended." else "Premium expiry date reached."
         val path = "users/${user.uid}"
         return try {
             val batch = db.batch()
@@ -246,10 +460,10 @@ class MembershipRepository(
                     "uid" to user.uid,
                     "batvioUserId" to user.batvioUserId,
                     "action" to "AUTO_EXPIRED",
-                    "previousStatus" to MembershipStatus.PREMIUM.name,
+                    "previousStatus" to previousStatus,
                     "newStatus" to MembershipStatus.EXPIRED.name,
                     "planName" to user.planName,
-                    "note" to "Premium expiry date reached.",
+                    "note" to noteText,
                     "actorEmail" to user.email.take(160),
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
@@ -567,6 +781,11 @@ class MembershipRepository(
         suspended: Boolean,
         expiryMillis: Long?,
         note: String,
+        source: SubscriptionSource = when {
+            newStatus == MembershipStatus.PREMIUM -> SubscriptionSource.ADMIN_ACTIVATED
+            actionLabel.contains("REVOKE", true) || newStatus == MembershipStatus.FREE -> SubscriptionSource.ADMIN_REVOKED
+            else -> targetUser.sourceEnum
+        },
     ): Result<Unit> {
         val path = "users/${targetUser.uid}"
         return try {
@@ -577,6 +796,7 @@ class MembershipRepository(
 
             val update = mutableMapOf<String, Any>(
                 "membershipStatus" to newStatus.name,
+                "subscriptionSource" to source.name,
                 "planId" to planId.take(40),
                 "planName" to planName.take(60),
                 "lifetime" to lifetime,
@@ -593,6 +813,27 @@ class MembershipRepository(
             }
             batch.update(userRef, update)
 
+            val subMap = mutableMapOf<String, Any>(
+                "uid" to targetUser.uid,
+                "batvioUserId" to targetUser.batvioUserId,
+                "status" to newStatus.name,
+                "source" to source.name,
+                "planId" to planId.take(40),
+                "planName" to planName.take(60),
+                "billingCycle" to SubscriptionManager.resolveBillingCycle(planId, lifetime, newStatus == MembershipStatus.TRIAL),
+                "paymentProvider" to PaymentProviderType.MANUAL_VERIFICATION.name,
+                "lifetime" to lifetime,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (newStatus == MembershipStatus.PREMIUM) {
+                subMap["activatedAt"] = FieldValue.serverTimestamp()
+            }
+            if (expiryMillis != null && !lifetime) {
+                subMap["expiryAt"] = Timestamp(Date(expiryMillis))
+            }
+            batch.set(db.collection("subscriptions").document(targetUser.uid), subMap)
+
+            val cleanNote = note.trim().ifBlank { "$actionLabel -> ${newStatus.name}" }.take(300)
             batch.set(
                 db.collection("membershipHistory").document(),
                 mapOf(
@@ -602,7 +843,7 @@ class MembershipRepository(
                     "previousStatus" to targetUser.statusEnum.name,
                     "newStatus" to newStatus.name,
                     "planName" to planName.take(60),
-                    "note" to note.take(300),
+                    "note" to cleanNote,
                     "actorEmail" to adminEmail,
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
@@ -615,7 +856,22 @@ class MembershipRepository(
                     "action" to actionLabel.take(60),
                     "targetUid" to targetUser.uid,
                     "targetBatvioId" to targetUser.batvioUserId,
-                    "details" to note.ifBlank { "${targetUser.batvioUserId}: $actionLabel -> ${newStatus.name}" }.take(400),
+                    "details" to cleanNote.take(400),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.set(
+                db.collection("admin_audit_logs").document(),
+                mapOf(
+                    "adminUid" to admin.uid,
+                    "adminEmail" to adminEmail,
+                    "targetUid" to targetUser.uid,
+                    "targetBatvioId" to targetUser.batvioUserId,
+                    "action" to actionLabel.take(60),
+                    "previousStatus" to targetUser.statusEnum.name,
+                    "newStatus" to newStatus.name,
+                    "reason" to cleanNote,
+                    "details" to "${targetUser.batvioUserId}: ${targetUser.statusEnum.name} -> ${newStatus.name} ($planName)".take(400),
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
             )

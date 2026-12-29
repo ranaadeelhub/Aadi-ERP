@@ -14,10 +14,39 @@ object MembershipConstants {
     const val PAYMENT_SETTINGS_DOC = "paymentSettings"
     const val USER_COUNTER_DOC = "users"
     const val FREE_MAX_BUSINESS_PROFILES = 2
+    const val TRIAL_DURATION_DAYS = 14L
+    const val TRIAL_DURATION_MILLIS = TRIAL_DURATION_DAYS * 24L * 60L * 60L * 1000L
+    const val APP_SETTINGS_DOC = "global"
+}
+
+enum class SubscriptionSource(val label: String) {
+    FREE("Free"),
+    TRIAL("Free Trial"),
+    PAYMENT_VERIFIED("Payment Verified"),
+    ADMIN_ACTIVATED("Admin Activated Premium"),
+    ADMIN_REVOKED("Admin Revoked Premium"),
+    COMPLIMENTARY("Complimentary Access");
+
+    companion object {
+        fun fromRaw(raw: String?): SubscriptionSource =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FREE
+    }
+}
+
+enum class PaymentProviderType(val label: String) {
+    MANUAL_VERIFICATION("Manual Verification (Bank / JazzCash / Easypaisa)"),
+    GOOGLE_PLAY_FUTURE("Google Play Billing (Future Integration)"),
+    GATEWAY_FUTURE("External Payment Gateway (Future Integration)");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentProviderType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MANUAL_VERIFICATION
+    }
 }
 
 enum class MembershipStatus(val label: String) {
     FREE("Free Member"),
+    TRIAL("Free Trial"),
     PENDING("Payment Pending"),
     PREMIUM("Premium Active"),
     EXPIRED("Premium Expired"),
@@ -60,21 +89,122 @@ data class MembershipUser(
     val batvioUserId: String = "",
     val email: String = "",
     val displayName: String = "",
+    val photoUrl: String = "",
     val membershipStatus: String = MembershipStatus.FREE.name,
     val planId: String = "",
     val planName: String = "",
     val lifetime: Boolean = false,
     val suspended: Boolean = false,
+    val trialUsed: Boolean = false,
+    val trialStartAt: Timestamp? = null,
+    val trialExpiryAt: Timestamp? = null,
     val activatedAt: Timestamp? = null,
     val expiryAt: Timestamp? = null,
     val latestRequestId: String = "",
     val latestRequestStatus: String = "",
+    val subscriptionSource: String = SubscriptionSource.FREE.name,
+    val financeEntryCount: Long = 0L,
+    val businessEntryCount: Long = 0L,
+    val businessProfileCount: Long = 0L,
+    val assistantUsageCount: Long = 0L,
+    val lastActivityDate: Timestamp? = null,
     val registrationDate: Timestamp? = null,
     val lastActiveAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 ) {
     val statusEnum: MembershipStatus get() = MembershipStatus.fromRaw(membershipStatus)
+    val sourceEnum: SubscriptionSource get() = SubscriptionSource.fromRaw(subscriptionSource)
 }
+
+@Keep
+@IgnoreExtraProperties
+data class SubscriptionRecord(
+    @DocumentId val docId: String = "",
+    val uid: String = "",
+    val batvioUserId: String = "",
+    val status: String = MembershipStatus.FREE.name,
+    val source: String = SubscriptionSource.FREE.name,
+    val planId: String = "",
+    val planName: String = "",
+    val billingCycle: String = "NONE", // TRIAL, MONTHLY, YEARLY, LIFETIME, CUSTOM, NONE
+    val paymentProvider: String = PaymentProviderType.MANUAL_VERIFICATION.name,
+    val lifetime: Boolean = false,
+    val trialStartAt: Timestamp? = null,
+    val trialExpiryAt: Timestamp? = null,
+    val activatedAt: Timestamp? = null,
+    val expiryAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UsageEventEntry(
+    @DocumentId val docId: String = "",
+    val uid: String = "",
+    val eventType: String = "", // FINANCE_ENTRY, BUSINESS_ENTRY, ASSISTANT_USAGE, BUSINESS_PROFILE_CREATED
+    val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AccountActivityEntry(
+    @DocumentId val docId: String = "",
+    val uid: String = "",
+    val eventType: String = "", // LOGIN, SESSION_RESTORE, LOGOUT, SUBSCRIPTION_CHANGE, TRIAL_START
+    val detail: String = "",
+    val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotificationEntry(
+    @DocumentId val docId: String = "",
+    val uid: String = "",
+    val dedupeKey: String = "",
+    val type: String = "",
+    val title: String = "",
+    val body: String = "",
+    val read: Boolean = false,
+    val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRoleEntry(
+    @DocumentId val docId: String = "",
+    val uid: String = "",
+    val role: String = "ADMIN", // OWNER, ADMIN
+    val active: Boolean = false,
+    val grantedBy: String = "",
+    val grantedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAuditLogEntry(
+    @DocumentId val docId: String = "",
+    val adminUid: String = "",
+    val adminEmail: String = "",
+    val targetUid: String = "",
+    val targetBatvioId: String = "",
+    val action: String = "",
+    val previousStatus: String = "",
+    val newStatus: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppSettingsConfig(
+    @DocumentId val docId: String = "",
+    val paymentProvider: String = PaymentProviderType.MANUAL_VERIFICATION.name,
+    val trialDurationDays: Long = MembershipConstants.TRIAL_DURATION_DAYS,
+    val manualVerificationEnabled: Boolean = true,
+    val updatedBy: String = "",
+    val updatedAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -176,11 +306,15 @@ data class CachedMembershipSnapshot(
     val batvioUserId: String = "",
     val email: String = "",
     val displayName: String = "",
+    val photoUrl: String = "",
     val membershipStatus: MembershipStatus = MembershipStatus.FREE,
     val planId: String = "",
     val planName: String = "",
     val lifetime: Boolean = false,
     val suspended: Boolean = false,
+    val trialUsed: Boolean = false,
+    val trialStartAtMillis: Long = 0L,
+    val trialExpiryAtMillis: Long = 0L,
     val registrationDateMillis: Long = 0L,
     val activatedAtMillis: Long = 0L,
     val expiryAtMillis: Long = 0L,
@@ -197,15 +331,22 @@ data class AdminAnalyticsSummary(
     val newThisMonth: Int = 0,
     val activeLast7Days: Int = 0,
     val freeUsers: Int = 0,
+    val trialUsers: Int = 0,
+    val expiredTrialUsers: Int = 0,
     val pendingUsers: Int = 0,
     val premiumUsers: Int = 0,
     val lifetimeUsers: Int = 0,
     val expiredUsers: Int = 0,
+    val expiredPremiumUsers: Int = 0,
     val suspendedUsers: Int = 0,
     val pendingRequests: Int = 0,
     val approvedPayments: Int = 0,
     val totalRevenuePkr: Long = 0L,
     val conversionRatePercent: Double = 0.0,
+    val totalBusinessProfiles: Long = 0L,
+    val assistantUsageEvents: Long = 0L,
+    val financeEntryEvents: Long = 0L,
+    val businessEntryEvents: Long = 0L,
 )
 
 fun normalizeTransactionRef(raw: String): String =

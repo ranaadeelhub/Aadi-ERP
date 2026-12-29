@@ -211,6 +211,20 @@ fun BusinessPartiesScreen(
                             summary.customer.address.contains(q, true)
                         matchesArchive && matchesQuery
                     }
+                    item {
+                        val overdueRec = state.dueReminders.count { it.isReceivable && it.isOverdue }
+                        GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text(if (isUrdu) "کل وصول طلب رقم" else "Total Receivables", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(MoneyFormat.format(state.dashboard.customerReceivablesMinor, currency), style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold), color = fin.warning)
+                                }
+                                if (overdueRec > 0) {
+                                    Text(if (isUrdu) "$overdueRec زائد المعیاد" else "$overdueRec Overdue", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fin.expense)
+                                }
+                            }
+                        }
+                    }
                     if (list.isEmpty()) {
                         item {
                             EmptyStateCard(
@@ -223,7 +237,7 @@ fun BusinessPartiesScreen(
                             )
                         }
                     } else {
-                        items(list, key = { it.customer.id }) { summary ->
+                        items(list.distinctBy { it.customer.id }, key = { "cust_${it.customer.id}" }) { summary ->
                             val c = summary.customer
                             GlassCard(
                                 cornerRadius = 18.dp,
@@ -339,6 +353,20 @@ fun BusinessPartiesScreen(
                             summary.supplier.address.contains(q, true)
                         matchesArchive && matchesQuery
                     }
+                    item {
+                        val overduePay = state.dueReminders.count { !it.isReceivable && it.isOverdue }
+                        GlassCard(cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text(if (isUrdu) "کل واجب الادا رقم" else "Total Payables", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(MoneyFormat.format(state.dashboard.supplierPayablesMinor, currency), style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold), color = fin.expense)
+                                }
+                                if (overduePay > 0) {
+                                    Text(if (isUrdu) "$overduePay زائد المعیاد" else "$overduePay Overdue", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = fin.expense)
+                                }
+                            }
+                        }
+                    }
                     if (list.isEmpty()) {
                         item {
                             EmptyStateCard(
@@ -351,7 +379,7 @@ fun BusinessPartiesScreen(
                             )
                         }
                     } else {
-                        items(list, key = { it.supplier.id }) { summary ->
+                        items(list.distinctBy { it.supplier.id }, key = { "sup_${it.supplier.id}" }) { summary ->
                             val s = summary.supplier
                             GlassCard(
                                 cornerRadius = 18.dp,
@@ -486,7 +514,7 @@ fun BusinessPartiesScreen(
                         matchesArchive && matchesQuery
                     }
 
-                    items(filteredAccounts, key = { it.id }) { acc ->
+                    items(filteredAccounts.distinctBy { it.id }, key = { "biz_acc_${it.id}" }) { acc ->
                         val alloc = allocationsById[acc.id]
                         val bal = alloc?.currentBalanceMinor ?: state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                         val received = alloc?.totalReceivedMinor ?: 0L

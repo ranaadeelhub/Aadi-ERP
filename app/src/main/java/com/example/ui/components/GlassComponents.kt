@@ -134,7 +134,7 @@ fun AadiGlassBackground(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 20.dp,
     secondary: Boolean = false,
     onClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
@@ -147,7 +147,7 @@ fun GlassCard(
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
             fin.glassHighlight,
-            fin.glassBorder.copy(alpha = if (fin.isDark) 0.55f else 0.65f)
+            fin.glassBorder.copy(alpha = if (fin.isDark) 0.50f else 0.60f)
         )
     )
 
@@ -160,7 +160,7 @@ fun GlassCard(
     Surface(
         modifier = modifier
             .shadow(
-                elevation = 10.dp,
+                elevation = 6.dp,
                 shape = shape,
                 ambientColor = fin.softShadow,
                 spotColor = fin.softShadow,

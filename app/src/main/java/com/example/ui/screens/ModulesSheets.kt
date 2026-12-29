@@ -276,7 +276,7 @@ private fun FamilyMembersSection(
         val finColors = LocalFinanceColors.current
         val allSplits = remember(state.splitsByTxId) { state.splitsByTxId.values.flatten() }
         LazyColumn(modifier = Modifier.height(380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.members, key = { it.id }) { m ->
+            items(state.members.distinctBy { it.id }, key = { "mem_${it.id}" }) { m ->
                 val relation = remember(m.relationship) { FamilyRelationType.fromRelationship(m.relationship) }
                 val memberReport = remember(m.id, state.accounts, state.transactions, allSplits, state.loans) {
                     FinanceAnalytics.computeMemberStatement(
@@ -475,7 +475,7 @@ private fun FamilyMembersSection(
             }
         } else {
             LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.deletedMembers, key = { it.id }) { m ->
+                items(state.deletedMembers.distinctBy { it.id }, key = { "del_mem_${it.id}" }) { m ->
                     val txCount = state.transactions.count { tx ->
                         tx.memberId == m.id || (state.splitsByTxId[tx.id]?.any { it.memberId == m.id } == true)
                     }
@@ -761,7 +761,7 @@ private fun LoansSection(
     }
     Spacer(Modifier.height(12.dp))
     LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.loans, key = { it.id }) { loan ->
+        items(state.loans.distinctBy { it.id }, key = { "loan_${it.id}" }) { loan ->
             val remaining = (loan.principalMinor - loan.paidMinor).coerceAtLeast(0L)
             val isOverdue = remaining > 0L && loan.dueDateMillis != null && loan.dueDateMillis < now
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -1037,7 +1037,7 @@ private fun BillsSection(
     }
     Spacer(Modifier.height(12.dp))
     LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.bills, key = { it.id }) { bill ->
+        items(state.bills.distinctBy { it.id }, key = { "bill_${it.id}" }) { bill ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -1224,7 +1224,7 @@ private fun InstallmentsSection(
     }
     Spacer(Modifier.height(12.dp))
     LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.installments, key = { it.id }) { item ->
+        items(state.installments.distinctBy { it.id }, key = { "inst_${it.id}" }) { item ->
             val progress = if (item.totalInstallments > 0) item.paidInstallments.toFloat() / item.totalInstallments else 0f
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
@@ -1434,7 +1434,7 @@ private fun CommitteesSection(
     }
     Spacer(Modifier.height(12.dp))
     LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.committees, key = { it.id }) { c ->
+        items(state.committees.distinctBy { it.id }, key = { "comm_${it.id}" }) { c ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1605,7 +1605,7 @@ private fun RecurringSection(
     }
     Spacer(Modifier.height(12.dp))
     LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(state.recurringRules, key = { it.id }) { r ->
+        items(state.recurringRules.distinctBy { it.id }, key = { "rec_${it.id}" }) { r ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {

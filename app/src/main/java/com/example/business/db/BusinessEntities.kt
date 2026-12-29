@@ -139,6 +139,7 @@ data class SaleEntity(
     val paymentMethod: String = "Cash",
     val receiptUri: String? = null,
     val note: String = "",
+    val dueDateMillis: Long? = null,
     val isVoided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 )
@@ -197,6 +198,7 @@ data class PurchaseEntity(
     val paymentMethod: String = "Cash",
     val receiptUri: String? = null,
     val note: String = "",
+    val dueDateMillis: Long? = null,
     val isVoided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
 )
@@ -326,6 +328,8 @@ object BusinessDefaultSeedData {
         BusinessCategoryEntity(id = 8, name = "Other Expenses", nameUrdu = "دیگر اخراجات", type = BusinessCategoryType.EXPENSE, iconKey = "other"),
         BusinessCategoryEntity(id = 9, name = "Food", nameUrdu = "کھانا پینا", type = BusinessCategoryType.EXPENSE, iconKey = "food"),
         BusinessCategoryEntity(id = 10, name = "Shopping", nameUrdu = "خریداری", type = BusinessCategoryType.EXPENSE, iconKey = "shopping"),
+        BusinessCategoryEntity(id = 11, name = "Fuel", nameUrdu = "ایندھن / پیٹرول", type = BusinessCategoryType.EXPENSE, iconKey = "transport"),
+        BusinessCategoryEntity(id = 12, name = "Purchases", nameUrdu = "مال خریداری", type = BusinessCategoryType.EXPENSE, iconKey = "shopping"),
     )
 
     val incomeCategories = listOf(

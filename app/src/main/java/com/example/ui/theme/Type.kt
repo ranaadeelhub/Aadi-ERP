@@ -11,7 +11,6 @@ import com.example.R
 val InterFontFamily = FontFamily(
     Font(R.font.inter, FontWeight.Normal),
     Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold),
     Font(R.font.inter, FontWeight.Bold),
 )
 
@@ -23,6 +22,7 @@ val JetBrainsMonoFamily = FontFamily(
 
 val NotoNaskhArabicFamily = FontFamily(
     Font(R.font.noto_naskh_arabic, FontWeight.Normal),
+    Font(R.font.noto_naskh_arabic, FontWeight.Medium),
     Font(R.font.noto_naskh_arabic, FontWeight.Bold),
 )
 
@@ -33,7 +33,7 @@ fun buildAppTypography(
     val baseFamily = if (isUrdu) NotoNaskhArabicFamily else InterFontFamily
     val lineHeightBoost = if (isUrdu) 1.25f else 1.0f
     val s = typographyStyle.scaleFactor
-    val headerWeight = if (typographyStyle.boldHeaders) FontWeight.Bold else FontWeight.SemiBold
+    val headerWeight = if (typographyStyle.boldHeaders) FontWeight.Bold else FontWeight.Medium
     val bodyWeight = if (typographyStyle.boldHeaders) FontWeight.Medium else FontWeight.Normal
     return Typography(
         displaySmall = TextStyle(
@@ -45,14 +45,14 @@ fun buildAppTypography(
         ),
         headlineMedium = TextStyle(
             fontFamily = baseFamily,
-            fontWeight = headerWeight,
+            fontWeight = FontWeight.Bold,
             fontSize = (24 * s).sp,
             lineHeight = (30 * s * lineHeightBoost).sp,
             letterSpacing = (-0.3).sp
         ),
         headlineSmall = TextStyle(
             fontFamily = baseFamily,
-            fontWeight = headerWeight,
+            fontWeight = FontWeight.Bold,
             fontSize = (20 * s).sp,
             lineHeight = (26 * s * lineHeightBoost).sp
         ),
@@ -70,7 +70,7 @@ fun buildAppTypography(
         ),
         titleSmall = TextStyle(
             fontFamily = baseFamily,
-            fontWeight = if (typographyStyle.boldHeaders) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = FontWeight.Medium,
             fontSize = (14 * s).sp,
             lineHeight = (19 * s * lineHeightBoost).sp
         ),

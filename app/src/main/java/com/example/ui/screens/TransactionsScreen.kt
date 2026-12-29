@@ -354,7 +354,7 @@ fun TransactionsScreen(
                     EmptyStateCard(title = strings.noTransactionsYet, subtitle = strings.noTransactionsHint)
                 }
             } else {
-                items(filtered, key = { it.id }) { tx ->
+                items(filtered.distinctBy { it.id }, key = { "tx_${it.id}" }) { tx ->
                     GlassCard(
                         cornerRadius = 18.dp,
                         contentPadding = 10.dp,
@@ -424,7 +424,7 @@ fun TransactionsScreen(
                         item {
                             Text(strings.deletedTransactions, style = MaterialTheme.typography.titleSmall)
                         }
-                        items(state.deletedTransactions, key = { it.id }) { tx ->
+                        items(state.deletedTransactions.distinctBy { it.id }, key = { "del_tx_${it.id}" }) { tx ->
                             GlassCard(cornerRadius = 14.dp, secondary = true, contentPadding = 12.dp) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -445,7 +445,7 @@ fun TransactionsScreen(
                             }
                         }
                     }
-                    items(state.auditLog.take(50), key = { it.id }) { log ->
+                    items(state.auditLog.take(50).distinctBy { it.id }, key = { "audit_${it.id}" }) { log ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween

@@ -518,7 +518,11 @@ class BusinessModuleRobolectricTest {
         helper.close()
 
         val upgradedDb = Room.databaseBuilder(context, BusinessDatabase::class.java, dbName)
-            .addMigrations(BusinessDatabase.MIGRATION_1_2, BusinessDatabase.MIGRATION_2_3)
+            .addMigrations(
+                BusinessDatabase.MIGRATION_1_2,
+                BusinessDatabase.MIGRATION_2_3,
+                BusinessDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
         runTest {
@@ -526,6 +530,7 @@ class BusinessModuleRobolectricTest {
             assertEquals(1, purchases.size)
             assertEquals("PUR-LEG-1", purchases.first().invoiceNumber)
             assertEquals(null, purchases.first().receiptUri)
+            assertEquals(null, purchases.first().dueDateMillis)
             val items = upgradedDb.purchaseDao().getAllItemsOnce()
             assertTrue(items.isEmpty())
             val saleItems = upgradedDb.saleDao().getAllItemsOnce()

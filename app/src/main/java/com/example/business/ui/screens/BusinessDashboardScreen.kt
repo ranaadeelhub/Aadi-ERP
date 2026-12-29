@@ -97,6 +97,8 @@ fun BusinessDashboardScreen(
     onOpenParties: () -> Unit,
     onInspectEntry: (BusinessLedgerEntryEntity) -> Unit,
     onOpenAccounts: () -> Unit = onOpenParties,
+    onOpenCashInLedger: () -> Unit = onOpenLedger,
+    onOpenCashOutLedger: () -> Unit = onOpenLedger,
     onViewReceipt: (String) -> Unit = {},
     onBackToPersonal: () -> Unit = {},
     onSwitchBusinessProfile: (Long) -> Unit = {},
@@ -310,18 +312,28 @@ fun BusinessDashboardScreen(
                                     horizontalAlignment = Alignment.End
                                 ) {
                                     Text(
-                                        text = if (isUrdu) "موصول / ادائیگی" else "Received / Paid",
+                                        text = if (isUrdu) "کیش اِن / کیش آؤٹ" else "Cash In / Cash Out",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.85f)
                                     )
                                     Text(
-                                        text = "+${MoneyFormat.minorToEditString(d.totalMoneyReceivedMinor)} / -${MoneyFormat.minorToEditString(d.totalMoneyPaidMinor)}",
+                                        text = "+${MoneyFormat.minorToEditString(d.totalCashInAllTimeMinor)} / -${MoneyFormat.minorToEditString(d.totalCashOutAllTimeMinor)}",
                                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
                                         color = Color.White
                                     )
                                 }
                             }
                         }
+
+                        Text(
+                            text = if (isUrdu) {
+                                "موجودہ بیلنس = ابتدائی + کل کیش اِن − کل کیش آؤٹ"
+                            } else {
+                                "Current Balance = Opening (${MoneyFormat.minorToEditString(d.openingBalanceTotalMinor)}) + Cash In − Cash Out"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
 
                         if (activeAccounts.isNotEmpty()) {
                             Row(
@@ -338,6 +350,81 @@ fun BusinessDashboardScreen(
                                             .clickable(onClick = onOpenAccounts)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Prominent Cash In & Cash Out Primary Buttons
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { onQuickAction(BusinessQuickAction.OTHER_INCOME) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("business_primary_cash_in"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = fin.income,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(
+                            text = if (isUrdu) "+ کیش اِن" else "+ Cash In",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Button(
+                        onClick = { onQuickAction(BusinessQuickAction.EXPENSE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("business_primary_cash_out"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = fin.expense,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(
+                            text = if (isUrdu) "− کیش آؤٹ" else "− Cash Out",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            // Today / Weekly / Monthly Activity Strip
+            item {
+                GlassCard(cornerRadius = 20.dp, contentPadding = 14.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isUrdu) "کیش سرگرمی (آج / ہفتہ / مہینہ)" else "Cash Activity (Today / Weekly / Monthly)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(bStr.filterDaily, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("+${MoneyFormat.minorToEditString(d.todayCashInMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.income, fontWeight = FontWeight.Bold)
+                                Text("-${MoneyFormat.minorToEditString(d.todayCashOutMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.expense, fontWeight = FontWeight.SemiBold)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(bStr.filterWeekly, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("+${MoneyFormat.minorToEditString(d.weekCashInMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.income, fontWeight = FontWeight.Bold)
+                                Text("-${MoneyFormat.minorToEditString(d.weekCashOutMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.expense, fontWeight = FontWeight.SemiBold)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(bStr.filterMonthly, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("+${MoneyFormat.minorToEditString(d.monthCashInMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.income, fontWeight = FontWeight.Bold)
+                                Text("-${MoneyFormat.minorToEditString(d.monthCashOutMinor)}", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = fin.expense, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -474,7 +561,31 @@ fun BusinessDashboardScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KpiGlassTile(
-                            title = bStr.customerReceivables,
+                            title = if (isUrdu) "کل کیش اِن" else "Total Cash In",
+                            amountMinor = d.totalCashInAllTimeMinor,
+                            currency = currency,
+                            tint = fin.income,
+                            onClick = onOpenCashInLedger,
+                            modifier = Modifier.weight(1f).testTag("kpi_cash_in")
+                        )
+                        KpiGlassTile(
+                            title = if (isUrdu) "کل کیش آؤٹ" else "Total Cash Out",
+                            amountMinor = d.totalCashOutAllTimeMinor,
+                            currency = currency,
+                            tint = fin.expense,
+                            onClick = onOpenCashOutLedger,
+                            modifier = Modifier.weight(1f).testTag("kpi_cash_out")
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val recTitle = if (d.overdueReceivablesCount > 0) {
+                            "${bStr.customerReceivables} (${d.overdueReceivablesCount} Overdue)"
+                        } else bStr.customerReceivables
+                        val payTitle = if (d.overduePayablesCount > 0) {
+                            "${bStr.supplierPayables} (${d.overduePayablesCount} Overdue)"
+                        } else bStr.supplierPayables
+                        KpiGlassTile(
+                            title = recTitle,
                             amountMinor = d.customerReceivablesMinor,
                             currency = currency,
                             tint = fin.warning,
@@ -482,7 +593,7 @@ fun BusinessDashboardScreen(
                             modifier = Modifier.weight(1f).testTag("kpi_receivables")
                         )
                         KpiGlassTile(
-                            title = bStr.supplierPayables,
+                            title = payTitle,
                             amountMinor = d.supplierPayablesMinor,
                             currency = currency,
                             tint = fin.expense,
@@ -524,7 +635,7 @@ fun BusinessDashboardScreen(
                     )
                 }
             } else {
-                items(recentRows, key = { it.entry.id }) { row ->
+                items(recentRows.distinctBy { it.entry.id }, key = { "biz_recent_${it.entry.id}" }) { row ->
                     val e = row.entry
                     val isPositive = e.type == BusinessLedgerType.CUSTOMER_PAYMENT ||
                         e.type == BusinessLedgerType.OTHER_INCOME ||

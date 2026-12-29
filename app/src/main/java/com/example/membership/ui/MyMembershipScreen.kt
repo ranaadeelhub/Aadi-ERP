@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,6 +59,7 @@ import com.example.membership.MembershipUiState
 import com.example.membership.PaymentRequestStatus
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
+import com.example.util.indexedStableKey
 
 @Composable
 fun MyMembershipScreen(
@@ -68,6 +69,7 @@ fun MyMembershipScreen(
     onRefreshClick: () -> Unit,
     onOpenUpgrade: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onMarkNotificationRead: (String) -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     onBack: () -> Unit,
@@ -86,8 +88,16 @@ fun MyMembershipScreen(
         ?: state.cachedSnapshot.registrationDateMillis
     val actDate = state.userProfile?.activatedAt?.toDate()?.time
         ?: state.cachedSnapshot.activatedAtMillis
-    val expDate = state.userProfile?.expiryAt?.toDate()?.time
-        ?: state.cachedSnapshot.expiryAtMillis
+    val expDate = when {
+        state.entitlement.isTrial -> state.userProfile?.trialExpiryAt?.toDate()?.time
+            ?: state.cachedSnapshot.trialExpiryAtMillis
+        state.isTrialExpired -> state.userProfile?.trialExpiryAt?.toDate()?.time
+            ?: state.cachedSnapshot.trialExpiryAtMillis
+        else -> state.userProfile?.expiryAt?.toDate()?.time
+            ?: state.cachedSnapshot.expiryAtMillis
+    }
+    val trialStartDate = state.userProfile?.trialStartAt?.toDate()?.time
+        ?: state.cachedSnapshot.trialStartAtMillis
     val latestReq = state.ownRequests.firstOrNull()
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -332,21 +342,45 @@ fun MyMembershipScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
+                            InfoRow("Subscription Status", state.subscriptionSummary.displayLabel)
                             InfoRow("Current Plan", planName)
+                            if (state.subscriptionSummary.billingCycle != "NONE") {
+                                InfoRow("Billing Cycle", state.subscriptionSummary.billingCycle)
+                            }
                             InfoRow("Registration Date", formatMembershipDateShort(regDate))
+                            if (trialStartDate > 0L) {
+                                InfoRow("Trial Started", formatMembershipDateShort(trialStartDate))
+                            }
                             if (actDate > 0L) {
                                 InfoRow("Activated On", formatMembershipDateShort(actDate))
                             }
                             InfoRow(
-                                "Expiry Date",
+                                if (state.entitlement.isTrial || state.isTrialExpired) "Trial Expiry" else "Expiry Date",
                                 when {
                                     state.entitlement.isLifetime -> "No Expiry (Lifetime)"
                                     expDate > 0L -> formatMembershipDateShort(expDate)
                                     else -> "—"
                                 },
                             )
-                            if (state.entitlement.remainingDays != null && effectiveStatus == MembershipStatus.PREMIUM) {
+                            if (state.entitlement.remainingDays != null &&
+                                (effectiveStatus == MembershipStatus.PREMIUM || effectiveStatus == MembershipStatus.TRIAL)
+                            ) {
                                 InfoRow("Days Remaining", "${state.entitlement.remainingDays} day(s)")
+                            }
+                            if (state.isTrialExpired) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = fin.expense.copy(alpha = 0.1f),
+                                    border = BorderStroke(1.dp, fin.expense.copy(alpha = 0.3f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Your 14-day free trial has ended. Your saved Personal & Business financial records remain completely safe and accessible.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = fin.expense,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
                             }
                             if (latestReq != null) {
                                 Row(
@@ -447,6 +481,45 @@ fun MyMembershipScreen(
                     }
                 }
 
+                if (state.ownNotifications.isNotEmpty()) {
+                    item {
+                        val unreadCount = state.ownNotifications.count { !it.read }
+                        Text(
+                            text = if (unreadCount > 0) "Notifications ($unreadCount unread)" else "Notifications",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    itemsIndexed(state.ownNotifications.take(6), key = { idx, it -> indexedStableKey("notif", it.docId, idx) }) { _, notif ->
+                        GlassCard(cornerRadius = 16.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = notif.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (notif.read) FontWeight.Medium else FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = notif.body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!notif.read && notif.docId.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { onMarkNotificationRead(notif.docId) },
+                                        modifier = Modifier.testTag("mark_notif_read_${notif.docId}"),
+                                    ) { Text("Read") }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (state.ownRequests.isNotEmpty()) {
                     item {
                         Text(
@@ -455,7 +528,7 @@ fun MyMembershipScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(state.ownRequests, key = { it.docId }) { req ->
+                    itemsIndexed(state.ownRequests, key = { idx, it -> indexedStableKey("req", it.docId, idx) }) { _, req ->
                         GlassCard(cornerRadius = 18.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
@@ -496,7 +569,7 @@ fun MyMembershipScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(state.ownHistory.take(10), key = { it.docId }) { entry ->
+                    itemsIndexed(state.ownHistory.take(10), key = { idx, it -> indexedStableKey("hist", it.docId, idx) }) { _, entry ->
                         GlassCard(cornerRadius = 16.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(

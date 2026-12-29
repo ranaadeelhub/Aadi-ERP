@@ -199,12 +199,9 @@ fun FamilyFinanceApp(
     // Personal Finance is ALWAYS the default landing page whenever the app starts.
     var activeSection by remember { mutableStateOf(AppSection.PERSONAL) }
 
-    val activeProfileKey = if (activeSection == AppSection.PERSONAL) {
-        ProfileAppearanceKeys.PERSONAL
-    } else {
-        ProfileAppearanceKeys.business(bizState.activeBusinessId)
-    }
-    val activeAppearance = state.prefs.appearanceFor(activeProfileKey)
+    // Part 2 requirement: Business Module automatically inherits the main Personal Profile
+    // theme, colors, typography, and appearance settings.
+    val activeAppearance = state.prefs.appearanceFor(ProfileAppearanceKeys.PERSONAL)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -235,11 +232,21 @@ fun FamilyFinanceApp(
                     return@AadiGlassBackground
                 }
 
+                val rootContext = LocalContext.current
+                LaunchedEffect(Unit) {
+                    membershipViewModel.attemptSilentSignInIfNeeded(rootContext)
+                }
+
                 if (!state.prefs.onboardingCompleted) {
                     OnboardingScreen(
                         currentLanguage = state.prefs.language,
                         onLanguageChange = viewModel::setLanguage,
-                        onComplete = viewModel::completeOnboarding
+                        onComplete = viewModel::completeOnboarding,
+                        isGoogleSignedIn = membershipState.isSignedIn,
+                        googleAccountEmail = membershipState.authEmail,
+                        isAuthLoading = membershipState.isLoading,
+                        authErrorMessage = membershipState.errorMessage,
+                        onContinueWithGoogle = { membershipViewModel.signInWithGoogle(rootContext) },
                     )
                     return@AadiGlassBackground
                 }
@@ -339,6 +346,7 @@ private fun MainShell(
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
     val useCloudAi by viewModel.useCloudAi.collectAsStateWithLifecycle()
+    val assistantError by viewModel.assistantError.collectAsStateWithLifecycle()
     val membershipState by membershipViewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
@@ -513,11 +521,16 @@ private fun MainShell(
                             onLoadProof = membershipViewModel::loadProofScreenshot,
                             onClearProof = membershipViewModel::clearProofScreenshot,
                             onGrantPremium = membershipViewModel::adminGrantPremium,
+                            onGrantComplimentary = membershipViewModel::adminGrantComplimentary,
+                            onSetExpiryDate = membershipViewModel::adminSetExpiryDate,
                             onSetFree = membershipViewModel::adminSetFree,
                             onSetSuspended = membershipViewModel::adminSetSuspended,
+                            onLoadUserActivity = membershipViewModel::loadUserActivity,
+                            onClearUserActivity = membershipViewModel::clearSelectedUserActivity,
                             onSavePlan = membershipViewModel::savePlan,
                             onSeedPlans = membershipViewModel::seedDefaultPlans,
                             onSavePaymentSettings = membershipViewModel::savePaymentSettings,
+                            onSaveAppSettings = membershipViewModel::saveAppSettings,
                             onDismissBanner = membershipViewModel::clearBanner,
                             onDismissError = membershipViewModel::clearError,
                             onBack = { showAdminScreen = false },
@@ -530,6 +543,7 @@ private fun MainShell(
                             onRefreshClick = membershipViewModel::refreshConnectionAndSync,
                             onOpenUpgrade = { showUpgradeScreen = true },
                             onOpenAdminPanel = { showAdminScreen = true },
+                            onMarkNotificationRead = membershipViewModel::markNotificationRead,
                             onDismissBanner = membershipViewModel::clearBanner,
                             onDismissError = membershipViewModel::clearError,
                             onBack = { showMembershipScreen = false },
@@ -595,6 +609,9 @@ private fun MainShell(
                             onToggleBookmark = viewModel::toggleBookmark,
                             onConfirmAction = viewModel::confirmPendingAction,
                             onCancelAction = viewModel::cancelPendingAction,
+                            errorMessage = assistantError,
+                            onRetryLastQuery = viewModel::retryLastAssistantQuery,
+                            onDismissError = viewModel::dismissAssistantError,
                         )
                     } else if (showTransactionsScreen) {
                         TransactionsScreen(
@@ -725,6 +742,10 @@ private fun MainShell(
                                     ?: membershipState.cachedSnapshot.batvioUserId,
                                 membershipStatus = membershipState.entitlement.status,
                                 membershipLifetime = membershipState.entitlement.isLifetime,
+                                membershipRemainingDays = membershipState.entitlement.remainingDays,
+                                isGoogleSignedIn = membershipState.isSignedIn,
+                                googleAccountEmail = membershipState.authEmail.ifBlank { membershipState.cachedSnapshot.email },
+                                onSignOutGoogle = { membershipViewModel.signOut(context) },
                                 isAuthorizedAdmin = membershipState.isAdmin,
                                 pendingAdminRequests = membershipState.analytics.pendingRequests,
                                 onOpenMembership = { showMembershipScreen = true },

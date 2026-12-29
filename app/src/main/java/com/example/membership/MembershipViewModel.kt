@@ -15,6 +15,8 @@ import com.example.R
 import com.example.notifications.LocalNotificationHelper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -31,7 +33,9 @@ data class MembershipUiState(
     val isSignedIn: Boolean = false,
     val authUid: String = "",
     val authEmail: String = "",
+    val authPhotoUrl: String = "",
     val isAdmin: Boolean = false,
+    val isTrialExpired: Boolean = false,
     val isOnline: Boolean = true,
     val isLoading: Boolean = false,
     val isBusy: Boolean = false,
@@ -42,10 +46,15 @@ data class MembershipUiState(
     val paymentSettings: PaymentSettings = PaymentSettings(),
     val ownRequests: List<PaymentRequest> = emptyList(),
     val ownHistory: List<MembershipHistoryEntry> = emptyList(),
+    val ownNotifications: List<AppNotificationEntry> = emptyList(),
+    val appSettings: AppSettingsConfig = AppSettingsConfig(),
+    val subscriptionSummary: SubscriptionStateSummary = SubscriptionManager.evaluateSummary(CachedMembershipSnapshot()),
     // Admin-only datasets (empty when non-admin)
     val allUsers: List<MembershipUser> = emptyList(),
     val allRequests: List<PaymentRequest> = emptyList(),
     val adminLogs: List<AdminLogEntry> = emptyList(),
+    val adminAuditLogs: List<AdminAuditLogEntry> = emptyList(),
+    val selectedUserActivity: List<AccountActivityEntry> = emptyList(),
     val analytics: AdminAnalyticsSummary = AdminAnalyticsSummary(),
     val proofImageBase64: String? = null,
     val isLoadingProof: Boolean = false,
@@ -65,8 +74,10 @@ class MembershipViewModel(
 
     private val userJobs = mutableListOf<Job>()
     private val adminJobs = mutableListOf<Job>()
+    private var selectedUserActivityJob: Job? = null
     private var activeUid: String? = null
     private var authListenerAttached = false
+    private var silentSignInAttempted = false
     private var lastCloudInitError: String? = null
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -84,11 +95,24 @@ class MembershipViewModel(
                     elapsedNowMillis = SystemClock.elapsedRealtime(),
                     isOnline = online,
                 )
-                _uiState.update {
-                    it.copy(
+                val trialEnded = cached.trialUsed &&
+                    cached.planId.isBlank() &&
+                    entitlement.status == MembershipStatus.EXPIRED
+                _uiState.update { state ->
+                    val summary = SubscriptionManager.evaluateSummary(
+                        snapshot = cached,
+                        sourceRaw = state.userProfile?.subscriptionSource,
+                        providerRaw = state.appSettings.paymentProvider,
+                        wallNowMillis = System.currentTimeMillis(),
+                        elapsedNowMillis = SystemClock.elapsedRealtime(),
+                        isOnline = online,
+                    )
+                    state.copy(
                         isOnline = online,
                         cachedSnapshot = cached,
                         entitlement = entitlement,
+                        subscriptionSummary = summary,
+                        isTrialExpired = trialEnded,
                     )
                 }
                 maybeNotifyExpiry(cached, entitlement)
@@ -139,14 +163,19 @@ class MembershipViewModel(
                     isSignedIn = false,
                     authUid = "",
                     authEmail = "",
+                    authPhotoUrl = "",
                     isAdmin = false,
+                    isTrialExpired = false,
                     isLoading = false,
                     userProfile = null,
                     ownRequests = emptyList(),
                     ownHistory = emptyList(),
+                    ownNotifications = emptyList(),
                     allUsers = emptyList(),
                     allRequests = emptyList(),
                     adminLogs = emptyList(),
+                    adminAuditLogs = emptyList(),
+                    selectedUserActivity = emptyList(),
                     analytics = AdminAnalyticsSummary(),
                     isOnline = checkIsOnline(),
                 )
@@ -159,13 +188,14 @@ class MembershipViewModel(
         stopAllListeners()
         activeUid = user.uid
         val online = checkIsOnline()
-        val fastAdmin = repo.isVerifiedAdmin(user)
+        // Strict role-based admin check: never assume admin from email address
         _uiState.update {
             it.copy(
                 isSignedIn = true,
                 authUid = user.uid,
                 authEmail = user.email.orEmpty(),
-                isAdmin = fastAdmin,
+                authPhotoUrl = user.photoUrl?.toString().orEmpty(),
+                isAdmin = false,
                 isOnline = online,
                 isLoading = online,
                 errorMessage = null,
@@ -179,10 +209,52 @@ class MembershipViewModel(
                 repo.registerOrLoadUser(user).fold(
                     onSuccess = { profile ->
                         prefsStore.saveFromRemote(profile)
-                        _uiState.update { it.copy(userProfile = profile, isLoading = false) }
+                        _uiState.update { state ->
+                            state.copy(
+                                userProfile = profile,
+                                isLoading = false,
+                                subscriptionSummary = SubscriptionManager.evaluateSummary(
+                                    snapshot = state.cachedSnapshot.copy(
+                                        membershipStatus = profile.statusEnum,
+                                        planId = profile.planId,
+                                        planName = profile.planName,
+                                        lifetime = profile.lifetime,
+                                        suspended = profile.suspended,
+                                        trialUsed = profile.trialUsed,
+                                        trialStartAtMillis = profile.trialStartAt?.toDate()?.time ?: state.cachedSnapshot.trialStartAtMillis,
+                                        trialExpiryAtMillis = profile.trialExpiryAt?.toDate()?.time ?: state.cachedSnapshot.trialExpiryAtMillis,
+                                        expiryAtMillis = profile.expiryAt?.toDate()?.time ?: state.cachedSnapshot.expiryAtMillis,
+                                        latestRequestStatus = profile.latestRequestStatus,
+                                    ),
+                                    sourceRaw = profile.subscriptionSource,
+                                    providerRaw = state.appSettings.paymentProvider,
+                                    isOnline = online,
+                                ),
+                            )
+                        }
                         repo.syncExpiredStatusIfPast(profile)
+                        runCatching {
+                            repo.recordAccountActivity(
+                                SubscriptionManager.ACTIVITY_SESSION_RESTORE,
+                                "Session active on Android device",
+                            )
+                        }
                     },
                     onFailure = { err ->
+                        val isAuthRevoked = err is FirebaseAuthInvalidUserException ||
+                            err is FirebaseAuthInvalidCredentialsException
+                        if (isAuthRevoked) {
+                            stopAllListeners()
+                            prefsStore.clearSessionMetadata()
+                            runCatching { auth?.signOut() }
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    errorMessage = "Your Google session expired. Please sign in again. Your local data is safe.",
+                                )
+                            }
+                            return@launch
+                        }
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
@@ -241,6 +313,30 @@ class MembershipViewModel(
                     _uiState.update { it.copy(ownHistory = hist) }
                 }
         }
+        userJobs += viewModelScope.launch {
+            repo.observeOwnNotifications(uid)
+                .catch { handleStreamError("observeOwnNotifications", it) }
+                .collect { notifs ->
+                    _uiState.update { it.copy(ownNotifications = notifs) }
+                }
+        }
+        userJobs += viewModelScope.launch {
+            repo.observeAppSettings()
+                .catch { handleStreamError("observeAppSettings", it) }
+                .collect { cfg ->
+                    _uiState.update { state ->
+                        state.copy(
+                            appSettings = cfg,
+                            subscriptionSummary = SubscriptionManager.evaluateSummary(
+                                snapshot = state.cachedSnapshot,
+                                sourceRaw = state.userProfile?.subscriptionSource,
+                                providerRaw = cfg.paymentProvider,
+                                isOnline = state.isOnline,
+                            ),
+                        )
+                    }
+                }
+        }
     }
 
     private fun startAdminListeners() {
@@ -279,6 +375,13 @@ class MembershipViewModel(
                     _uiState.update { it.copy(adminLogs = logs) }
                 }
         }
+        adminJobs += viewModelScope.launch {
+            repo.observeAdminAuditLogs()
+                .catch { handleStreamError("observeAdminAuditLogs", it) }
+                .collect { logs ->
+                    _uiState.update { it.copy(adminAuditLogs = logs) }
+                }
+        }
     }
 
     private fun handleStreamError(label: String, error: Throwable) {
@@ -297,6 +400,8 @@ class MembershipViewModel(
         userJobs.clear()
         adminJobs.forEach { it.cancel() }
         adminJobs.clear()
+        selectedUserActivityJob?.cancel()
+        selectedUserActivityJob = null
     }
 
     fun refreshConnectionAndSync() {
@@ -350,6 +455,20 @@ class MembershipViewModel(
             onCancelled = {
                 _uiState.update { it.copy(isLoading = false) }
             },
+        )
+    }
+
+    fun attemptSilentSignInIfNeeded(context: Context) {
+        if (silentSignInAttempted) return
+        silentSignInAttempted = true
+        if (!checkIsOnline()) return
+        if (!ensureCloudInitialized()) return
+        if (auth?.currentUser != null) return
+        GoogleAuthHelper.attemptSilentSignIn(
+            context = context,
+            scope = viewModelScope,
+            onSuccess = { /* AuthStateListener handles session restoration automatically */ },
+            onUnavailable = { /* User stays cleanly in offline/local mode until they choose Google Sign-In */ },
         )
     }
 
@@ -483,28 +602,86 @@ class MembershipViewModel(
         }
     }
 
-    fun adminGrantPremium(user: MembershipUser, planName: String, planId: String, days: Long, lifetime: Boolean) {
+    fun adminGrantPremium(
+        user: MembershipUser,
+        planName: String,
+        planId: String,
+        days: Long,
+        lifetime: Boolean,
+        reason: String = "",
+        source: SubscriptionSource = SubscriptionSource.ADMIN_ACTIVATED,
+    ) {
         val repo = repository ?: run {
             _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
             return
         }
         val existingExpiry = user.expiryAt?.toDate()?.time ?: 0L
         val newExpiry = MembershipEntitlements.computeNewExpiryMillis(existingExpiry, days, lifetime)
+        val note = reason.trim().ifBlank {
+            if (lifetime) "Granted Lifetime Premium manually." else "Activated/extended for $days days."
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             repo.adminUpdateUserMembership(
                 targetUser = user,
-                actionLabel = if (lifetime) "GRANT_LIFETIME" else "MANUAL_ACTIVATE",
+                actionLabel = when {
+                    source == SubscriptionSource.COMPLIMENTARY -> "GRANT_COMPLIMENTARY"
+                    lifetime -> "GRANT_LIFETIME"
+                    else -> "MANUAL_ACTIVATE"
+                },
                 newStatus = MembershipStatus.PREMIUM,
                 planId = planId,
                 planName = planName,
                 lifetime = lifetime,
                 suspended = false,
                 expiryMillis = newExpiry,
-                note = if (lifetime) "Granted Lifetime Premium manually." else "Activated/extended for $days days.",
+                note = note,
+                source = source,
             ).fold(
                 onSuccess = {
                     _uiState.update { it.copy(isBusy = false, bannerMessage = "Updated ${user.batvioUserId} to $planName.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    fun adminGrantComplimentary(user: MembershipUser, days: Long, lifetime: Boolean, reason: String) {
+        adminGrantPremium(
+            user = user,
+            planName = if (lifetime) "Complimentary Lifetime" else "Complimentary ($days d)",
+            planId = if (lifetime) "lifetime_comp" else "comp_${days}d",
+            days = days,
+            lifetime = lifetime,
+            reason = reason.ifBlank { "Complimentary access granted by Admin." },
+            source = SubscriptionSource.COMPLIMENTARY,
+        )
+    }
+
+    fun adminSetExpiryDate(user: MembershipUser, expiryMillis: Long, reason: String) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        val isFuture = expiryMillis > System.currentTimeMillis()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repo.adminUpdateUserMembership(
+                targetUser = user,
+                actionLabel = "CHANGE_EXPIRY_DATE",
+                newStatus = if (isFuture) MembershipStatus.PREMIUM else MembershipStatus.EXPIRED,
+                planId = user.planId.ifBlank { "custom" },
+                planName = user.planName.ifBlank { "Custom Premium" },
+                lifetime = false,
+                suspended = user.suspended,
+                expiryMillis = expiryMillis,
+                note = reason.ifBlank { "Updated subscription expiration date." },
+                source = SubscriptionSource.ADMIN_ACTIVATED,
+            ).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Updated expiration date for ${user.batvioUserId}.") }
                 },
                 onFailure = { err ->
                     _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
@@ -628,6 +805,61 @@ class MembershipViewModel(
         }
     }
 
+    fun loadUserActivity(uid: String) {
+        val repo = repository ?: return
+        selectedUserActivityJob?.cancel()
+        selectedUserActivityJob = viewModelScope.launch {
+            repo.observeUserActivity(uid)
+                .catch { handleStreamError("observeUserActivity", it) }
+                .collect { items ->
+                    _uiState.update { it.copy(selectedUserActivity = items) }
+                }
+        }
+    }
+
+    fun clearSelectedUserActivity() {
+        selectedUserActivityJob?.cancel()
+        selectedUserActivityJob = null
+        _uiState.update { it.copy(selectedUserActivity = emptyList()) }
+    }
+
+    fun markNotificationRead(notifId: String) {
+        val repo = repository ?: return
+        viewModelScope.launch {
+            repo.markNotificationRead(notifId)
+        }
+    }
+
+    fun saveAppSettings(config: AppSettingsConfig) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repo.saveAppSettings(config).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "App subscription settings saved.") }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    /**
+     * Records strictly privacy-safe event type counts only.
+     * NEVER sends amounts, descriptions, receipts, or Assistant conversation contents.
+     */
+    fun recordUsageEvent(eventType: String) {
+        val repo = repository ?: return
+        if (!_uiState.value.isSignedIn || !checkIsOnline()) return
+        viewModelScope.launch {
+            runCatching { repo.recordUsageEvent(eventType) }
+        }
+    }
+
     fun clearBanner() = _uiState.update { it.copy(bannerMessage = null) }
     fun clearError() = _uiState.update { it.copy(errorMessage = null) }
 
@@ -635,24 +867,31 @@ class MembershipViewModel(
         snapshot: CachedMembershipSnapshot,
         entitlement: EffectiveMembershipResult,
     ) {
-        if (!LocalNotificationHelper.hasPermission(appContext)) return
-        val key = when {
-            entitlement.isExpiringSoon && entitlement.remainingDays != null ->
-                "soon_${snapshot.expiryAtMillis}_${entitlement.remainingDays}"
-            entitlement.status == MembershipStatus.EXPIRED && snapshot.expiryAtMillis > 0L ->
-                "expired_${snapshot.expiryAtMillis}"
-            else -> return
-        }
-        if (snapshot.lastExpiryNotifiedKey == key) return
-        viewModelScope.launch {
-            prefsStore.markExpiryNotified(key)
-            val title = if (entitlement.isExpiringSoon) "BATVIO Premium expiring soon" else "BATVIO Premium expired"
-            val body = if (entitlement.isExpiringSoon) {
-                "Your Premium plan expires in ${entitlement.remainingDays} day(s). Renew from My Membership."
-            } else {
-                "Your Premium plan has expired. Your saved finance records remain completely safe."
+        val latestReq = _uiState.value.ownRequests.firstOrNull()
+        val specs = SubscriptionManager.buildDueNotificationSpecs(
+            snapshot = snapshot,
+            entitlement = entitlement,
+            latestRequestId = latestReq?.docId.orEmpty(),
+            latestRequestStatus = latestReq?.status ?: snapshot.latestRequestStatus,
+        )
+        if (specs.isEmpty()) return
+
+        val uid = activeUid
+        val repo = repository
+        if (uid != null && repo != null && checkIsOnline()) {
+            viewModelScope.launch {
+                specs.forEach { spec ->
+                    runCatching { repo.saveInAppNotificationIfAbsent(uid, spec) }
+                }
             }
-            LocalNotificationHelper.showReminder(appContext, 9401, title, body)
+        }
+
+        val primary = specs.first()
+        if (snapshot.lastExpiryNotifiedKey == primary.dedupeKey) return
+        if (!LocalNotificationHelper.hasPermission(appContext)) return
+        viewModelScope.launch {
+            prefsStore.markExpiryNotified(primary.dedupeKey)
+            LocalNotificationHelper.showReminder(appContext, primary.notificationId, primary.title, primary.body)
         }
     }
 

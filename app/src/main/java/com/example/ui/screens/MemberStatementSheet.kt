@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
@@ -400,7 +401,7 @@ fun MemberStatementDialog(
                                 )
                             }
                         }
-                        items(dayEntries, key = { "st_${it.txId}_${it.runningBalanceMinor}" }) { entry ->
+                        itemsIndexed(dayEntries, key = { idx, it -> "st_${it.txId}_${it.runningBalanceMinor}_$idx" }) { _, entry ->
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

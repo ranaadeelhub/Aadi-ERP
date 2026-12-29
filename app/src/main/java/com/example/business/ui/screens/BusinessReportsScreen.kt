@@ -88,6 +88,8 @@ fun BusinessReportsScreen(
     onExportFinancialPdf: (String, Boolean) -> Unit,
     onOpenCustomerStatement: (CustomerEntity) -> Unit,
     onOpenSupplierStatement: (SupplierEntity) -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -157,6 +159,37 @@ fun BusinessReportsScreen(
                         IconButton(onClick = { onExportFinancialPdf(periodLabel, true) }) {
                             Icon(Icons.Outlined.Print, contentDescription = strings.printPdf, tint = MaterialTheme.colorScheme.primary)
                         }
+                    }
+                }
+            }
+
+            item {
+                GlassCard(cornerRadius = 18.dp, contentPadding = 12.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "کاروباری بیک اپ اور بحالی" else "Business Backup & Restore",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (isUrdu) "اپنا تمام کاروباری ریکارڈ JSON میں محفوظ یا بحال کریں۔" else "Export or restore your isolated Business ledger as JSON.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onExportBackup,
+                            modifier = Modifier.testTag("business_export_backup_button"),
+                        ) { Text(if (isUrdu) "بیک اپ" else "Backup") }
+                        OutlinedButton(
+                            onClick = onImportBackup,
+                            modifier = Modifier.testTag("business_restore_backup_button"),
+                        ) { Text(if (isUrdu) "بحال" else "Restore") }
                     }
                 }
             }

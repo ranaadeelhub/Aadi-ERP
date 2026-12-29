@@ -47,7 +47,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
     suspend fun exportBusinessJsonObject(): JSONObject {
         val root = JSONObject()
         root.put("backupScope", "BUSINESS")
-        root.put("schemaVersion", 3)
+        root.put("schemaVersion", 4)
         root.put("appVersionCode", BuildConfig.VERSION_CODE)
         root.put("exportedAt", System.currentTimeMillis())
 
@@ -140,6 +140,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("paymentMethod", s.paymentMethod)
                     put("receiptUri", s.receiptUri ?: JSONObject.NULL)
                     put("note", s.note)
+                    put("dueDateMillis", s.dueDateMillis ?: JSONObject.NULL)
                     put("isVoided", s.isVoided)
                     put("createdAt", s.createdAt)
                 })
@@ -198,6 +199,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                     put("paymentMethod", p.paymentMethod)
                     put("receiptUri", p.receiptUri ?: JSONObject.NULL)
                     put("note", p.note)
+                    put("dueDateMillis", p.dueDateMillis ?: JSONObject.NULL)
                     put("isVoided", p.isVoided)
                     put("createdAt", p.createdAt)
                 })
@@ -505,6 +507,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                         paymentMethod = o.optString("paymentMethod", "Cash"),
                         receiptUri = remappedReceipt,
                         note = o.optString("note", ""),
+                        dueDateMillis = if (o.isNull("dueDateMillis")) null else o.optLong("dueDateMillis").takeIf { it > 0L },
                         isVoided = o.optBoolean("isVoided", false),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     )
@@ -580,6 +583,7 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
                         paymentMethod = o.optString("paymentMethod", "Cash"),
                         receiptUri = remappedReceipt,
                         note = o.optString("note", ""),
+                        dueDateMillis = if (o.isNull("dueDateMillis")) null else o.optLong("dueDateMillis").takeIf { it > 0L },
                         isVoided = o.optBoolean("isVoided", false),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     )

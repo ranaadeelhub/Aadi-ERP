@@ -1,6 +1,7 @@
 package com.example.membership.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,11 +25,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -49,9 +53,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.membership.AdminAnalyticsSummary
+import com.example.membership.AdminAuditLogEntry
 import com.example.membership.AdminLogEntry
+import com.example.membership.AppSettingsConfig
 import com.example.membership.ImageProofCompressor
 import com.example.membership.MembershipPlan
+import com.example.membership.PaymentProviderType
 import com.example.membership.PaymentRequest
 import com.example.membership.PaymentRequestStatus
 import com.example.membership.PaymentSettings
@@ -62,21 +69,34 @@ import java.util.Locale
 @Composable
 fun AdminDashboardSection(analytics: AdminAnalyticsSummary) {
     val fin = LocalFinanceColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val errorColor = MaterialTheme.colorScheme.error
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Total Users", "${analytics.totalUsers}", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            KpiCard("Total Users", "${analytics.totalUsers}", primary, Modifier.weight(1f))
             KpiCard("Active (7d)", "${analytics.activeLast7Days}", fin.income, Modifier.weight(1f))
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Premium", "${analytics.premiumUsers}", Color(0xFF0F766E), Modifier.weight(1f))
-            KpiCard("Pending Req", "${analytics.pendingRequests}", Color(0xFFB45309), Modifier.weight(1f))
+            KpiCard("Active Trials", "${analytics.trialUsers}", tertiary, Modifier.weight(1f))
+            KpiCard("Expired Trials", "${analytics.expiredTrialUsers}", fin.expense, Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KpiCard("Premium Active", "${analytics.premiumUsers}", fin.income, Modifier.weight(1f))
+            KpiCard("Expired Premium", "${analytics.expiredPremiumUsers}", fin.expense, Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KpiCard("Suspended", "${analytics.suspendedUsers}", errorColor, Modifier.weight(1f))
+            KpiCard("Pending Req", "${analytics.pendingRequests}", secondary, Modifier.weight(1f))
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KpiCard("Verified Revenue", formatPkr(analytics.totalRevenuePkr), fin.income, Modifier.weight(1f))
             KpiCard(
                 "Conversion",
                 String.format(Locale.US, "%.1f%%", analytics.conversionRatePercent),
-                MaterialTheme.colorScheme.primary,
+                primary,
                 Modifier.weight(1f),
             )
         }
@@ -88,19 +108,100 @@ fun AdminDashboardSection(analytics: AdminAnalyticsSummary) {
                     MiniStat("Today", "${analytics.newToday}")
                     MiniStat("This Week", "${analytics.newThisWeek}")
                     MiniStat("This Month", "${analytics.newThisMonth}")
-                    MiniStat("Approved Pay", "${analytics.approvedPayments}")
+                    MiniStat("Approved", "${analytics.approvedPayments}")
                 }
+                AdminBarChart(
+                    bars = listOf(
+                        "Today" to analytics.newToday.toFloat(),
+                        "Week" to analytics.newThisWeek.toFloat(),
+                        "Month" to analytics.newThisMonth.toFloat(),
+                        "Active7d" to analytics.activeLast7Days.toFloat(),
+                    ),
+                    color = primary,
+                )
             }
         }
 
         GlassCard(cornerRadius = 20.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Membership Distribution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                DistributionBarRow("Free Users", analytics.freeUsers, analytics.totalUsers, MaterialTheme.colorScheme.primary)
-                DistributionBarRow("Pending Payment", analytics.pendingUsers, analytics.totalUsers, Color(0xFFD97706))
+                Text("Privacy-Safe Usage Analytics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Aggregate counts only. Zero transaction amounts, notes, receipts, or Assistant messages are collected.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    MiniStat("Biz Profiles", "${analytics.totalBusinessProfiles}")
+                    MiniStat("Finance Evts", "${analytics.financeEntryEvents}")
+                    MiniStat("Biz Evts", "${analytics.businessEntryEvents}")
+                    MiniStat("AI Events", "${analytics.assistantUsageEvents}")
+                }
+                AdminBarChart(
+                    bars = listOf(
+                        "Profiles" to analytics.totalBusinessProfiles.toFloat(),
+                        "Finance" to analytics.financeEntryEvents.toFloat(),
+                        "Business" to analytics.businessEntryEvents.toFloat(),
+                        "Assistant" to analytics.assistantUsageEvents.toFloat(),
+                    ),
+                    color = fin.income,
+                )
+            }
+        }
+
+        GlassCard(cornerRadius = 20.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Subscription Distribution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                DistributionBarRow("Free Trials Active", analytics.trialUsers, analytics.totalUsers, tertiary)
+                DistributionBarRow("Expired Trials", analytics.expiredTrialUsers, analytics.totalUsers, fin.expense.copy(alpha = 0.75f))
+                DistributionBarRow("Free Users", analytics.freeUsers, analytics.totalUsers, primary)
+                DistributionBarRow("Pending Payment", analytics.pendingUsers, analytics.totalUsers, secondary)
                 DistributionBarRow("Premium Active (${analytics.lifetimeUsers} Lifetime)", analytics.premiumUsers, analytics.totalUsers, fin.income)
-                DistributionBarRow("Expired", analytics.expiredUsers, analytics.totalUsers, fin.expense)
-                DistributionBarRow("Suspended", analytics.suspendedUsers, analytics.totalUsers, MaterialTheme.colorScheme.error)
+                DistributionBarRow("Expired Premium", analytics.expiredPremiumUsers, analytics.totalUsers, fin.expense)
+                DistributionBarRow("Suspended", analytics.suspendedUsers, analytics.totalUsers, errorColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminBarChart(
+    bars: List<Pair<String, Float>>,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val maxVal = (bars.maxOfOrNull { it.second } ?: 1f).coerceAtLeast(1f)
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(88.dp),
+        ) {
+            val count = bars.size.coerceAtLeast(1)
+            val gap = size.width * 0.08f
+            val totalGap = gap * (count + 1)
+            val barWidth = ((size.width - totalGap) / count).coerceAtLeast(12f)
+            bars.forEachIndexed { idx, (_, value) ->
+                val left = gap + idx * (barWidth + gap)
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(left, 0f),
+                    size = Size(barWidth, size.height),
+                    cornerRadius = CornerRadius(12f, 12f),
+                )
+                val fraction = (value / maxVal).coerceIn(0f, 1f)
+                val barHeight = (size.height * fraction).coerceAtLeast(if (value > 0f) 10f else 0f)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, size.height - barHeight),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(12f, 12f),
+                )
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            bars.forEach { (label, _) ->
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -431,28 +532,136 @@ fun AdminPaymentSettingsSection(
 }
 
 @Composable
-fun AdminLogsSection(logs: List<AdminLogEntry>) {
+fun AdminAppSettingsSection(
+    config: AppSettingsConfig,
+    isBusy: Boolean,
+    onSave: (AppSettingsConfig) -> Unit,
+) {
+    var selectedProvider by remember(config.paymentProvider) {
+        mutableStateOf(PaymentProviderType.fromRaw(config.paymentProvider))
+    }
+    var trialDaysStr by remember(config.trialDurationDays) {
+        mutableStateOf(config.trialDurationDays.toString())
+    }
+    var manualVerificationEnabled by remember(config.manualVerificationEnabled) {
+        mutableStateOf(config.manualVerificationEnabled)
+    }
+
+    GlassCard(cornerRadius = 20.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Subscription Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Configure the active billing provider. No gateway credentials are invented or hardcoded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PaymentProviderType.entries.forEach { provider ->
+                FilterChip(
+                    selected = selectedProvider == provider,
+                    onClick = { selectedProvider = provider },
+                    label = { Text(provider.label) },
+                    modifier = Modifier.fillMaxWidth().testTag("provider_chip_${provider.name}"),
+                )
+            }
+            OutlinedTextField(
+                value = trialDaysStr,
+                onValueChange = { trialDaysStr = it.filter(Char::isDigit).take(3) },
+                label = { Text("Default Free Trial (days)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Manual Payment Verification Enabled", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = manualVerificationEnabled,
+                    onCheckedChange = { manualVerificationEnabled = it },
+                )
+            }
+            Button(
+                onClick = {
+                    val days = (trialDaysStr.toLongOrNull() ?: 14L).coerceIn(1L, 90L)
+                    onSave(
+                        config.copy(
+                            paymentProvider = selectedProvider.name,
+                            trialDurationDays = days,
+                            manualVerificationEnabled = manualVerificationEnabled,
+                        )
+                    )
+                },
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth().testTag("save_app_settings_button"),
+            ) {
+                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("Save App Settings")
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminLogsSection(
+    auditLogs: List<AdminAuditLogEntry>,
+    legacyLogs: List<AdminLogEntry>,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (logs.isEmpty()) {
+        if (auditLogs.isEmpty() && legacyLogs.isEmpty()) {
             GlassCard(cornerRadius = 18.dp) {
                 Text("No admin actions recorded yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            logs.forEach { log ->
-                GlassCard(cornerRadius = 16.dp) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(log.action.replace('_', ' '), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            if (log.targetBatvioId.isNotBlank()) {
-                                Text(log.targetBatvioId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+            if (auditLogs.isNotEmpty()) {
+                Text("Structured Audit Trail", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                auditLogs.forEach { log ->
+                    GlassCard(cornerRadius = 16.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(log.action.replace('_', ' '), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                if (log.targetBatvioId.isNotBlank()) {
+                                    Text(log.targetBatvioId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                                }
                             }
+                            if (log.previousStatus.isNotBlank() || log.newStatus.isNotBlank()) {
+                                Text(
+                                    text = "${log.previousStatus} → ${log.newStatus}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Text(log.reason.ifBlank { log.details }, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "${log.adminEmail.ifBlank { log.adminUid }} • ${formatMembershipDate(log.createdAt?.toDate()?.time ?: 0L)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Text(log.details, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            text = "${log.adminEmail} • ${formatMembershipDate(log.createdAt?.toDate()?.time ?: 0L)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    }
+                }
+            }
+            if (legacyLogs.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("Action Log", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                legacyLogs.forEach { log ->
+                    GlassCard(cornerRadius = 16.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(log.action.replace('_', ' '), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                if (log.targetBatvioId.isNotBlank()) {
+                                    Text(log.targetBatvioId, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                            Text(log.details, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "${log.adminEmail} • ${formatMembershipDate(log.createdAt?.toDate()?.time ?: 0L)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

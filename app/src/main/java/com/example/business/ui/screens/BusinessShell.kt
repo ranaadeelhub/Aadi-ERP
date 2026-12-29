@@ -1,6 +1,8 @@
 package com.example.business.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,11 +59,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.business.db.BusinessAccountEntity
 import com.example.business.db.BusinessLedgerEntryEntity
 import com.example.business.db.BusinessLedgerType
@@ -103,6 +110,7 @@ fun BusinessShell(
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
     val useCloudAi by viewModel.useCloudAi.collectAsStateWithLifecycle()
+    val assistantError by viewModel.assistantError.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val bStr = strings.business
     val fin = LocalFinanceColors.current
@@ -138,7 +146,47 @@ fun BusinessShell(
     var reminderCustomer by remember { mutableStateOf<CustomerSummary?>(null) }
     var fullScreenReceiptUri by remember { mutableStateOf<String?>(null) }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = viewModel.exportBusinessBackupJson()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open backup destination")
+                    }
+                }.onSuccess {
+                    snackbarHostState.showSnackbar("Business backup exported successfully.")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("Backup export failed: ${err.localizedMessage ?: "error"}")
+                }
+            }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Could not read selected file")
+                    }
+                }.onSuccess { json ->
+                    viewModel.importBusinessBackupJson(json, replaceExisting = false)
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("Restore failed: ${err.localizedMessage ?: "error"}")
+                }
+            }
+        }
+    }
     LaunchedEffect(state.snackbarMessage) {
         state.snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -296,6 +344,9 @@ fun BusinessShell(
                             onToggleCloudAi = viewModel::toggleCloudAiMode,
                             onAskGemini = viewModel::askGeminiCloud,
                             onToggleBookmark = viewModel::toggleBookmark,
+                            errorMessage = assistantError,
+                            onRetryLastQuery = viewModel::retryLastAssistantQuery,
+                            onDismissError = viewModel::dismissAssistantError,
                         )
                     } else when (currentTab) {
                         BusinessTab.DASHBOARD -> BusinessDashboardScreen(
@@ -316,6 +367,14 @@ fun BusinessShell(
                             onUpdateBusinessName = viewModel::updateBusinessName,
                             onOpenLedger = {
                                 opsInitialTab = BusinessOperationsTab.LEDGER
+                                currentTab = BusinessTab.OPERATIONS
+                            },
+                            onOpenCashInLedger = {
+                                opsInitialTab = BusinessOperationsTab.CASH_IN
+                                currentTab = BusinessTab.OPERATIONS
+                            },
+                            onOpenCashOutLedger = {
+                                opsInitialTab = BusinessOperationsTab.CASH_OUT
                                 currentTab = BusinessTab.OPERATIONS
                             },
                             onOpenParties = {
@@ -383,7 +442,13 @@ fun BusinessShell(
                             onSelectDateFilter = viewModel::setDateFilter,
                             onExportFinancialPdf = viewModel::exportAndShareFinancialReportPdf,
                             onOpenCustomerStatement = { c -> statementCustomer = c },
-                            onOpenSupplierStatement = { s -> statementSupplier = s }
+                            onOpenSupplierStatement = { s -> statementSupplier = s },
+                            onExportBackup = {
+                                exportBackupLauncher.launch("batvio_business_backup_${System.currentTimeMillis()}.json")
+                            },
+                            onImportBackup = {
+                                importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
                         )
                     }
                 }

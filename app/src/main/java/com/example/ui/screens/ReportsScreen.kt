@@ -371,7 +371,7 @@ fun ReportsScreen(
                         ReportsTab.CALENDAR to strings.tabCalendar,
                         ReportsTab.NET_WORTH to strings.tabNetWorth,
                     )
-                    items(tabs) { (tab, label) ->
+                    items(tabs, key = { (tab, _) -> "rep_tab_${tab.name}" }) { (tab, label) ->
                         GlassPillChip(
                             label = label,
                             selected = selectedTab == tab,
@@ -1128,7 +1128,7 @@ fun ReportsScreen(
                             EmptyStateCard(title = strings.budgetsTitle, subtitle = strings.overallMonthlyBudget)
                         }
                     } else {
-                        items(state.budgetStatuses, key = { it.budget.id }) { bs ->
+                        items(state.budgetStatuses.distinctBy { it.budget.id }, key = { "budget_${it.budget.id}" }) { bs ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1348,7 +1348,7 @@ fun ReportsScreen(
                             EmptyStateCard(title = strings.savingsGoalsTitle, subtitle = strings.emergencyFund, icon = Icons.Outlined.Savings)
                         }
                     } else {
-                        items(state.goals, key = { it.id }) { goal ->
+                        items(state.goals.distinctBy { it.id }, key = { "goal_${it.id}" }) { goal ->
                             val pct = if (goal.targetMinor > 0) ((goal.currentMinor * 100L) / goal.targetMinor).toInt().coerceIn(0, 100) else 0
                             val rem = (goal.targetMinor - goal.currentMinor).coerceAtLeast(0L)
                             val reached = goal.currentMinor >= goal.targetMinor && goal.targetMinor > 0L
@@ -1572,7 +1572,7 @@ fun ReportsScreen(
                             Text(strings.addAssetLiability)
                         }
                     }
-                    items(state.assetsLiabilities, key = { it.id }) { item ->
+                    items(state.assetsLiabilities.distinctBy { it.id }, key = { "asset_${it.id}" }) { item ->
                         val kindLabel = if (item.kind == AssetLiabilityKind.ASSET) {
                             strings.personalUpgrade.assetLabel
                         } else {

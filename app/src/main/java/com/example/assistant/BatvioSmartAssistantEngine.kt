@@ -25,6 +25,14 @@ import kotlin.math.ceil
 object BatvioSmartAssistantEngine {
     private val nextId = AtomicLong(1L)
 
+    /** Ensures newly generated message IDs never collide with persisted history loaded after restart. */
+    fun ensureIdAbove(minExclusive: Long) {
+        nextId.updateAndGet { current -> maxOf(current, minExclusive) }
+    }
+
+    /** Returns a process-unique positive message ID safe for Compose LazyColumn keys. */
+    fun nextUniqueId(): Long = nextId.incrementAndGet()
+
     /**
      * Backward-compatible entry point (single-turn).
      */

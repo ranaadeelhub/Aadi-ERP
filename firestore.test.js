@@ -88,6 +88,18 @@ async function seedPlan(planId = "monthly") {
   });
 }
 
+async function seedAdminRole(uid = ADMIN_UID, role = "OWNER") {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admin_roles").doc(uid).set({
+      uid,
+      role,
+      active: true,
+      grantedBy: "bootstrap",
+      grantedAt: pastDate(10000),
+    });
+  });
+}
+
 async function seedAliceRegistered() {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -353,6 +365,7 @@ test("Atomic payment submission with txRef lock & proof succeeds; duplicate txRe
 });
 
 test("Verified Admin can approve pending request once, update user, log action; duplicate approval blocked", async () => {
+  await seedAdminRole(ADMIN_UID);
   await seedAliceRegistered();
   await seedPlan("monthly");
 
@@ -443,6 +456,7 @@ test("Verified Admin can approve pending request once, update user, log action; 
 });
 
 test("Only Admin can configure plans and Pakistani payment settings; users can read them", async () => {
+  await seedAdminRole(ADMIN_UID);
   const adminDb = adminContext().firestore();
   const aliceDb = aliceContext().firestore();
   const now = pastDate(1000);
@@ -506,3 +520,188 @@ test("Only Admin can configure plans and Pakistani payment settings; users can r
     })
   );
 });
+
+test("14-day TRIAL registration succeeds with serverTimestamp; forged 30-day trial fails; trial reset blocked", async () => {
+  const { serverTimestamp } = require("firebase/firestore");
+  const bobDb = bobContext().firestore();
+  const now = new Date();
+  const fourteenDays = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const thirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+  // Forged 30-day trial MUST fail
+  const forgedBatch = bobDb.batch();
+  forgedBatch.set(bobDb.collection("counters").doc("users"), {
+    nextSeq: 100002,
+    updatedAt: serverTimestamp(),
+  });
+  forgedBatch.set(bobDb.collection("userIdIndex").doc("BAT-100001"), {
+    uid: BOB_UID,
+    createdAt: serverTimestamp(),
+  });
+  forgedBatch.set(bobDb.collection("users").doc(BOB_UID), {
+    uid: BOB_UID,
+    batvioUserId: "BAT-100001",
+    email: "bob@example.com",
+    displayName: "Bob",
+    photoUrl: "https://example.com/bob.png",
+    membershipStatus: "TRIAL",
+    planId: "",
+    planName: "14-Day Free Trial",
+    lifetime: false,
+    suspended: false,
+    trialUsed: true,
+    trialStartAt: serverTimestamp(),
+    trialExpiryAt: thirtyDays,
+    latestRequestId: "",
+    latestRequestStatus: "",
+    registrationDate: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(forgedBatch.commit());
+
+  // Legitimate 14-day trial MUST succeed
+  const okBatch = bobDb.batch();
+  okBatch.set(bobDb.collection("counters").doc("users"), {
+    nextSeq: 100002,
+    updatedAt: serverTimestamp(),
+  });
+  okBatch.set(bobDb.collection("userIdIndex").doc("BAT-100001"), {
+    uid: BOB_UID,
+    createdAt: serverTimestamp(),
+  });
+  okBatch.set(bobDb.collection("users").doc(BOB_UID), {
+    uid: BOB_UID,
+    batvioUserId: "BAT-100001",
+    email: "bob@example.com",
+    displayName: "Bob",
+    photoUrl: "https://example.com/bob.png",
+    membershipStatus: "TRIAL",
+    planId: "",
+    planName: "14-Day Free Trial",
+    lifetime: false,
+    suspended: false,
+    trialUsed: true,
+    trialStartAt: serverTimestamp(),
+    trialExpiryAt: fourteenDays,
+    latestRequestId: "",
+    latestRequestStatus: "",
+    registrationDate: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(okBatch.commit());
+
+  // Normal profile update including photoUrl MUST succeed
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      displayName: "Bob Updated",
+      photoUrl: "https://example.com/bob2.png",
+      lastActiveAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Resetting trialExpiryAt or trialUsed MUST fail
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      trialExpiryAt: thirtyDays,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      trialUsed: false,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Seed an expired trial and verify Action 3 transition to EXPIRED succeeds
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(BOB_UID).update({
+      trialExpiryAt: pastDate(60_000),
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      membershipStatus: "EXPIRED",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test("Email alone NEVER grants admin access without /admin_roles/{uid}", async () => {
+  await seedAliceRegistered();
+  // Even with verified admin email, missing /admin_roles doc denies admin reads/writes
+  const emailOnlyDb = testEnv.authenticatedContext("email_only_uid", {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertFails(emailOnlyDb.collection("users").get());
+  await assertFails(emailOnlyDb.collection("admin_audit_logs").get());
+  await assertFails(
+    emailOnlyDb.collection("admin_roles").doc("email_only_uid").set({
+      uid: "email_only_uid",
+      role: "OWNER",
+      active: true,
+    })
+  );
+});
+
+test("Privacy-safe usage_events, notifications read-only update, and immutable admin_audit_logs", async () => {
+  const { serverTimestamp } = require("firebase/firestore");
+  await seedAdminRole(ADMIN_UID);
+  await seedAliceRegistered();
+  const aliceDb = aliceContext().firestore();
+  const adminDb = adminContext().firestore();
+
+  // Valid privacy-safe usage event succeeds; invalid eventType fails
+  await assertSucceeds(
+    aliceDb.collection("usage_events").doc("evt_1").set({
+      uid: ALICE_UID,
+      eventType: "FINANCE_ENTRY",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("usage_events").doc("evt_bad").set({
+      uid: ALICE_UID,
+      eventType: "FINANCE_ENTRY",
+      amount: 5000,
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  // Notification read flag update allowed; title mutation denied
+  await aliceDb.collection("notifications").doc("n1").set({
+    uid: ALICE_UID,
+    dedupeKey: "trial_3d_1",
+    type: "TRIAL_ENDING_3D",
+    title: "Trial Ending in 3 Days",
+    body: "Upgrade anytime",
+    read: false,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(aliceDb.collection("notifications").doc("n1").update({ read: true }));
+  await assertFails(aliceDb.collection("notifications").doc("n1").update({ title: "Spoofed" }));
+
+  // Admin audit logs append-only
+  await assertSucceeds(
+    adminDb.collection("admin_audit_logs").doc("alog_1").set({
+      adminUid: ADMIN_UID,
+      adminEmail: ADMIN_EMAIL,
+      targetUid: ALICE_UID,
+      targetBatvioId: "BAT-100001",
+      action: "MANUAL_ACTIVATE",
+      previousStatus: "FREE",
+      newStatus: "PREMIUM",
+      reason: "Verified payment",
+      details: "Activated monthly",
+      createdAt: serverTimestamp(),
+    })
+  );
+  await assertFails(adminDb.collection("admin_audit_logs").doc("alog_1").delete());
+});
+
+

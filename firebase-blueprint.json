@@ -29,15 +29,25 @@
         "batvioUserId": { "type": "string", "description": "Unique immutable display ID such as BAT-100001." },
         "email": { "type": "string", "description": "Verified Google account email." },
         "displayName": { "type": "string", "description": "User display name." },
-        "membershipStatus": { "type": "string", "enum": ["FREE", "PENDING", "PREMIUM", "EXPIRED", "REJECTED", "SUSPENDED"] },
+        "photoUrl": { "type": "string", "description": "Optional Google profile image URL." },
+        "membershipStatus": { "type": "string", "enum": ["FREE", "TRIAL", "PENDING", "PREMIUM", "EXPIRED", "REJECTED", "SUSPENDED"] },
         "planId": { "type": "string", "description": "Assigned membership plan ID or empty string." },
         "planName": { "type": "string", "description": "Assigned membership plan label or empty string." },
         "lifetime": { "type": "boolean", "description": "True when user holds Lifetime Premium access." },
         "suspended": { "type": "boolean", "description": "True when Admin suspended membership access." },
+        "trialUsed": { "type": "boolean", "description": "Immutable true once this Firebase UID received its one-time 14-day free trial." },
+        "trialStartAt": { "type": "string", "format": "date-time", "description": "Server-authoritative timestamp when the 14-day free trial started." },
+        "trialExpiryAt": { "type": "string", "format": "date-time", "description": "Timestamp when the 14-day free trial expires." },
         "activatedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp of Premium activation." },
         "expiryAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when Premium expires (absent for Lifetime/Free)." },
         "latestRequestId": { "type": "string", "description": "Latest submitted payment request document ID." },
         "latestRequestStatus": { "type": "string", "enum": ["", "PENDING", "APPROVED", "REJECTED"] },
+        "subscriptionSource": { "type": "string", "enum": ["FREE", "TRIAL", "PAYMENT_VERIFIED", "ADMIN_ACTIVATED", "ADMIN_REVOKED", "COMPLIMENTARY"] },
+        "financeEntryCount": { "type": "integer", "description": "Privacy-safe count of finance entries (no amounts/descriptions)." },
+        "businessEntryCount": { "type": "integer", "description": "Privacy-safe count of business entries (no amounts/descriptions)." },
+        "businessProfileCount": { "type": "integer", "description": "Privacy-safe count of business profiles created." },
+        "assistantUsageCount": { "type": "integer", "description": "Privacy-safe count of Assistant invocations (no message text)." },
+        "lastActivityDate": { "type": "string", "format": "date-time", "description": "Timestamp of last usage activity event." },
         "registrationDate": { "type": "string", "format": "date-time", "description": "Immutable registration server timestamp." },
         "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last authenticated activity server timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp." }
@@ -161,6 +171,110 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["adminUid", "adminEmail", "action", "targetUid", "targetBatvioId", "details", "createdAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Server-provisioned role-based admin authorization document. Client writes forbidden.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN"] },
+        "active": { "type": "boolean" },
+        "grantedBy": { "type": "string" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "active"]
+    },
+    "SubscriptionRecord": {
+      "title": "SubscriptionRecord",
+      "description": "Mirrored authoritative subscription status record per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "batvioUserId": { "type": "string" },
+        "status": { "type": "string", "enum": ["FREE", "TRIAL", "PENDING", "PREMIUM", "EXPIRED", "REJECTED", "SUSPENDED"] },
+        "source": { "type": "string", "enum": ["FREE", "TRIAL", "PAYMENT_VERIFIED", "ADMIN_ACTIVATED", "ADMIN_REVOKED", "COMPLIMENTARY"] },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "billingCycle": { "type": "string", "enum": ["TRIAL", "MONTHLY", "YEARLY", "LIFETIME", "CUSTOM", "NONE"] },
+        "paymentProvider": { "type": "string" },
+        "lifetime": { "type": "boolean" },
+        "trialStartAt": { "type": "string", "format": "date-time" },
+        "trialExpiryAt": { "type": "string", "format": "date-time" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "expiryAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "batvioUserId", "status", "source", "billingCycle", "paymentProvider", "lifetime", "updatedAt"]
+    },
+    "UsageEvent": {
+      "title": "UsageEvent",
+      "description": "Privacy-safe append-only usage event (event type & timestamp only; never amounts, notes, receipts, or chat text).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["FINANCE_ENTRY", "BUSINESS_ENTRY", "ASSISTANT_USAGE", "BUSINESS_PROFILE_CREATED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "eventType", "createdAt"]
+    },
+    "AccountActivity": {
+      "title": "AccountActivity",
+      "description": "Append-only login and account activity log.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "eventType": { "type": "string" },
+        "detail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "eventType", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Deduplicated in-app subscription/payment notification per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "dedupeKey": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dedupeKey", "type", "title", "body", "read", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable structured Admin audit trail recording status transitions and reasons.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetBatvioId": { "type": "string" },
+        "action": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "targetUid", "action", "previousStatus", "newStatus", "reason", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Configurable subscription provider and trial settings (no payment credentials).",
+      "type": "object",
+      "properties": {
+        "paymentProvider": { "type": "string" },
+        "trialDurationDays": { "type": "integer" },
+        "manualVerificationEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentProvider", "trialDurationDays", "manualVerificationEnabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -203,6 +317,34 @@
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminLog" },
       "description": "Append-only Admin activity log."
+    },
+    "/admin_roles/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Owner/Admin role assignments managed solely via Firebase Console or trusted Admin SDK."
+    },
+    "/subscriptions/{uid}": {
+      "schema": { "$ref": "#/entities/SubscriptionRecord" },
+      "description": "Mirrored subscription state per user."
+    },
+    "/usage_events/{eventId}": {
+      "schema": { "$ref": "#/entities/UsageEvent" },
+      "description": "Privacy-safe usage event counts."
+    },
+    "/account_activity/{activityId}": {
+      "schema": { "$ref": "#/entities/AccountActivity" },
+      "description": "Account login and session activity history."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Deduplicated in-app subscription/payment notifications."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable structured Admin audit logs."
+    },
+    "/app_settings/{docId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Global configurable subscription & provider settings."
     }
   }
 }

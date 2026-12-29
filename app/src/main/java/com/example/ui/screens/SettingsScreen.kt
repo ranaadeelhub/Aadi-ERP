@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -122,6 +123,10 @@ fun SettingsScreen(
     membershipUserId: String = "",
     membershipStatus: MembershipStatus = MembershipStatus.FREE,
     membershipLifetime: Boolean = false,
+    membershipRemainingDays: Long? = null,
+    isGoogleSignedIn: Boolean = false,
+    googleAccountEmail: String = "",
+    onSignOutGoogle: (() -> Unit)? = null,
     isAuthorizedAdmin: Boolean = false,
     pendingAdminRequests: Int = 0,
     onOpenMembership: () -> Unit = {},
@@ -143,6 +148,7 @@ fun SettingsScreen(
     var importPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var showReplaceConfirmDialog by remember { mutableStateOf(false) }
     var pendingReplacePassphrase by remember { mutableStateOf("") }
+    var showSignOutConfirmDialog by remember { mutableStateOf(false) }
     var hasNotifPerm by remember { mutableStateOf(LocalNotificationHelper.hasPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -281,14 +287,33 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = if (membershipUserId.isNotBlank()) "ID: $membershipUserId" else "Tap to get your User ID or upgrade",
+                                text = when {
+                                    membershipUserId.isNotBlank() && googleAccountEmail.isNotBlank() ->
+                                        "ID: $membershipUserId • $googleAccountEmail"
+                                    membershipUserId.isNotBlank() -> "ID: $membershipUserId"
+                                    googleAccountEmail.isNotBlank() -> googleAccountEmail
+                                    else -> "Tap to sign in with Google or start 14-day trial"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            MembershipStatusBadge(
-                                status = membershipStatus,
-                                lifetime = membershipLifetime,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MembershipStatusBadge(
+                                    status = membershipStatus,
+                                    lifetime = membershipLifetime,
+                                )
+                                if (membershipStatus == MembershipStatus.TRIAL && membershipRemainingDays != null) {
+                                    Text(
+                                        text = "${membershipRemainingDays}d left",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                         Icon(
                             imageVector = Icons.Filled.ChevronRight,
@@ -296,6 +321,46 @@ fun SettingsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (isGoogleSignedIn && onSignOutGoogle != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showSignOutConfirmDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_logout_button"),
+                        ) {
+                            Text("Sign out of Google")
+                        }
+                    }
+                }
+            }
+
+            if (showSignOutConfirmDialog) {
+                item(key = "sign_out_dialog_anchor") {
+                    AlertDialog(
+                        onDismissRequest = { showSignOutConfirmDialog = false },
+                        title = { Text("Sign out?") },
+                        text = {
+                            Text("You will be signed out of your Google membership account. All your Personal & Business financial data stored on this device will remain completely safe.")
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showSignOutConfirmDialog = false
+                                    onSignOutGoogle?.invoke()
+                                },
+                                modifier = Modifier.testTag("confirm_settings_logout_button"),
+                            ) {
+                                Text("Sign Out")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSignOutConfirmDialog = false }) {
+                                Text(strings.cancel)
+                            }
+                        },
+                    )
                 }
             }
 

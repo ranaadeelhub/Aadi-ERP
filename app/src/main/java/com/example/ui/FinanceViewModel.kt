@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -201,9 +202,15 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     val isAssistantProcessing: StateFlow<Boolean> = isAssistantProcessingFlow
     private val useCloudAiFlow = MutableStateFlow(false)
     val useCloudAi: StateFlow<Boolean> = useCloudAiFlow
+    private val assistantErrorFlow = MutableStateFlow<String?>(null)
+    val assistantError: StateFlow<String?> = assistantErrorFlow
+    @Volatile
+    private var lastFailedAssistantQuery: String? = null
+    @Volatile
     private var assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
+    private var assistantQueryJob: Job? = null
     private var geminiStreamJob: Job? = null
-    private var nextUserMsgId = -1L
+    private val nextUserMsgId = java.util.concurrent.atomic.AtomicLong(-1L)
     private var downloadJob: Job? = null
     private var pendingAutoDownloadAfterCheck = false
 
@@ -291,16 +298,34 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val monthKey = DateFormatUtil.monthKey(now)
         val (monthStart, monthEnd) = DateFormatUtil.monthBoundsMillis(monthKey)
 
-        val todayIncome = core.transactions
-            .filter { it.type == TransactionType.INCOME && it.timestamp >= todayStart }
-            .sumOf { it.amountMinor }
-        val todayExpense = core.transactions
-            .filter { it.type == TransactionType.EXPENSE && it.timestamp >= todayStart }
-            .sumOf { it.amountMinor }
-
-        val monthlyTx = core.transactions.filter { it.timestamp in monthStart until monthEnd }
-        val monthlyIncome = monthlyTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountMinor }
-        val monthlyExpense = monthlyTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor }
+        var todayIncome = 0L
+        var todayExpense = 0L
+        var monthlyIncome = 0L
+        var monthlyExpense = 0L
+        val monthlyExpenseByCategory = HashMap<Long, Long>()
+        for (tx in core.transactions) {
+            val ts = tx.timestamp
+            if (ts >= todayStart) {
+                when (tx.type) {
+                    TransactionType.INCOME -> todayIncome += tx.amountMinor
+                    TransactionType.EXPENSE -> todayExpense += tx.amountMinor
+                    else -> Unit
+                }
+            }
+            if (ts in monthStart until monthEnd) {
+                when (tx.type) {
+                    TransactionType.INCOME -> monthlyIncome += tx.amountMinor
+                    TransactionType.EXPENSE -> {
+                        monthlyExpense += tx.amountMinor
+                        val cid = tx.categoryId
+                        if (cid != null) {
+                            monthlyExpenseByCategory[cid] = (monthlyExpenseByCategory[cid] ?: 0L) + tx.amountMinor
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
 
         val memberSpending = FinanceRepository.computeMemberMonthlySpending(monthKey, core.transactions, core.splits)
         val categoryMap = core.categories.associateBy { it.id }
@@ -310,9 +335,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val budgetStatuses = plan.budgets.filter { it.monthKey == monthKey }.map { b ->
             val spent = when (b.scope) {
                 BudgetScope.OVERALL -> monthlyExpense
-                BudgetScope.CATEGORY -> monthlyTx
-                    .filter { it.type == TransactionType.EXPENSE && it.categoryId == b.targetId }
-                    .sumOf { it.amountMinor }
+                BudgetScope.CATEGORY -> b.targetId?.let { monthlyExpenseByCategory[it] ?: 0L } ?: 0L
                 BudgetScope.MEMBER -> b.targetId?.let { memberSpending[it] ?: 0L } ?: 0L
             }
             val label = when (b.scope) {
@@ -403,11 +426,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             pendingImport = pendingImport,
             updateState = updateState,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = FinanceUiState()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = FinanceUiState()
+        )
 
     init {
         viewModelScope.launch {
@@ -419,17 +443,21 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             }
             checkDueBillsNotification()
             launch(Dispatchers.IO) {
-                val saved = BatvioAssistantHistoryStore.load(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY)
-                val savedCtx = BatvioAssistantHistoryStore.loadContext(
-                    getApplication(),
-                    BatvioAssistantHistoryStore.PERSONAL_KEY,
-                    AssistantProfileType.PERSONAL,
-                )
-                assistantContext = savedCtx
-                if (saved.isNotEmpty() && assistantMessagesFlow.value.isEmpty()) {
-                    assistantMessagesFlow.value = saved
+                runCatching {
+                    val saved = BatvioAssistantHistoryStore.load(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY)
+                    val savedCtx = BatvioAssistantHistoryStore.loadContext(
+                        getApplication(),
+                        BatvioAssistantHistoryStore.PERSONAL_KEY,
+                        AssistantProfileType.PERSONAL,
+                    )
+                    val maxSavedId = saved.maxOfOrNull { it.id } ?: 0L
+                    BatvioSmartAssistantEngine.ensureIdAbove(maxSavedId)
                     val minUserId = saved.filter { it.isUser }.minOfOrNull { it.id } ?: 0L
-                    nextUserMsgId = minOf(nextUserMsgId, minUserId - 1L)
+                    nextUserMsgId.updateAndGet { current -> minOf(current, minUserId - 1L) }
+                    assistantContext = savedCtx
+                    if (saved.isNotEmpty() && assistantMessagesFlow.value.isEmpty()) {
+                        assistantMessagesFlow.value = saved
+                    }
                 }
             }
             if (generated > 0) {
@@ -682,15 +710,18 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         val clean = rawQuery.trim()
         if (clean.isEmpty()) return
         val currentState = uiState.value
+        assistantErrorFlow.value = null
+        assistantQueryJob?.cancel()
+        geminiStreamJob?.cancel()
         val userMsg = AssistantMessage(
-            id = nextUserMsgId--,
+            id = nextUserMsgId.getAndDecrement(),
             isUser = true,
             text = clean,
             profileBadge = "Personal Finance",
         )
         assistantMessagesFlow.update { it + userMsg }
         isAssistantProcessingFlow.value = true
-        viewModelScope.launch {
+        assistantQueryJob = viewModelScope.launch {
             try {
                 val snapshot = buildPersonalSnapshot(currentState)
                 val parsed = withContext(Dispatchers.Default) {
@@ -706,6 +737,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     (parsed is ParsedAssistantQuery.OpenEndedAdvisor || parsed is ParsedAssistantQuery.Unknown)
                 if (shouldStreamGemini) {
                     streamGeminiPersonalInternal(clean, currentState, snapshot)
+                    lastFailedAssistantQuery = null
                     return@launch
                 }
                 val result = withContext(Dispatchers.Default) {
@@ -718,16 +750,42 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 assistantContext = result.updatedContext
+                lastFailedAssistantQuery = null
                 val updated = assistantMessagesFlow.value + result.message
                 assistantMessagesFlow.value = updated
                 withContext(Dispatchers.IO) {
                     BatvioAssistantHistoryStore.save(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, updated)
                     BatvioAssistantHistoryStore.saveContext(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY, assistantContext)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errDetail = t.message?.take(180)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                lastFailedAssistantQuery = clean
+                assistantErrorFlow.value = "Could not process question: $errDetail"
+                val errMsg = AssistantMessage(
+                    id = BatvioSmartAssistantEngine.nextUniqueId(),
+                    isUser = false,
+                    title = "Assistant Error",
+                    text = "Is sawal ka jawab process karte waqt masla aaya: $errDetail",
+                    profileBadge = "Personal Finance",
+                    noDataFound = true,
+                )
+                assistantMessagesFlow.update { it + errMsg }
             } finally {
                 isAssistantProcessingFlow.value = false
             }
         }
+    }
+
+    fun retryLastAssistantQuery() {
+        val q = lastFailedAssistantQuery?.takeIf { it.isNotBlank() } ?: return
+        assistantErrorFlow.value = null
+        askSmartAssistant(q)
+    }
+
+    fun dismissAssistantError() {
+        assistantErrorFlow.value = null
     }
 
     fun askGeminiCloud(rawQuery: String) {
@@ -752,7 +810,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         snapshot: AssistantLedgerSnapshot,
     ) {
         val lang = resolveAssistantLang(clean, currentState.prefs.language.isUrdu)
-        val placeholderId = System.currentTimeMillis()
+        val placeholderId = BatvioSmartAssistantEngine.nextUniqueId()
         val placeholder = AssistantMessage(
             id = placeholderId,
             isUser = false,
@@ -798,8 +856,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 ) else it
             }
             assistantMessagesFlow.value = updated
-        } catch (e: Exception) {
-            val errDetail = e.message?.take(180)?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            val errDetail = t.message?.take(180)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
             val updated = assistantMessagesFlow.value.map {
                 if (it.id == placeholderId) it.copy(
                     title = "Gemini AI Error",
@@ -827,6 +886,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         if (target.actionStatus != AssistantActionStatus.PENDING) return
         when (action) {
             is AssistantPendingAction.AddTransaction -> {
+                val activeAccounts = uiState.value.accounts.filter { !it.isArchived }
+                val targetAccount = activeAccounts.firstOrNull { it.id == action.accountId }
+                    ?: activeAccounts.firstOrNull()
+                if (targetAccount == null) {
+                    showMessage("Please create an active account first.")
+                    return
+                }
                 val txType = if (action.typeName.equals("INCOME", ignoreCase = true)) {
                     TransactionType.INCOME
                 } else {
@@ -836,7 +902,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     existing = null,
                     type = txType,
                     amountMinor = action.amountMinor,
-                    accountId = action.accountId,
+                    accountId = targetAccount.id,
                     toAccountId = null,
                     categoryId = action.categoryId,
                     memberId = null,
@@ -890,7 +956,11 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun clearAssistantConversation() {
+        assistantQueryJob?.cancel()
         geminiStreamJob?.cancel()
+        isAssistantProcessingFlow.value = false
+        assistantErrorFlow.value = null
+        lastFailedAssistantQuery = null
         assistantMessagesFlow.value = emptyList()
         assistantContext = AssistantConversationContext(lastProfile = AssistantProfileType.PERSONAL)
         viewModelScope.launch(Dispatchers.IO) {
@@ -1712,5 +1782,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
         }
+    }
+
+    override fun onCleared() {
+        assistantQueryJob?.cancel()
+        geminiStreamJob?.cancel()
+        downloadJob?.cancel()
+        super.onCleared()
     }
 }

@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,49 +16,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.db.AccountType
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.AnimatedGlassProgressBar
-import com.example.ui.components.GlassCard
-import com.example.ui.components.GlassPillChip
+import com.example.ui.components.BatvioActionButton
+import com.example.ui.components.BatvioActionState
+import com.example.ui.components.BatvioOutlinedActionButton
 import com.example.util.MoneyFormat
-import com.example.util.SupportedCurrency
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     currentLanguage: AppLanguage,
@@ -69,276 +63,212 @@ fun OnboardingScreen(
         openingBalanceMinor: Long,
         members: List<Pair<String, String>>,
     ) -> Unit,
+    isGoogleSignedIn: Boolean = false,
+    googleAccountEmail: String = "",
+    isAuthLoading: Boolean = false,
+    authErrorMessage: String? = null,
+    onContinueWithGoogle: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
-    var step by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { ONBOARDING_PAGE_COUNT })
+
     var selectedCurrency by remember { mutableStateOf("PKR") }
     var userName by remember { mutableStateOf("") }
     var accountName by remember { mutableStateOf("Cash") }
     var accountType by remember { mutableStateOf(AccountType.CASH) }
     var openingBalanceText by remember { mutableStateOf("0") }
-    var newMemberName by remember { mutableStateOf("") }
-    var newMemberRel by remember { mutableStateOf("") }
-    val members = remember { mutableStateListOf<Pair<String, String>>() }
+    var finishState by remember { mutableStateOf(BatvioActionState.IDLE) }
 
+    val finishOnboarding: (Boolean) -> Unit = { skipSetup ->
+        if (finishState != BatvioActionState.PROCESSING && finishState != BatvioActionState.SUCCESS) {
+            finishState = BatvioActionState.PROCESSING
+            val balance = if (skipSetup) 0L else (MoneyFormat.parseToMinor(openingBalanceText) ?: 0L)
+            val chosenName = if (skipSetup) null else accountName.trim().takeIf { it.isNotBlank() }
+            onComplete(
+                currentLanguage,
+                selectedCurrency,
+                if (skipSetup) "" else userName.trim(),
+                chosenName,
+                accountType,
+                balance,
+                emptyList(),
+            )
+            finishState = BatvioActionState.SUCCESS
+        }
+    }
+
+    // Wrapped in a scrollable column so every primary onboarding control (including
+    // lang_en_chip, lang_ur_chip, and onboarding_skip_all) stays scrollable & accessible
+    // on compact screens and in Compose UI tests.
     Column(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(modifier = Modifier.widthIn(max = 560.dp)) {
+        Column(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             AnimatedGlassProgressBar(
-                progress = (step + 1) / 3f,
-                height = 8.dp
+                progress = (pagerState.currentPage + 1).toFloat() / ONBOARDING_PAGE_COUNT.toFloat(),
+                height = 6.dp,
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            when (step) {
-                0 -> {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_batvio_hero_1798033759321),
-                        contentDescription = strings.welcomeTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(24.dp))
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                pageSpacing = 12.dp,
+            ) { page ->
+                when (page) {
+                    0 -> OnboardingWelcomePage(
+                        currentLanguage = currentLanguage,
+                        onLanguageChange = onLanguageChange,
+                        selectedCurrency = selectedCurrency,
+                        onCurrencyChange = { selectedCurrency = it },
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    GlassCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "BATVIO",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Your Money, Clearly.",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = strings.welcomeTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = strings.welcomeSubtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(strings.chooseLanguage, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                GlassPillChip(
-                                    label = "English",
-                                    selected = currentLanguage == AppLanguage.EN,
-                                    onClick = { onLanguageChange(AppLanguage.EN) },
-                                    modifier = Modifier.testTag("lang_en_chip")
-                                )
-                                GlassPillChip(
-                                    label = "اردو (RTL)",
-                                    selected = currentLanguage == AppLanguage.UR,
-                                    onClick = { onLanguageChange(AppLanguage.UR) },
-                                    modifier = Modifier.testTag("lang_ur_chip")
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(strings.chooseCurrency, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                SupportedCurrency.entries.forEach { cur ->
-                                    GlassPillChip(
-                                        label = "${cur.code} (${cur.symbol})",
-                                        selected = selectedCurrency == cur.code,
-                                        onClick = { selectedCurrency = cur.code }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            OutlinedTextField(
-                                value = userName,
-                                onValueChange = { userName = it },
-                                label = { Text(strings.yourNameOptional) },
-                                placeholder = { Text(strings.nameHint) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("onboarding_name_input")
-                            )
-                        }
-                    }
-                }
 
-                1 -> {
-                    GlassCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = strings.firstAccountTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            OutlinedTextField(
-                                value = accountName,
-                                onValueChange = { accountName = it },
-                                label = { Text(strings.accountNameLabel) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("onboarding_account_name")
-                            )
-                            Text(strings.accountTypeLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AccountType.entries.forEach { t ->
-                                    GlassPillChip(
-                                        label = if (currentLanguage.isUrdu) t.labelUr else t.labelEn,
-                                        selected = accountType == t,
-                                        onClick = {
-                                            accountType = t
-                                            accountName = if (currentLanguage.isUrdu) t.labelUr else t.labelEn
-                                        }
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = openingBalanceText,
-                                onValueChange = { openingBalanceText = it },
-                                label = { Text("${strings.openingBalanceLabel} ($selectedCurrency)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("onboarding_opening_balance")
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    GlassCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = strings.familyMembersOptional,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = strings.addMemberPrompt,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = newMemberName,
-                                    onValueChange = { newMemberName = it },
-                                    label = { Text(strings.memberNameLabel) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = newMemberRel,
-                                    onValueChange = { newMemberRel = it },
-                                    label = { Text(strings.relationshipLabel) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = {
-                                        if (newMemberName.isNotBlank()) {
-                                            members.add(newMemberName.trim() to newMemberRel.trim())
-                                            newMemberName = ""
-                                            newMemberRel = ""
-                                        }
-                                    }
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = strings.addFamilyMember)
-                                }
-                            }
-                            members.forEachIndexed { index, pair ->
-                                GlassCard(cornerRadius = 14.dp, secondary = true, contentPadding = 10.dp) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("${pair.first} (${pair.second.ifBlank { "Family" }})")
-                                        IconButton(onClick = { members.removeAt(index) }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Remove")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    1 -> OnboardingFinanceControlPage(isUrdu = currentLanguage.isUrdu)
+                    2 -> OnboardingAssistantPage(isUrdu = currentLanguage.isUrdu)
+                    3 -> OnboardingPrivacyPage(isUrdu = currentLanguage.isUrdu)
+                    4 -> OnboardingBusinessPage(isUrdu = currentLanguage.isUrdu)
+                    else -> OnboardingGetStartedPage(
+                        currentLanguage = currentLanguage,
+                        selectedCurrency = selectedCurrency,
+                        userName = userName,
+                        onUserNameChange = { userName = it },
+                        accountName = accountName,
+                        onAccountNameChange = { accountName = it },
+                        accountType = accountType,
+                        onAccountTypeSelect = { type ->
+                            accountType = type
+                            accountName = if (currentLanguage.isUrdu) type.labelUr else type.labelEn
+                        },
+                        openingBalanceText = openingBalanceText,
+                        onOpeningBalanceChange = { openingBalanceText = it },
+                        isGoogleSignedIn = isGoogleSignedIn,
+                        googleAccountEmail = googleAccountEmail,
+                        isAuthLoading = isAuthLoading,
+                        authErrorMessage = authErrorMessage,
+                        onContinueWithGoogle = onContinueWithGoogle,
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Animated dot / pill page indicator
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(ONBOARDING_PAGE_COUNT) { idx ->
+                    val selected = pagerState.currentPage == idx
+                    val width by animateDpAsState(
+                        targetValue = if (selected) 24.dp else 8.dp,
+                        animationSpec = tween(220),
+                        label = "dot_width_$idx",
+                    )
+                    val color by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        animationSpec = tween(220),
+                        label = "dot_color_$idx",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .height(8.dp)
+                            .width(width)
+                            .clip(CircleShape)
+                            .background(color),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            val isLastPage = pagerState.currentPage == ONBOARDING_PAGE_COUNT - 1
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (step > 0) {
-                    OutlinedButton(
-                        onClick = { step-- },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(strings.back)
-                    }
+                if (pagerState.currentPage > 0) {
+                    BatvioOutlinedActionButton(
+                        text = strings.back,
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                            }
+                        },
+                        modifier = Modifier.testTag("onboarding_back_button"),
+                    )
                 } else {
                     TextButton(
-                        onClick = {
-                            onComplete(currentLanguage, selectedCurrency, userName, null, AccountType.CASH, 0L, emptyList())
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_skip_all")
+                        onClick = { finishOnboarding(true) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_skip_all"),
                     ) {
-                        Text(strings.skip)
+                        Text(
+                            text = strings.skip,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                 }
 
-                if (step < 2) {
-                    Button(
-                        onClick = { step++ },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_next_button")
+                if (!isLastPage) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(strings.next)
+                        if (pagerState.currentPage > 0) {
+                            TextButton(
+                                onClick = { finishOnboarding(true) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("onboarding_skip_all"),
+                            ) {
+                                Text(
+                                    text = strings.skip,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        BatvioActionButton(
+                            text = if (currentLanguage.isUrdu) "جاری رکھیں" else "Continue",
+                            leadingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                            onClick = {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        (pagerState.currentPage + 1).coerceAtMost(ONBOARDING_PAGE_COUNT - 1)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("onboarding_next_button"),
+                        )
                     }
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                val bal = MoneyFormat.parseToMinor(openingBalanceText) ?: 0L
-                                onComplete(currentLanguage, selectedCurrency, userName, accountName.takeIf { it.isNotBlank() }, accountType, bal, emptyList())
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(strings.skip)
-                        }
-                        Button(
-                            onClick = {
-                                val bal = MoneyFormat.parseToMinor(openingBalanceText) ?: 0L
-                                onComplete(currentLanguage, selectedCurrency, userName, accountName.takeIf { it.isNotBlank() }, accountType, bal, members.toList())
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_finish_button")
-                        ) {
-                            Text(strings.finishSetup)
-                        }
-                    }
+                    BatvioActionButton(
+                        text = if (currentLanguage.isUrdu) "شروع کریں" else "GET STARTED",
+                        processingText = if (currentLanguage.isUrdu) "تیار ہو رہا ہے..." else "Starting...",
+                        successText = if (currentLanguage.isUrdu) "تیار!" else "Ready!",
+                        actionState = finishState,
+                        onClick = { finishOnboarding(false) },
+                        modifier = Modifier.testTag("onboarding_finish_button"),
+                    )
                 }
             }
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

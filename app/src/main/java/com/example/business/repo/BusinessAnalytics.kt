@@ -25,6 +25,23 @@ enum class BusinessDateFilter {
     DAILY, WEEKLY, MONTHLY, YEARLY, CUSTOM_DATE
 }
 
+enum class PartyDueStatus(val labelEn: String, val labelUr: String) {
+    UNPAID("Unpaid", "باقی / ادھار"),
+    PARTIAL("Partially Paid", "جزوی ادا"),
+    PAID("Fully Paid", "مکمل ادا"),
+    OVERDUE("Overdue", "مدت ختم")
+}
+
+data class BusinessDueReminder(
+    val isReceivable: Boolean,
+    val partyId: Long?,
+    val partyName: String,
+    val invoiceNumber: String,
+    val remainingMinor: Long,
+    val dueDateMillis: Long,
+    val isOverdue: Boolean,
+)
+
 data class CustomerSummary(
     val customer: CustomerEntity,
     val totalSalesMinor: Long,
@@ -194,6 +211,17 @@ data class BusinessDashboardMetrics(
     val bankBalanceMinor: Long,
     val digitalWalletBalanceMinor: Long,
     val totalLiquidBalanceMinor: Long,
+    val openingBalanceTotalMinor: Long = 0L,
+    val totalCashInAllTimeMinor: Long = 0L,
+    val totalCashOutAllTimeMinor: Long = 0L,
+    val todayCashInMinor: Long = 0L,
+    val todayCashOutMinor: Long = 0L,
+    val weekCashInMinor: Long = 0L,
+    val weekCashOutMinor: Long = 0L,
+    val monthCashInMinor: Long = 0L,
+    val monthCashOutMinor: Long = 0L,
+    val overdueReceivablesCount: Int = 0,
+    val overduePayablesCount: Int = 0,
 )
 
 object BusinessAnalytics {
@@ -951,11 +979,15 @@ object BusinessAnalytics {
         sales: List<SaleEntity>,
         saleReturns: List<SaleReturnEntity>,
         nowMillis: Long = System.currentTimeMillis(),
+        ledgerEntries: List<BusinessLedgerEntryEntity> = emptyList(),
+        purchases: List<PurchaseEntity> = emptyList(),
     ): BusinessDashboardMetrics {
         val (todayStart, todayEnd) = periodBounds(BusinessDateFilter.DAILY, nowMillis = nowMillis)
+        val (weekStart, weekEnd) = periodBounds(BusinessDateFilter.WEEKLY, nowMillis = nowMillis)
         val (monthStart, monthEnd) = periodBounds(BusinessDateFilter.MONTHLY, nowMillis = nowMillis)
 
         val activeSales = sales.filter { !it.isVoided }
+        val activePurchases = purchases.filter { !it.isVoided }
         val todayGross = activeSales.filter { it.saleDateMillis in todayStart..todayEnd }.sumOf { it.totalAmountMinor }
         val todayRet = saleReturns.filter { it.returnDateMillis in todayStart..todayEnd }.sumOf { it.amountMinor }
 
@@ -968,6 +1000,41 @@ object BusinessAnalytics {
         val digitalBal = activeAccounts
             .filter { it.type != BusinessAccountType.CASH && it.type != BusinessAccountType.BANK }
             .sumOf { accountBalances[it.id] ?: 0L }
+        val openingTotal = activeAccounts.sumOf { it.openingBalanceMinor }
+
+        // Strictly Cash In / Cash Out from actual cash ledger entries (transfers excluded)
+        fun cashInOf(entries: List<BusinessLedgerEntryEntity>): Long = entries.sumOf { e ->
+            when (e.type) {
+                BusinessLedgerType.CUSTOMER_PAYMENT,
+                BusinessLedgerType.OTHER_INCOME -> e.amountMinor
+                BusinessLedgerType.BALANCE_ADJUSTMENT -> if (e.amountMinor > 0L) e.amountMinor else 0L
+                else -> 0L
+            }
+        }
+
+        fun cashOutOf(entries: List<BusinessLedgerEntryEntity>): Long = entries.sumOf { e ->
+            when (e.type) {
+                BusinessLedgerType.SUPPLIER_PAYMENT,
+                BusinessLedgerType.BUSINESS_EXPENSE -> e.amountMinor
+                BusinessLedgerType.SALE_RETURN -> e.debitMinor.coerceAtLeast(0L)
+                BusinessLedgerType.BALANCE_ADJUSTMENT -> if (e.amountMinor < 0L) -e.amountMinor else 0L
+                else -> 0L
+            }
+        }
+
+        val activeLedger = ledgerEntries.filter { !it.isVoided }
+        val allTimeIn = if (activeLedger.isNotEmpty()) cashInOf(activeLedger) else reports.cashFlow.totalCashInflowMinor
+        val allTimeOut = if (activeLedger.isNotEmpty()) cashOutOf(activeLedger) else reports.cashFlow.totalCashOutflowMinor
+        val todayEntries = activeLedger.filter { it.timestamp in todayStart..todayEnd }
+        val weekEntries = activeLedger.filter { it.timestamp in weekStart..weekEnd }
+        val monthEntries = activeLedger.filter { it.timestamp in monthStart..monthEnd }
+
+        val overdueRec = activeSales.count {
+            computePartyDueStatus(it.totalAmountMinor, it.paidMinor, it.dueDateMillis, nowMillis) == PartyDueStatus.OVERDUE
+        }
+        val overduePay = activePurchases.count {
+            computePartyDueStatus(it.totalAmountMinor, it.paidMinor, it.dueDateMillis, nowMillis) == PartyDueStatus.OVERDUE
+        }
 
         return BusinessDashboardMetrics(
             todaySalesMinor = todayGross - todayRet,
@@ -987,7 +1054,62 @@ object BusinessAnalytics {
             bankBalanceMinor = bankBal,
             digitalWalletBalanceMinor = digitalBal,
             totalLiquidBalanceMinor = cashBal + bankBal + digitalBal,
+            openingBalanceTotalMinor = openingTotal,
+            totalCashInAllTimeMinor = allTimeIn,
+            totalCashOutAllTimeMinor = allTimeOut,
+            todayCashInMinor = cashInOf(todayEntries),
+            todayCashOutMinor = cashOutOf(todayEntries),
+            weekCashInMinor = cashInOf(weekEntries),
+            weekCashOutMinor = cashOutOf(weekEntries),
+            monthCashInMinor = cashInOf(monthEntries),
+            monthCashOutMinor = cashOutOf(monthEntries),
+            overdueReceivablesCount = overdueRec,
+            overduePayablesCount = overduePay,
         )
+    }
+
+    fun computePartyDueStatus(
+        totalMinor: Long,
+        paidMinor: Long,
+        dueDateMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): PartyDueStatus {
+        if (totalMinor <= 0L || paidMinor >= totalMinor) return PartyDueStatus.PAID
+        if (dueDateMillis != null && dueDateMillis > 0L && dueDateMillis < nowMillis) return PartyDueStatus.OVERDUE
+        return if (paidMinor > 0L) PartyDueStatus.PARTIAL else PartyDueStatus.UNPAID
+    }
+
+    fun computeDueReminders(
+        sales: List<SaleEntity>,
+        purchases: List<PurchaseEntity>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<BusinessDueReminder> {
+        val list = mutableListOf<BusinessDueReminder>()
+        sales.filter { !it.isVoided && it.dueDateMillis != null && it.totalAmountMinor > it.paidMinor }.forEach { s ->
+            val due = s.dueDateMillis ?: return@forEach
+            list += BusinessDueReminder(
+                isReceivable = true,
+                partyId = s.customerId,
+                partyName = s.customerNameSnapshot,
+                invoiceNumber = s.invoiceNumber,
+                remainingMinor = (s.totalAmountMinor - s.paidMinor).coerceAtLeast(0L),
+                dueDateMillis = due,
+                isOverdue = due < nowMillis,
+            )
+        }
+        purchases.filter { !it.isVoided && it.dueDateMillis != null && it.totalAmountMinor > it.paidMinor }.forEach { p ->
+            val due = p.dueDateMillis ?: return@forEach
+            list += BusinessDueReminder(
+                isReceivable = false,
+                partyId = p.supplierId,
+                partyName = p.supplierNameSnapshot,
+                invoiceNumber = p.invoiceNumber,
+                remainingMinor = (p.totalAmountMinor - p.paidMinor).coerceAtLeast(0L),
+                dueDateMillis = due,
+                isOverdue = due < nowMillis,
+            )
+        }
+        return list.sortedWith(compareByDescending<BusinessDueReminder> { it.isOverdue }.thenBy { it.dueDateMillis })
     }
 
     fun computeInvoiceStatus(totalMinor: Long, paidMinor: Long): InvoiceStatus {

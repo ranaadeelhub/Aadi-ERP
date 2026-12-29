@@ -51,3 +51,11 @@
 -dontwarn org.openjsse.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# Keep BATVIO AI Assistant, Diagnostics, Firebase AI Logic, and App Check under R8 minification
+-keep class com.example.assistant.** { *; }
+-keep class com.example.diagnostics.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-dontwarn com.google.firebase.appcheck.debug.**
+

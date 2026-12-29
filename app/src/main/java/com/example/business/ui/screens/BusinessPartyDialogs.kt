@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -541,7 +541,7 @@ fun AccountHistoryDialog(
                             )
                         }
                     } else {
-                        items(items, key = { it.entry.id }) { row ->
+                        itemsIndexed(items, key = { idx, it -> "biz_acc_hist_${it.entry.id}_$idx" }) { _, row ->
                             val e = row.entry
                             val amtColor = when {
                                 row.isTransfer -> fin.transfer
@@ -662,7 +662,7 @@ fun CustomerStatementDialog(
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider()
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-                    items(report.rows) { row ->
+                    itemsIndexed(report.rows, key = { idx, row -> "cust_stmt_${row.reference}_${row.timestamp}_$idx" }) { _, row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -756,7 +756,7 @@ fun SupplierStatementDialog(
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider()
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-                    items(report.rows) { row ->
+                    itemsIndexed(report.rows, key = { idx, row -> "sup_stmt_${row.reference}_${row.timestamp}_$idx" }) { _, row ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween

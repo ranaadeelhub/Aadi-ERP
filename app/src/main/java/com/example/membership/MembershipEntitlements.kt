@@ -11,6 +11,7 @@ data class EffectiveMembershipResult(
     val needsOnlineVerification: Boolean,
     val clockTamperDetected: Boolean,
     val offlineNotice: String?,
+    val isTrial: Boolean = false,
 )
 
 /**
@@ -140,6 +141,50 @@ object MembershipEntitlements {
             )
         }
 
+        if (snapshot.membershipStatus == MembershipStatus.TRIAL) {
+            if (snapshot.trialExpiryAtMillis > 0L && trustedNow >= snapshot.trialExpiryAtMillis) {
+                return EffectiveMembershipResult(
+                    status = MembershipStatus.EXPIRED,
+                    hasPremiumAccess = false,
+                    isLifetime = false,
+                    isExpiringSoon = false,
+                    remainingDays = 0L,
+                    needsOnlineVerification = !isOnline,
+                    clockTamperDetected = tamperDetected,
+                    offlineNotice = if (tamperDetected) {
+                        "Your 14-day free trial has ended based on last verified server time."
+                    } else if (!isOnline) {
+                        "Your 14-day free trial has ended. Your saved records remain completely safe."
+                    } else null,
+                    isTrial = false,
+                )
+            }
+
+            val remainingDays = if (snapshot.trialExpiryAtMillis > 0L) {
+                val diff = (snapshot.trialExpiryAtMillis - trustedNow).coerceAtLeast(0L)
+                ceil(diff.toDouble() / DAY_MS.toDouble()).toLong()
+            } else MembershipConstants.TRIAL_DURATION_DAYS
+
+            val expiringSoon = remainingDays in 1L..MembershipConstants.EXPIRING_SOON_DAYS
+
+            return EffectiveMembershipResult(
+                status = MembershipStatus.TRIAL,
+                hasPremiumAccess = !tamperDetected || (snapshot.trialExpiryAtMillis > trustedNow),
+                isLifetime = false,
+                isExpiringSoon = expiringSoon,
+                remainingDays = remainingDays,
+                needsOnlineVerification = graceExceeded || tamperDetected,
+                clockTamperDetected = tamperDetected,
+                offlineNotice = when {
+                    tamperDetected -> "Device date looks inaccurate. Reconnect to verify your free trial."
+                    graceExceeded -> "Offline verification overdue. Reconnect to refresh your free trial."
+                    !isOnline -> "Offline mode: showing your active 14-day free trial."
+                    else -> null
+                },
+                isTrial = true,
+            )
+        }
+
         val offlineMsg = if (!isOnline && snapshot.batvioUserId.isNotBlank()) {
             "Offline mode: showing last known status."
         } else null
@@ -182,30 +227,55 @@ object MembershipEntitlements {
         var newMonth = 0
         var active7 = 0
         var freeCount = 0
+        var trialCount = 0
+        var expiredTrialCount = 0
         var pendingCount = 0
         var premiumCount = 0
         var lifetimeCount = 0
         var expiredCount = 0
+        var expiredPremiumCount = 0
         var suspendedCount = 0
+        var totalBusinessProfiles = 0L
+        var totalAssistantEvents = 0L
+        var totalFinanceEvents = 0L
+        var totalBusinessEvents = 0L
 
         users.forEach { user ->
             val regMs = user.registrationDate?.toDate()?.time ?: 0L
-            val activeMs = user.lastActiveAt?.toDate()?.time ?: 0L
+            val activeMs = (user.lastActivityDate ?: user.lastActiveAt)?.toDate()?.time ?: 0L
             if (regMs >= dayAgo) newToday++
             if (regMs >= weekAgo) newWeek++
             if (regMs >= monthAgo) newMonth++
             if (activeMs >= weekAgo) active7++
 
+            totalBusinessProfiles += user.businessProfileCount.coerceAtLeast(0L)
+            totalAssistantEvents += user.assistantUsageCount.coerceAtLeast(0L)
+            totalFinanceEvents += user.financeEntryCount.coerceAtLeast(0L)
+            totalBusinessEvents += user.businessEntryCount.coerceAtLeast(0L)
+
             val expiryMs = user.expiryAt?.toDate()?.time ?: 0L
+            val trialExpiryMs = user.trialExpiryAt?.toDate()?.time ?: 0L
             when {
                 user.suspended || user.statusEnum == MembershipStatus.SUSPENDED -> suspendedCount++
-                user.statusEnum == MembershipStatus.PREMIUM && !user.lifetime && expiryMs in 1..nowMillis -> expiredCount++
+                user.statusEnum == MembershipStatus.PREMIUM && !user.lifetime && expiryMs in 1..nowMillis -> {
+                    expiredCount++
+                    expiredPremiumCount++
+                }
                 user.statusEnum == MembershipStatus.PREMIUM -> {
                     premiumCount++
                     if (user.lifetime) lifetimeCount++
                 }
+                user.statusEnum == MembershipStatus.TRIAL && trialExpiryMs in 1..nowMillis -> {
+                    expiredCount++
+                    expiredTrialCount++
+                }
+                user.statusEnum == MembershipStatus.TRIAL -> trialCount++
                 user.statusEnum == MembershipStatus.PENDING -> pendingCount++
-                user.statusEnum == MembershipStatus.EXPIRED -> expiredCount++
+                user.statusEnum == MembershipStatus.EXPIRED -> {
+                    expiredCount++
+                    if (user.trialUsed && user.planId.isBlank()) expiredTrialCount++
+                    else expiredPremiumCount++
+                }
                 else -> freeCount++
             }
         }
@@ -222,15 +292,22 @@ object MembershipEntitlements {
             newThisMonth = newMonth,
             activeLast7Days = active7,
             freeUsers = freeCount,
+            trialUsers = trialCount,
+            expiredTrialUsers = expiredTrialCount,
             pendingUsers = pendingCount,
             premiumUsers = premiumCount,
             lifetimeUsers = lifetimeCount,
             expiredUsers = expiredCount,
+            expiredPremiumUsers = expiredPremiumCount,
             suspendedUsers = suspendedCount,
             pendingRequests = pendingReqCount,
             approvedPayments = approvedReqs.size,
             totalRevenuePkr = totalRevenue,
             conversionRatePercent = conversion,
+            totalBusinessProfiles = totalBusinessProfiles,
+            assistantUsageEvents = totalAssistantEvents,
+            financeEntryEvents = totalFinanceEvents,
+            businessEntryEvents = totalBusinessEvents,
         )
     }
 

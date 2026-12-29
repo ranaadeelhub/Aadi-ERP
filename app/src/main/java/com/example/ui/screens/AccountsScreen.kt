@@ -297,7 +297,7 @@ fun AccountsScreen(
                     )
                 }
             } else {
-                items(activeAccounts, key = { it.id }) { acc ->
+                items(activeAccounts.distinctBy { it.id }, key = { "active_acc_${it.id}" }) { acc ->
                     val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                     val summary = ledgerByAccountId[acc.id]
                     AccountCard(
@@ -324,7 +324,7 @@ fun AccountsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                items(archivedAccounts, key = { it.id }) { acc ->
+                items(archivedAccounts.distinctBy { it.id }, key = { "arch_acc_${it.id}" }) { acc ->
                     val bal = state.accountBalances[acc.id] ?: acc.openingBalanceMinor
                     val summary = ledgerByAccountId[acc.id]
                     AccountCard(
@@ -692,7 +692,7 @@ fun AccountsScreen(
                                 )
                             }
                         } else {
-                            items(accTxs, key = { it.id }) { tx ->
+                            items(accTxs.distinctBy { it.id }, key = { "acc_tx_${it.id}" }) { tx ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
