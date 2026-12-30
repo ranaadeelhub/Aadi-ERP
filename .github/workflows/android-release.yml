@@ -125,6 +125,94 @@ jobs:
             echo "::warning::app/google-services.json is missing and GOOGLE_SERVICES_JSON_BASE64 secret is not set. Building without Firebase Membership/Admin cloud config."
           fi
 
+      - name: Cache Robolectric SDK artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-4.16.1-sdks-api24-33-36-v1
+
+      - name: Pre-fetch and verify Robolectric SDK artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          M2_DIR="${HOME}/.m2/repository/org/robolectric/android-all-instrumented"
+          mkdir -p "${M2_DIR}"
+
+          ARTIFACTS=(
+            "7.0.0_r1-robolectric-r1-i7"
+            "13-robolectric-9030017-i7"
+            "16-robolectric-13921718-i7"
+          )
+          REPOS=(
+            "https://repo1.maven.org/maven2"
+            "https://repo.maven.apache.org/maven2"
+          )
+
+          verify_sha512() {
+            local file="$1"
+            local sha_file="$2"
+            local expected actual
+            expected="$(tr -d '[:space:]' < "${sha_file}" | tr '[:upper:]' '[:lower:]')"
+            actual="$(sha512sum "${file}" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+            [ -n "${expected}" ] && [ "${expected}" = "${actual}" ]
+          }
+
+          download_with_fallback() {
+            local rel_path="$1"
+            local dest="$2"
+            local repo url
+            for repo in "${REPOS[@]}"; do
+              url="${repo}/${rel_path}"
+              echo "Downloading ${url}"
+              if curl --fail --show-error --location --silent \
+                --retry 5 --retry-all-errors --retry-delay 5 \
+                --connect-timeout 30 --max-time 600 \
+                --user-agent "batvio-ci-robolectric-prefetch/1.0" \
+                -o "${dest}" "${url}"; then
+                return 0
+              fi
+              echo "::warning::Failed to download ${url}; trying next mirror if available."
+              rm -f "${dest}"
+            done
+            echo "::error::Failed to download Robolectric artifact from all Maven Central mirrors: ${rel_path}"
+            return 1
+          }
+
+          for VER in "${ARTIFACTS[@]}"; do
+            DIR="${M2_DIR}/${VER}"
+            BASE="android-all-instrumented-${VER}"
+            if [ -s "${DIR}/${BASE}.jar" ] && [ -s "${DIR}/${BASE}.jar.sha512" ] \
+              && [ -s "${DIR}/${BASE}.pom" ] && [ -s "${DIR}/${BASE}.pom.sha512" ] \
+              && verify_sha512 "${DIR}/${BASE}.jar" "${DIR}/${BASE}.jar.sha512" \
+              && verify_sha512 "${DIR}/${BASE}.pom" "${DIR}/${BASE}.pom.sha512"; then
+              echo "Verified cached Robolectric artifact: org.robolectric:android-all-instrumented:${VER}"
+              continue
+            fi
+
+            echo "Fetching org.robolectric:android-all-instrumented:${VER}"
+            TMP_DIR="$(mktemp -d)"
+            for EXT in "pom" "pom.sha512" "jar" "jar.sha512"; do
+              REL="org/robolectric/android-all-instrumented/${VER}/${BASE}.${EXT}"
+              download_with_fallback "${REL}" "${TMP_DIR}/${BASE}.${EXT}"
+            done
+
+            if ! verify_sha512 "${TMP_DIR}/${BASE}.pom" "${TMP_DIR}/${BASE}.pom.sha512"; then
+              echo "::error::SHA-512 verification failed for ${BASE}.pom"
+              rm -rf "${TMP_DIR}"
+              exit 1
+            fi
+            if ! verify_sha512 "${TMP_DIR}/${BASE}.jar" "${TMP_DIR}/${BASE}.jar.sha512"; then
+              echo "::error::SHA-512 verification failed for ${BASE}.jar"
+              rm -rf "${TMP_DIR}"
+              exit 1
+            fi
+
+            mkdir -p "${DIR}"
+            mv -f "${TMP_DIR}/${BASE}".* "${DIR}/"
+            rm -rf "${TMP_DIR}"
+            echo "Verified and cached org.robolectric:android-all-instrumented:${VER}"
+          done
+
       - name: Run unit and Robolectric tests
         run: gradle :app:testDebugUnitTest -PappVersionName="${{ steps.release_meta.outputs.version_name }}" -PappVersionCode="${{ steps.release_meta.outputs.version_code }}"
 

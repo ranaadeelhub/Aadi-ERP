@@ -83,9 +83,54 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Non-classpath configuration for Robolectric 4.16.1 instrumented Android SDK jars.
+// When any required SDK is absent from ~/.m2/repository, Gradle resolves all of them
+// reliably via mavenCentral() (with retries/proxy support) and runs Robolectric offline
+// so tests never fail inside MavenArtifactFetcher's raw HttpURLConnection downloader.
+val robolectricSdkVersions = listOf(
+  "7.0.0_r1-robolectric-r1-i7", // API 24
+  "13-robolectric-9030017-i7",  // API 33
+  "16-robolectric-13921718-i7", // API 36
+)
+
+val robolectricSdks = configurations.create("robolectricSdks") {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+
+val localMavenRepoDir = providers.systemProperty("maven.repo.local")
+  .orElse(providers.systemProperty("user.home").map { "$it/.m2/repository" })
+  .map { File(it) }
+  .get()
+
+val allRobolectricSdksInLocalM2 = robolectricSdkVersions.all { version ->
+  File(localMavenRepoDir, "org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar").let {
+    it.isFile && it.length() > 0L
+  }
+}
+
+val robolectricOfflineDir = layout.buildDirectory.dir("robolectric-sdks")
+
+val prepareRobolectricSdks = tasks.register<Sync>("prepareRobolectricSdks") {
+  from(robolectricSdks)
+  into(robolectricOfflineDir)
+}
+
+if (!allRobolectricSdksInLocalM2) {
+  tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricSdks)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricOfflineDir.get().asFile.absolutePath)
+  }
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  robolectricSdkVersions.forEach { version ->
+    robolectricSdks("org.robolectric:android-all-instrumented:$version")
+  }
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
