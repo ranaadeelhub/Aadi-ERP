@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.assistant.BatvioSmartAssistantEngine
 import com.example.assistant.configureAppCheck
@@ -11,9 +12,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import android.os.Looper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -66,15 +68,16 @@ class BatvioDiagnosticsRobolectricTest {
 
     @Test
     fun mainActivityCreatesStartsResumesAndRecreatesWithoutCrashing() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java)
-            .create()
-            .start()
-            .resume()
-        val activity = controller.get()
-        assertNotNull(activity)
-
-        // Simulate configuration change / process recreate calling onCreate + configureAppCheck again.
-        controller.recreate()
-        controller.pause().stop().destroy()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                assertNotNull(activity)
+            }
+            // Simulate configuration change / process recreate calling onCreate + configureAppCheck again.
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                assertNotNull(activity)
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }
