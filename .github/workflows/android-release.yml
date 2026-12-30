@@ -112,18 +112,91 @@ jobs:
         with:
           gradle-version: '9.9.4'
 
-      - name: Restore Firebase google-services.json if provided
+      - name: Restore and validate Firebase google-services.json
+        shell: bash
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -f "app/google-services.json" ]; then
-            echo "Using repository app/google-services.json."
-          elif [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
-            echo "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '\r\n' | base64 --decode > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          set -euo pipefail
+          set +x
+          EXPECTED_PKG="com.aistudio.familyfinance.kp7m4z"
+          TARGET_FILE="app/google-services.json"
+          TMP_FILE="$(mktemp)"
+          trap 'rm -f "${TMP_FILE}"' EXIT
+
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+            if ! printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '[:space:]' | base64 --decode > "${TMP_FILE}" 2>/dev/null; then
+              echo "::error::Failed to base64-decode GOOGLE_SERVICES_JSON_BASE64 secret. Ensure the secret contains valid base64 of app/google-services.json."
+              exit 1
+            fi
+            SOURCE_LABEL="GOOGLE_SERVICES_JSON_BASE64 secret"
+          elif [ -f "${TARGET_FILE}" ]; then
+            cp "${TARGET_FILE}" "${TMP_FILE}"
+            SOURCE_LABEL="repository ${TARGET_FILE}"
           else
-            echo "::warning::app/google-services.json is missing and GOOGLE_SERVICES_JSON_BASE64 secret is not set. Building without Firebase Membership/Admin cloud config."
+            echo "::error::Missing Firebase configuration: neither GOOGLE_SERVICES_JSON_BASE64 secret nor ${TARGET_FILE} is present."
+            exit 1
           fi
+
+          python3 - "${TMP_FILE}" "${EXPECTED_PKG}" "${SOURCE_LABEL}" <<'PY'
+          import json, sys
+
+          path, expected_pkg, source_label = sys.argv[1], sys.argv[2], sys.argv[3]
+          try:
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::{source_label} is not valid UTF-8 JSON ({type(exc).__name__}).")
+              sys.exit(1)
+
+          if not isinstance(data, dict):
+              print(f"::error::{source_label} root must be a JSON object.")
+              sys.exit(1)
+
+          project_info = data.get("project_info") or {}
+          project_id = str(project_info.get("project_id") or "").strip()
+          project_number = str(project_info.get("project_number") or "").strip()
+          if not project_id or not project_number:
+              print(f"::error::{source_label} is missing project_info.project_id or project_info.project_number.")
+              sys.exit(1)
+
+          clients = data.get("client") or []
+          matched = None
+          for c in clients:
+              pkg = ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+              if pkg == expected_pkg:
+                  matched = c
+                  break
+
+          if matched is None:
+              print(f"::error::{source_label} does not contain an Android client for package '{expected_pkg}'.")
+              sys.exit(1)
+
+          mobilesdk_app_id = str((matched.get("client_info") or {}).get("mobilesdk_app_id") or "").strip()
+          api_keys = [k for k in (matched.get("api_key") or []) if str(k.get("current_key") or "").strip()]
+          oauth_clients = matched.get("oauth_client") or []
+          other_oauth = ((matched.get("services") or {}).get("appinvite_service") or {}).get("other_platform_oauth_client") or []
+          android_cert_count = sum(
+              1 for o in oauth_clients
+              if o.get("client_type") == 1 and str((o.get("android_info") or {}).get("certificate_hash") or "").strip()
+          )
+          has_web_client = any(o.get("client_type") == 3 and str(o.get("client_id") or "").strip() for o in oauth_clients + other_oauth)
+
+          if not mobilesdk_app_id:
+              print(f"::error::{source_label} is missing mobilesdk_app_id for '{expected_pkg}'.")
+              sys.exit(1)
+          if not api_keys:
+              print(f"::error::{source_label} is missing api_key.current_key for '{expected_pkg}'.")
+              sys.exit(1)
+          if not has_web_client:
+              print(f"::error::{source_label} is missing a Web OAuth client (client_type=3) required for Google Sign-In default_web_client_id.")
+              sys.exit(1)
+
+          print(f"Validated Firebase config from {source_label} (project_id={project_id}, package={expected_pkg}, android_sha1_clients={android_cert_count}, web_oauth_present=true).")
+          PY
+
+          mv -f "${TMP_FILE}" "${TARGET_FILE}"
+          chmod 600 "${TARGET_FILE}"
 
       - name: Cache Robolectric SDK artifacts
         uses: actions/cache@v4
@@ -320,6 +393,19 @@ jobs:
             echo "::error::Built APK versionCode (${APK_VERSION_CODE}) does not match expected (${EXPECTED_VERSION_CODE})."
             exit 1
           fi
+
+          # Verify required Firebase & Google Sign-In resource names exist inside the APK (never print values).
+          RES_DUMP_FILE="$(mktemp)"
+          "$AAPT2" dump resources "$APK_FILE" > "$RES_DUMP_FILE"
+          for RES_NAME in google_app_id default_web_client_id google_api_key project_id gcm_defaultSenderId google_storage_bucket firestore_database_id; do
+            if ! grep -qE "string/${RES_NAME}( |$|:)" "$RES_DUMP_FILE"; then
+              rm -f "$RES_DUMP_FILE"
+              echo "::error::Built APK is missing required Firebase resource 'string/${RES_NAME}'. Check GOOGLE_SERVICES_JSON_BASE64 and google-services plugin."
+              exit 1
+            fi
+          done
+          rm -f "$RES_DUMP_FILE"
+          echo "Verified Firebase/Google Sign-In resource names are embedded in ${APK_NAME}."
 
           APK_BYTES=$(wc -c < "$APK_FILE" | tr -d ' ')
           APK_HUMAN=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MiB", b / 1048576 }')

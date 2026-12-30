@@ -81,7 +81,7 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
 
 // Non-classpath configuration for Robolectric 4.16.1 instrumented Android SDK jars.
 // When any required SDK is absent from ~/.m2/repository, Gradle resolves all of them
