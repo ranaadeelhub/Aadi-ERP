@@ -544,6 +544,7 @@ private fun MainShell(
                             onOpenUpgrade = { showUpgradeScreen = true },
                             onOpenAdminPanel = { showAdminScreen = true },
                             onMarkNotificationRead = membershipViewModel::markNotificationRead,
+                            onDeleteAccountClick = { membershipViewModel.deleteCloudAccount(context) },
                             onDismissBanner = membershipViewModel::clearBanner,
                             onDismissError = membershipViewModel::clearError,
                             onBack = { showMembershipScreen = false },

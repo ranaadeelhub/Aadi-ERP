@@ -83,20 +83,24 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
 
-// Non-classpath configuration for Robolectric 4.16.1 instrumented Android SDK jars.
-// When any required SDK is absent from ~/.m2/repository, Gradle resolves all of them
-// reliably via mavenCentral() (with retries/proxy support) and runs Robolectric offline
-// so tests never fail inside MavenArtifactFetcher's raw HttpURLConnection downloader.
+// One non-classpath configuration per Robolectric 4.16.1 SDK version so Gradle never
+// conflict-resolves API 24, 33, and 36 of org.robolectric:android-all-instrumented
+// down to only the highest version. When any required SDK is absent from ~/.m2/repository,
+// Gradle resolves all of them reliably via mavenCentral() and runs Robolectric offline.
 val robolectricSdkVersions = listOf(
   "7.0.0_r1-robolectric-r1-i7", // API 24
   "13-robolectric-9030017-i7",  // API 33
   "16-robolectric-13921718-i7", // API 36
 )
 
-val robolectricSdks = configurations.create("robolectricSdks") {
-  isCanBeConsumed = false
-  isCanBeResolved = true
-  isTransitive = false
+val robolectricSdkConfigs = robolectricSdkVersions.mapIndexed { index, version ->
+  configurations.create("robolectricSdk_$index") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+  }.also { cfg ->
+    dependencies.add(cfg.name, "org.robolectric:android-all-instrumented:$version")
+  }
 }
 
 val localMavenRepoDir = providers.systemProperty("maven.repo.local")
@@ -113,7 +117,7 @@ val allRobolectricSdksInLocalM2 = robolectricSdkVersions.all { version ->
 val robolectricOfflineDir = layout.buildDirectory.dir("robolectric-sdks")
 
 val prepareRobolectricSdks = tasks.register<Sync>("prepareRobolectricSdks") {
-  from(robolectricSdks)
+  robolectricSdkConfigs.forEach { from(it) }
   into(robolectricOfflineDir)
 }
 
@@ -128,9 +132,6 @@ if (!allRobolectricSdksInLocalM2) {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
-  robolectricSdkVersions.forEach { version ->
-    robolectricSdks("org.robolectric:android-all-instrumented:$version")
-  }
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

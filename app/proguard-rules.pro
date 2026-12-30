@@ -28,6 +28,15 @@
 -keep class com.example.membership.MembershipStatus { *; }
 -keep class com.example.membership.PaymentMethod { *; }
 -keep class com.example.membership.PaymentRequestStatus { *; }
+-keep class com.example.membership.SubscriptionRecord { *; }
+-keep class com.example.membership.SubscriptionSource { *; }
+-keep class com.example.membership.PaymentProviderType { *; }
+-keep class com.example.membership.UsageEventEntry { *; }
+-keep class com.example.membership.AccountActivityEntry { *; }
+-keep class com.example.membership.AppNotificationEntry { *; }
+-keep class com.example.membership.AdminRoleEntry { *; }
+-keep class com.example.membership.AdminAuditLogEntry { *; }
+-keep class com.example.membership.AppSettingsConfig { *; }
 
 # Keep Credential Manager & Google Identity providers
 -keep class androidx.credentials.** { *; }
@@ -37,7 +46,7 @@
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep @androidx.room.Entity class * { *; }
 -keep class com.example.data.db.** { *; }
--keep class com.example.business.data.db.** { *; }
+-keep class com.example.business.db.** { *; }
 
 # Keep WorkManager Workers
 -keep class * extends androidx.work.ListenableWorker {

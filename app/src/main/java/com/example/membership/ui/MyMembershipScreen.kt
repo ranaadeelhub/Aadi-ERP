@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -70,6 +71,7 @@ fun MyMembershipScreen(
     onOpenUpgrade: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     onMarkNotificationRead: (String) -> Unit = {},
+    onDeleteAccountClick: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     onBack: () -> Unit,
@@ -77,6 +79,7 @@ fun MyMembershipScreen(
     val context = LocalContext.current
     val fin = LocalFinanceColors.current
     var showContactDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val displayUserId = state.userProfile?.batvioUserId?.takeIf { it.isNotBlank() }
         ?: state.cachedSnapshot.batvioUserId.takeIf { it.isNotBlank() }
@@ -589,8 +592,69 @@ fun MyMembershipScreen(
                         }
                     }
                 }
+                item {
+                    GlassCard(cornerRadius = 18.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Account Privacy & Deletion",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Deleting your cloud sign-in removes your Firebase Auth login and local membership cache only. Your offline Personal Finance and Business records stay safely on this device.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = { showDeleteAccountDialog = true },
+                                enabled = !state.isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("delete_cloud_account_button"),
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteForever,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Delete Cloud Account", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountDialog = false },
+            title = { Text("Delete Cloud Account?") },
+            text = {
+                Text(
+                    "This permanently deletes your Firebase Google Sign-In account and clears membership session cache from this device.\n\n" +
+                        "Your offline Personal Finance and Business Room databases will NOT be deleted."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        onDeleteAccountClick()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_cloud_account_button"),
+                ) {
+                    Text("Delete Account", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showContactDialog) {

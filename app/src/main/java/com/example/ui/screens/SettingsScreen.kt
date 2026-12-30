@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -879,7 +881,7 @@ fun SettingsScreen(
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Button(
                                     onClick = {
@@ -890,8 +892,30 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_copy_crash_button"),
                                 ) {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isUrdu) "رپورٹ کاپی" else "Copy Report", maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isUrdu) "کاپی" else "Copy", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "BATVIO Diagnostic Report v${BuildConfig.VERSION_NAME}")
+                                            putExtra(Intent.EXTRA_TEXT, crashReport)
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(
+                                                    shareIntent,
+                                                    if (isUrdu) "رپورٹ شیئر کریں" else "Share Crash Report"
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_share_crash_button"),
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isUrdu) "شیئر" else "Share", maxLines = 1)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -902,7 +926,7 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_clear_crash_button"),
                                 ) {
                                     Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(if (isUrdu) "صاف کریں" else "Clear", maxLines = 1)
                                 }
                             }

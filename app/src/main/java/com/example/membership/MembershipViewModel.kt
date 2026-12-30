@@ -17,11 +17,13 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -492,6 +494,61 @@ class MembershipViewModel(
                 _uiState.update { it.copy(bannerMessage = "Signed out. Your offline financial data is untouched.") }
             },
         )
+    }
+
+    /**
+     * Google Play account-deletion compliance: permanently deletes the user's Firebase Auth
+     * sign-in identity and clears local membership cache while strictly preserving all offline
+     * Personal Finance and Business Room databases on this device.
+     */
+    fun deleteCloudAccount(context: Context) {
+        val currentUser = auth?.currentUser
+        if (auth == null || currentUser == null) {
+            _uiState.update { it.copy(errorMessage = "Please sign in with Google before deleting your cloud account.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, bannerMessage = null) }
+            try {
+                stopAllListeners()
+                currentUser.delete().await()
+                prefsStore.clearSessionMetadata()
+                GoogleAuthHelper.signOut(
+                    context = context,
+                    scope = viewModelScope,
+                    onComplete = {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isSignedIn = false,
+                                authUid = "",
+                                authEmail = "",
+                                authPhotoUrl = "",
+                                userProfile = null,
+                                bannerMessage = "Your cloud sign-in account has been deleted. All offline Personal Finance and Business records remain untouched on this device.",
+                            )
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: FirebaseAuthRecentLoginRequiredException) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "For security, please sign out and sign in with Google again before deleting your cloud account.",
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete cloud auth account", e)
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Could not delete cloud account (${e.localizedMessage ?: e.javaClass.simpleName}). Your offline data is untouched.",
+                    )
+                }
+            }
+        }
     }
 
     suspend fun compressScreenshot(context: Context, uri: Uri): Result<CompressedProof> =

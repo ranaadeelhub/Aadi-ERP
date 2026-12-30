@@ -30,7 +30,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -303,7 +303,7 @@ internal fun OnboardingAssistantPage(isUrdu: Boolean) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OnboardingFeatureRow(Icons.Outlined.AutoAwesome, if (isUrdu) "انٹرنیٹ کے بغیر سوال پوچھیں" else "Ask questions in English, Urdu, or Roman Urdu", MaterialTheme.colorScheme.primary)
-                OnboardingFeatureRow(Icons.Outlined.ReceiptLong, if (isUrdu) "کیٹیگری اور وجہ کی بنیاد پر فوری تجزیہ" else "Instant insights by category, account, and reason", fin.chartTeal)
+                OnboardingFeatureRow(Icons.AutoMirrored.Outlined.ReceiptLong, if (isUrdu) "کیٹیگری اور وجہ کی بنیاد پر فوری تجزیہ" else "Instant insights by category, account, and reason", fin.chartTeal)
                 OnboardingFeatureRow(Icons.Outlined.CheckCircle, if (isUrdu) "تصدیق کے ساتھ محفوظ ایکشنز" else "Confirm supported actions right inside chat", fin.income)
             }
         }
