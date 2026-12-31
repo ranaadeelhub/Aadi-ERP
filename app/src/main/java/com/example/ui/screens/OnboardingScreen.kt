@@ -67,6 +67,7 @@ fun OnboardingScreen(
     googleAccountEmail: String = "",
     isAuthLoading: Boolean = false,
     authErrorMessage: String? = null,
+    trialDurationDays: Long = 14L,
     onContinueWithGoogle: (() -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
@@ -80,15 +81,21 @@ fun OnboardingScreen(
     var openingBalanceText by remember { mutableStateOf("0") }
     var finishState by remember { mutableStateOf(BatvioActionState.IDLE) }
 
-    val finishOnboarding: (Boolean) -> Unit = { skipSetup ->
-        if (finishState != BatvioActionState.PROCESSING && finishState != BatvioActionState.SUCCESS) {
+    var requireGoogleWarning by remember { mutableStateOf(false) }
+
+    val finishOnboarding: () -> Unit = {
+        if (!isGoogleSignedIn) {
+            requireGoogleWarning = true
+            onContinueWithGoogle?.invoke()
+        } else if (finishState != BatvioActionState.PROCESSING && finishState != BatvioActionState.SUCCESS) {
+            requireGoogleWarning = false
             finishState = BatvioActionState.PROCESSING
-            val balance = if (skipSetup) 0L else (MoneyFormat.parseToMinor(openingBalanceText) ?: 0L)
-            val chosenName = if (skipSetup) null else accountName.trim().takeIf { it.isNotBlank() }
+            val balance = MoneyFormat.parseToMinor(openingBalanceText) ?: 0L
+            val chosenName = accountName.trim().takeIf { it.isNotBlank() }
             onComplete(
                 currentLanguage,
                 selectedCurrency,
-                if (skipSetup) "" else userName.trim(),
+                userName.trim(),
                 chosenName,
                 accountType,
                 balance,
@@ -151,7 +158,14 @@ fun OnboardingScreen(
                         isGoogleSignedIn = isGoogleSignedIn,
                         googleAccountEmail = googleAccountEmail,
                         isAuthLoading = isAuthLoading,
-                        authErrorMessage = authErrorMessage,
+                        authErrorMessage = authErrorMessage ?: if (requireGoogleWarning && !isGoogleSignedIn) {
+                            if (currentLanguage.isUrdu) {
+                                "ایپ تک رسائی کے لیے گوگل اکاؤنٹ سے سائن ان کرنا ضروری ہے۔"
+                            } else {
+                                "Please sign in with Google to start your free trial and access BATVIO."
+                            }
+                        } else null,
+                        trialDurationDays = trialDurationDays,
                         onContinueWithGoogle = onContinueWithGoogle,
                     )
                 }
@@ -211,59 +225,33 @@ fun OnboardingScreen(
                         modifier = Modifier.testTag("onboarding_back_button"),
                     )
                 } else {
-                    TextButton(
-                        onClick = { finishOnboarding(true) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("onboarding_skip_all"),
-                    ) {
-                        Text(
-                            text = strings.skip,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
 
                 if (!isLastPage) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (pagerState.currentPage > 0) {
-                            TextButton(
-                                onClick = { finishOnboarding(true) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("onboarding_skip_all"),
-                            ) {
-                                Text(
-                                    text = strings.skip,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium,
+                    BatvioActionButton(
+                        text = if (currentLanguage.isUrdu) "جاری رکھیں" else "Continue",
+                        leadingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage(
+                                    (pagerState.currentPage + 1).coerceAtMost(ONBOARDING_PAGE_COUNT - 1)
                                 )
                             }
-                        }
-                        BatvioActionButton(
-                            text = if (currentLanguage.isUrdu) "جاری رکھیں" else "Continue",
-                            leadingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
-                            onClick = {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(
-                                        (pagerState.currentPage + 1).coerceAtMost(ONBOARDING_PAGE_COUNT - 1)
-                                    )
-                                }
-                            },
-                            modifier = Modifier.testTag("onboarding_next_button"),
-                        )
-                    }
+                        },
+                        modifier = Modifier.testTag("onboarding_next_button"),
+                    )
                 } else {
                     BatvioActionButton(
-                        text = if (currentLanguage.isUrdu) "شروع کریں" else "GET STARTED",
+                        text = if (!isGoogleSignedIn) {
+                            if (currentLanguage.isUrdu) "گوگل سائن ان ضروری ہے" else "SIGN IN FIRST"
+                        } else {
+                            if (currentLanguage.isUrdu) "شروع کریں" else "GET STARTED"
+                        },
                         processingText = if (currentLanguage.isUrdu) "تیار ہو رہا ہے..." else "Starting...",
                         successText = if (currentLanguage.isUrdu) "تیار!" else "Ready!",
                         actionState = finishState,
-                        onClick = { finishOnboarding(false) },
+                        onClick = { finishOnboarding() },
                         modifier = Modifier.testTag("onboarding_finish_button"),
                     )
                 }

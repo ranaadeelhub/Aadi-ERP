@@ -94,6 +94,10 @@ class MembershipRepository(
                     )
                 } else {
                     val counterSnap = tx.get(counterRef)
+                    val appSettingsSnap = tx.get(db.collection("app_settings").document(MembershipConstants.APP_SETTINGS_DOC))
+                    val configuredTrialDays = (appSettingsSnap.getLong("trialDurationDays")
+                        ?: MembershipConstants.TRIAL_DURATION_DAYS).coerceIn(1L, 90L)
+                    val trialLabel = "${configuredTrialDays}-Day Free Trial"
                     val assignedSeq = if (counterSnap.exists()) {
                         (counterSnap.getLong("nextSeq") ?: (MembershipConstants.FIRST_USER_SEQ + 1L))
                     } else {
@@ -107,7 +111,7 @@ class MembershipRepository(
                     val safeEmail = user.email.orEmpty().take(160)
                     val safePhoto = user.photoUrl?.toString().orEmpty().take(500)
                     val nowMillis = System.currentTimeMillis()
-                    val trialExpiryTs = Timestamp(Date(nowMillis + MembershipConstants.TRIAL_DURATION_MILLIS))
+                    val trialExpiryTs = Timestamp(Date(nowMillis + configuredTrialDays * 24L * 60L * 60L * 1000L))
 
                     val counterPayload = mapOf(
                         "nextSeq" to nextSeq,
@@ -133,7 +137,7 @@ class MembershipRepository(
                             "photoUrl" to safePhoto,
                             "membershipStatus" to MembershipStatus.TRIAL.name,
                             "planId" to "",
-                            "planName" to "14-Day Free Trial",
+                            "planName" to trialLabel,
                             "lifetime" to false,
                             "suspended" to false,
                             "trialUsed" to true,
@@ -154,7 +158,7 @@ class MembershipRepository(
                             "status" to MembershipStatus.TRIAL.name,
                             "source" to SubscriptionSource.TRIAL.name,
                             "planId" to "",
-                            "planName" to "14-Day Free Trial",
+                            "planName" to trialLabel,
                             "billingCycle" to "TRIAL",
                             "paymentProvider" to PaymentProviderType.MANUAL_VERIFICATION.name,
                             "lifetime" to false,
@@ -171,7 +175,7 @@ class MembershipRepository(
                         displayName = safeName,
                         photoUrl = safePhoto,
                         membershipStatus = MembershipStatus.TRIAL.name,
-                        planName = "14-Day Free Trial",
+                        planName = trialLabel,
                         trialUsed = true,
                         trialStartAt = Timestamp(Date(nowMillis)),
                         trialExpiryAt = trialExpiryTs,
@@ -405,6 +409,8 @@ class MembershipRepository(
                 mapOf(
                     "paymentProvider" to PaymentProviderType.fromRaw(config.paymentProvider).name,
                     "trialDurationDays" to config.trialDurationDays.coerceIn(1L, 90L),
+                    "paidPlanDurationDays" to config.paidPlanDurationDays.coerceIn(1L, 3650L),
+                    "paidPlansComingSoon" to config.paidPlansComingSoon,
                     "manualVerificationEnabled" to config.manualVerificationEnabled,
                     "updatedBy" to adminEmail,
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -421,7 +427,7 @@ class MembershipRepository(
                     "previousStatus" to "",
                     "newStatus" to config.paymentProvider,
                     "reason" to "Updated global subscription settings",
-                    "details" to "Provider=${config.paymentProvider}, Trial=${config.trialDurationDays}d, Manual=${config.manualVerificationEnabled}".take(400),
+                    "details" to "Provider=${config.paymentProvider}, Trial=${config.trialDurationDays}d, Paid=${config.paidPlanDurationDays}d, ComingSoon=${config.paidPlansComingSoon}, Manual=${config.manualVerificationEnabled}".take(400),
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
             )
@@ -442,7 +448,7 @@ class MembershipRepository(
             (user.expiryAt?.toDate()?.time?.let { System.currentTimeMillis() >= it } == true)
         if (!isTrialPast && !isPremiumPast) return Result.success(Unit)
         val previousStatus = if (isTrialPast) MembershipStatus.TRIAL.name else MembershipStatus.PREMIUM.name
-        val noteText = if (isTrialPast) "14-day free trial ended." else "Premium expiry date reached."
+        val noteText = if (isTrialPast) "Free trial period ended." else "Premium expiry date reached."
         val path = "users/${user.uid}"
         return try {
             val batch = db.batch()

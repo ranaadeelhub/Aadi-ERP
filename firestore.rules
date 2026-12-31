@@ -188,12 +188,20 @@ service cloud.firestore {
 
     function isValidAppSettings(data) {
       return data.keys().hasAll(['paymentProvider', 'trialDurationDays', 'manualVerificationEnabled', 'updatedBy', 'updatedAt']) &&
-             data.keys().hasOnly(['paymentProvider', 'trialDurationDays', 'manualVerificationEnabled', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasOnly(['paymentProvider', 'trialDurationDays', 'paidPlanDurationDays', 'paidPlansComingSoon', 'manualVerificationEnabled', 'updatedBy', 'updatedAt']) &&
              data.paymentProvider in ['MANUAL_VERIFICATION', 'GOOGLE_PLAY_FUTURE', 'GATEWAY_FUTURE'] &&
              data.trialDurationDays is int && data.trialDurationDays >= 1 && data.trialDurationDays <= 90 &&
+             (!('paidPlanDurationDays' in data) || (data.paidPlanDurationDays is int && data.paidPlanDurationDays >= 1 && data.paidPlanDurationDays <= 3650)) &&
+             (!('paidPlansComingSoon' in data) || data.paidPlansComingSoon is bool) &&
              data.manualVerificationEnabled is bool &&
              data.updatedBy is string && data.updatedBy.size() <= 160 &&
              isPastOrNow(data.updatedAt);
+    }
+
+    function configuredTrialDays() {
+      return exists(/databases/$(database)/documents/app_settings/global)
+        ? get(/databases/$(database)/documents/app_settings/global).data.trialDurationDays
+        : 14;
     }
 
     function isValidMembershipPlan(data) {
@@ -411,8 +419,8 @@ service cloud.firestore {
                                incoming().trialStartAt == request.time &&
                                ('trialExpiryAt' in incoming()) &&
                                incoming().trialExpiryAt is timestamp &&
-                               incoming().trialExpiryAt >= request.time + duration.value(13, 'd') &&
-                               incoming().trialExpiryAt <= request.time + duration.value(14, 'd') + duration.value(10, 'm')
+                               incoming().trialExpiryAt >= request.time + duration.value(configuredTrialDays(), 'd') - duration.value(1, 'd') &&
+                               incoming().trialExpiryAt <= request.time + duration.value(configuredTrialDays(), 'd') + duration.value(10, 'm')
                              )
                            ) &&
                            existsAfter(/databases/$(database)/documents/userIdIndex/$(incoming().batvioUserId)) &&
@@ -617,8 +625,8 @@ service cloud.firestore {
               incoming().trialStartAt == request.time &&
               ('trialExpiryAt' in incoming()) &&
               incoming().trialExpiryAt is timestamp &&
-              incoming().trialExpiryAt >= request.time + duration.value(13, 'd') &&
-              incoming().trialExpiryAt <= request.time + duration.value(14, 'd') + duration.value(10, 'm')
+              incoming().trialExpiryAt >= request.time + duration.value(configuredTrialDays(), 'd') - duration.value(1, 'd') &&
+              incoming().trialExpiryAt <= request.time + duration.value(configuredTrialDays(), 'd') + duration.value(10, 'm')
             )
           )
         )

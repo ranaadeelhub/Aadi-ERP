@@ -704,4 +704,45 @@ test("Privacy-safe usage_events, notifications read-only update, and immutable a
   await assertFails(adminDb.collection("admin_audit_logs").doc("alog_1").delete());
 });
 
+test("Admin controls app_settings trial/paid plan days and coming-soon banner", async () => {
+  const { serverTimestamp } = require("firebase/firestore");
+  await seedAdminRole(ADMIN_UID);
+  const adminDb = adminContext().firestore();
+  const aliceDb = aliceContext().firestore();
 
+  // Admin can save valid app_settings including paidPlanDurationDays and paidPlansComingSoon
+  await assertSucceeds(
+    adminDb.collection("app_settings").doc("global").set({
+      paymentProvider: "MANUAL_VERIFICATION",
+      trialDurationDays: 7,
+      paidPlanDurationDays: 90,
+      paidPlansComingSoon: true,
+      manualVerificationEnabled: true,
+      updatedBy: ADMIN_EMAIL,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Regular user can read app_settings but CANNOT write it
+  await assertSucceeds(aliceDb.collection("app_settings").doc("global").get());
+  await assertFails(
+    aliceDb.collection("app_settings").doc("global").update({
+      paidPlanDurationDays: 3650,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Invalid paidPlanDurationDays rejected
+  await assertFails(
+    adminDb.collection("app_settings").doc("global").update({
+      paidPlanDurationDays: 0,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_settings").doc("global").update({
+      paidPlanDurationDays: 5000,
+      updatedAt: serverTimestamp(),
+    })
+  );
+});

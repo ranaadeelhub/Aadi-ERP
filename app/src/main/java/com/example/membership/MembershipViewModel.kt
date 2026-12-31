@@ -62,6 +62,8 @@ data class MembershipUiState(
     val isLoadingProof: Boolean = false,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
+    val shouldShowDailyTrialPopup: Boolean = false,
+    val isNewEntryLocked: Boolean = false,
 )
 
 class MembershipViewModel(
@@ -109,12 +111,28 @@ class MembershipViewModel(
                         elapsedNowMillis = SystemClock.elapsedRealtime(),
                         isOnline = online,
                     )
+                    val todayKey = currentDayKey()
+                    val showPopup = MembershipEntitlements.shouldShowDailyTrialPopup(
+                        isSignedIn = state.isSignedIn,
+                        isAdmin = state.isAdmin,
+                        entitlement = entitlement,
+                        lastPopupDay = cached.lastTrialPopupDay,
+                        todayDayKey = todayKey,
+                    )
+                    val locked = state.isSignedIn && !MembershipEntitlements.canCreateNewEntry(
+                        entitlement = entitlement,
+                        isAdmin = state.isAdmin,
+                        trialUsed = cached.trialUsed,
+                        isProfileLoading = state.isLoading && state.userProfile == null,
+                    )
                     state.copy(
                         isOnline = online,
                         cachedSnapshot = cached,
                         entitlement = entitlement,
                         subscriptionSummary = summary,
                         isTrialExpired = trialEnded,
+                        shouldShowDailyTrialPopup = showPopup,
+                        isNewEntryLocked = locked,
                     )
                 }
                 maybeNotifyExpiry(cached, entitlement)
@@ -180,6 +198,8 @@ class MembershipViewModel(
                     selectedUserActivity = emptyList(),
                     analytics = AdminAnalyticsSummary(),
                     isOnline = checkIsOnline(),
+                    shouldShowDailyTrialPopup = false,
+                    isNewEntryLocked = false,
                 )
             }
             return
@@ -212,22 +232,43 @@ class MembershipViewModel(
                     onSuccess = { profile ->
                         prefsStore.saveFromRemote(profile)
                         _uiState.update { state ->
+                            val updatedSnapshot = state.cachedSnapshot.copy(
+                                membershipStatus = profile.statusEnum,
+                                planId = profile.planId,
+                                planName = profile.planName,
+                                lifetime = profile.lifetime,
+                                suspended = profile.suspended,
+                                trialUsed = profile.trialUsed,
+                                trialStartAtMillis = profile.trialStartAt?.toDate()?.time ?: state.cachedSnapshot.trialStartAtMillis,
+                                trialExpiryAtMillis = profile.trialExpiryAt?.toDate()?.time ?: state.cachedSnapshot.trialExpiryAtMillis,
+                                expiryAtMillis = profile.expiryAt?.toDate()?.time ?: state.cachedSnapshot.expiryAtMillis,
+                                latestRequestStatus = profile.latestRequestStatus,
+                            )
+                            val eval = MembershipEntitlements.evaluate(
+                                snapshot = updatedSnapshot,
+                                wallNowMillis = System.currentTimeMillis(),
+                                elapsedNowMillis = SystemClock.elapsedRealtime(),
+                                isOnline = online,
+                            )
                             state.copy(
                                 userProfile = profile,
                                 isLoading = false,
+                                entitlement = eval,
+                                isNewEntryLocked = !MembershipEntitlements.canCreateNewEntry(
+                                    entitlement = eval,
+                                    isAdmin = state.isAdmin,
+                                    trialUsed = updatedSnapshot.trialUsed,
+                                    isProfileLoading = false,
+                                ),
+                                shouldShowDailyTrialPopup = MembershipEntitlements.shouldShowDailyTrialPopup(
+                                    isSignedIn = true,
+                                    isAdmin = state.isAdmin,
+                                    entitlement = eval,
+                                    lastPopupDay = state.cachedSnapshot.lastTrialPopupDay,
+                                    todayDayKey = currentDayKey(),
+                                ),
                                 subscriptionSummary = SubscriptionManager.evaluateSummary(
-                                    snapshot = state.cachedSnapshot.copy(
-                                        membershipStatus = profile.statusEnum,
-                                        planId = profile.planId,
-                                        planName = profile.planName,
-                                        lifetime = profile.lifetime,
-                                        suspended = profile.suspended,
-                                        trialUsed = profile.trialUsed,
-                                        trialStartAtMillis = profile.trialStartAt?.toDate()?.time ?: state.cachedSnapshot.trialStartAtMillis,
-                                        trialExpiryAtMillis = profile.trialExpiryAt?.toDate()?.time ?: state.cachedSnapshot.trialExpiryAtMillis,
-                                        expiryAtMillis = profile.expiryAt?.toDate()?.time ?: state.cachedSnapshot.expiryAtMillis,
-                                        latestRequestStatus = profile.latestRequestStatus,
-                                    ),
+                                    snapshot = updatedSnapshot,
                                     sourceRaw = profile.subscriptionSource,
                                     providerRaw = state.appSettings.paymentProvider,
                                     isOnline = online,
@@ -917,8 +958,21 @@ class MembershipViewModel(
         }
     }
 
+    fun dismissDailyTrialPopup() {
+        val today = currentDayKey()
+        _uiState.update { it.copy(shouldShowDailyTrialPopup = false) }
+        viewModelScope.launch {
+            prefsStore.markTrialPopupShownToday(today)
+        }
+    }
+
     fun clearBanner() = _uiState.update { it.copy(bannerMessage = null) }
     fun clearError() = _uiState.update { it.copy(errorMessage = null) }
+
+    private fun currentDayKey(): String {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        return fmt.format(java.util.Date())
+    }
 
     private fun maybeNotifyExpiry(
         snapshot: CachedMembershipSnapshot,

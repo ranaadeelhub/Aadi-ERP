@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
@@ -107,7 +108,11 @@ import com.example.i18n.UrduStrings
 import com.example.membership.MembershipEntitlements
 import com.example.membership.MembershipViewModel
 import com.example.membership.ui.AdminPanelScreen
+import com.example.membership.ui.DailyTrialPopupDialog
+import com.example.membership.ui.MandatoryGoogleAuthScreen
 import com.example.membership.ui.MyMembershipScreen
+import com.example.membership.ui.PlanExpiredLockDialog
+import com.example.membership.ui.ReadOnlyPlanExpiredBanner
 import com.example.membership.ui.UpgradePremiumScreen
 import com.example.ui.BudgetAlertLevel
 import com.example.ui.FinanceUiState
@@ -237,6 +242,8 @@ fun FamilyFinanceApp(
                     membershipViewModel.attemptSilentSignInIfNeeded(rootContext)
                 }
 
+                var showPlanExpiredDialogGlobal by remember { mutableStateOf(false) }
+
                 if (!state.prefs.onboardingCompleted) {
                     OnboardingScreen(
                         currentLanguage = state.prefs.language,
@@ -246,7 +253,20 @@ fun FamilyFinanceApp(
                         googleAccountEmail = membershipState.authEmail,
                         isAuthLoading = membershipState.isLoading,
                         authErrorMessage = membershipState.errorMessage,
+                        trialDurationDays = membershipState.appSettings.trialDurationDays,
                         onContinueWithGoogle = { membershipViewModel.signInWithGoogle(rootContext) },
+                    )
+                    return@AadiGlassBackground
+                }
+
+                // Mandatory Google Sign-In gate: no Skip or offline bypass into the app.
+                if (!membershipState.isSignedIn) {
+                    MandatoryGoogleAuthScreen(
+                        isUrdu = isUrdu,
+                        trialDurationDays = membershipState.appSettings.trialDurationDays,
+                        isLoading = membershipState.isLoading,
+                        errorMessage = membershipState.errorMessage,
+                        onSignInWithGoogle = { membershipViewModel.signInWithGoogle(rootContext) },
                     )
                     return@AadiGlassBackground
                 }
@@ -322,8 +342,35 @@ fun FamilyFinanceApp(
                                     }
                                 },
                                 onApplyAppIcon = viewModel::applyAppIcon,
+                                isNewEntryLocked = membershipState.isNewEntryLocked,
+                                paidPlansComingSoon = membershipState.appSettings.paidPlansComingSoon,
+                                onShowPlanLocked = { showPlanExpiredDialogGlobal = true },
                             )
                         }
+                    }
+
+                    // Once-per-day Free Trial popup ("Trial Active • Paid Plan Coming Soon")
+                    if (membershipState.shouldShowDailyTrialPopup) {
+                        DailyTrialPopupDialog(
+                            isUrdu = isUrdu,
+                            remainingDays = membershipState.entitlement.remainingDays,
+                            paidPlansComingSoon = membershipState.appSettings.paidPlansComingSoon,
+                            paidPlanDurationDays = membershipState.appSettings.paidPlanDurationDays,
+                            onDismiss = membershipViewModel::dismissDailyTrialPopup,
+                        )
+                    }
+
+                    if (showPlanExpiredDialogGlobal) {
+                        PlanExpiredLockDialog(
+                            isUrdu = isUrdu,
+                            paidPlansComingSoon = membershipState.appSettings.paidPlansComingSoon,
+                            paidPlanDurationDays = membershipState.appSettings.paidPlanDurationDays,
+                            onOpenMembership = {
+                                showPlanExpiredDialogGlobal = false
+                                activeSection = AppSection.PERSONAL
+                            },
+                            onDismiss = { showPlanExpiredDialogGlobal = false },
+                        )
                     }
                 }
             }
@@ -406,12 +453,20 @@ private fun MainShell(
         NavDest(AppTab.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings),
     )
 
+    var showPlanExpiredDialog by remember { mutableStateOf(false) }
+    val isNewEntryLocked = membershipState.isNewEntryLocked
+    val guardNewEntry: (() -> Unit) -> Unit = { action ->
+        if (isNewEntryLocked) showPlanExpiredDialog = true else action()
+    }
+
     val openAddEntry = {
-        if (state.accounts.any { !it.isArchived }) {
-            editingTx = null
-            initialCategoryIdForEntry = null
-            initialTxType = TransactionType.EXPENSE
-            showEntrySheet = true
+        guardNewEntry {
+            if (state.accounts.any { !it.isArchived }) {
+                editingTx = null
+                initialCategoryIdForEntry = null
+                initialTxType = TransactionType.EXPENSE
+                showEntrySheet = true
+            }
         }
     }
 
@@ -436,7 +491,10 @@ private fun MainShell(
                         shape = CircleShape,
                         modifier = Modifier.testTag("fab_add_transaction")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = strings.addTransaction)
+                        Icon(
+                            imageVector = if (isNewEntryLocked) Icons.Filled.Lock else Icons.Filled.Add,
+                            contentDescription = strings.addTransaction
+                        )
                     }
                 }
             },
@@ -446,6 +504,7 @@ private fun MainShell(
                         currentTab = currentTab,
                         items = navItems,
                         addContentDescription = strings.addTransaction,
+                        isAddLocked = isNewEntryLocked,
                         onSelectTab = { tab ->
                             showTransactionsScreen = false
                             showAppearanceScreen = false
@@ -501,7 +560,15 @@ private fun MainShell(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (isNewEntryLocked && !showMembershipScreen && !showUpgradeScreen && !showAdminScreen) {
+                        ReadOnlyPlanExpiredBanner(
+                            isUrdu = state.prefs.language.isUrdu,
+                            paidPlansComingSoon = membershipState.appSettings.paidPlansComingSoon,
+                            onViewPlan = { showMembershipScreen = true },
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (showUpgradeScreen) {
                         UpgradePremiumScreen(
                             state = membershipState,
@@ -578,10 +645,12 @@ private fun MainShell(
                             state = state,
                             onOpenReceipt = { tx -> showReceiptForTx = tx },
                             onAddInCategory = { cat ->
-                                editingTx = null
-                                initialTxType = if (cat.type == CategoryType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
-                                initialCategoryIdForEntry = cat.id
-                                showEntrySheet = true
+                                guardNewEntry {
+                                    editingTx = null
+                                    initialTxType = if (cat.type == CategoryType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
+                                    initialCategoryIdForEntry = cat.id
+                                    showEntrySheet = true
+                                }
                             },
                             onOpenLedgerDesign = {
                                 activeCategoryLedger = null
@@ -632,13 +701,15 @@ private fun MainShell(
                             AppTab.HOME -> HomeDashboardScreen(
                                 state = state,
                                 onQuickAction = { type ->
-                                    if (type == TransactionType.TRANSFER) {
-                                        showMoneyMoveOutSheet = true
-                                    } else {
-                                        editingTx = null
-                                        initialCategoryIdForEntry = null
-                                        initialTxType = type
-                                        showEntrySheet = true
+                                    guardNewEntry {
+                                        if (type == TransactionType.TRANSFER) {
+                                            showMoneyMoveOutSheet = true
+                                        } else {
+                                            editingTx = null
+                                            initialCategoryIdForEntry = null
+                                            initialTxType = type
+                                            showEntrySheet = true
+                                        }
                                     }
                                 },
                                 onOpenAllTransactions = { showTransactionsScreen = true },
@@ -654,10 +725,12 @@ private fun MainShell(
                                 onRemindLaterUpdate = viewModel::remindMeLater,
                                 onToggleHideBalances = viewModel::setHideBalances,
                                 onQuickCategoryExpense = { catId ->
-                                    editingTx = null
-                                    initialTxType = TransactionType.EXPENSE
-                                    initialCategoryIdForEntry = catId
-                                    showEntrySheet = true
+                                    guardNewEntry {
+                                        editingTx = null
+                                        initialTxType = TransactionType.EXPENSE
+                                        initialCategoryIdForEntry = catId
+                                        showEntrySheet = true
+                                    }
                                 },
                                 onOpenSavings = {
                                     initialReportsTab = ReportsTab.GOALS
@@ -754,6 +827,7 @@ private fun MainShell(
                             )
                         }
                     }
+                    }
                 }
             }
         }
@@ -793,6 +867,11 @@ private fun MainShell(
             isUrdu = state.prefs.language.isUrdu,
             onAddCustomCategory = viewModel::addCustomCategory,
             onSave = { type, amt, accId, toAccId, catId, memId, note, ts, fee, splits, receipt ->
+                if (tx == null && isNewEntryLocked) {
+                    showEntrySheet = false
+                    showPlanExpiredDialog = true
+                    return@TransactionEntrySheet
+                }
                 viewModel.saveTransaction(
                     existing = tx,
                     type = type,
@@ -918,6 +997,19 @@ private fun MainShell(
             onDismiss = viewModel::closeUpdateSheet
         )
     }
+
+    if (showPlanExpiredDialog) {
+        PlanExpiredLockDialog(
+            isUrdu = state.prefs.language.isUrdu,
+            paidPlansComingSoon = membershipState.appSettings.paidPlansComingSoon,
+            paidPlanDurationDays = membershipState.appSettings.paidPlanDurationDays,
+            onOpenMembership = {
+                showPlanExpiredDialog = false
+                showMembershipScreen = true
+            },
+            onDismiss = { showPlanExpiredDialog = false },
+        )
+    }
 }
 
 private data class NavDest(
@@ -932,6 +1024,7 @@ private fun FrostedBottomNavBar(
     currentTab: AppTab,
     items: List<NavDest>,
     addContentDescription: String,
+    isAddLocked: Boolean = false,
     onSelectTab: (AppTab) -> Unit,
     onAddClick: () -> Unit,
 ) {
@@ -982,7 +1075,7 @@ private fun FrostedBottomNavBar(
             }
         }
 
-        // Center Floating Circular Blue + Button
+        // Center Floating Circular Blue + Button (shows Lock icon when plan expired)
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -996,14 +1089,17 @@ private fun FrostedBottomNavBar(
                 )
                 .clip(CircleShape)
                 .background(
-                    Brush.linearGradient(listOf(fin.buttonColor, fin.deepBlue))
+                    Brush.linearGradient(
+                        if (isAddLocked) listOf(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.85f))
+                        else listOf(fin.buttonColor, fin.deepBlue)
+                    )
                 )
                 .clickable(onClick = onAddClick)
                 .testTag("fab_add_transaction"),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Filled.Add,
+                imageVector = if (isAddLocked) Icons.Filled.Lock else Icons.Filled.Add,
                 contentDescription = addContentDescription,
                 tint = Color.White,
                 modifier = Modifier.size(28.dp)

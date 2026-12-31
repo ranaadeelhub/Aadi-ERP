@@ -185,7 +185,9 @@ object ReceiptImageStorage {
 
     fun restoreReceiptFileFromBase64(context: Context, extension: String, base64Data: String): String? {
         if (base64Data.isBlank()) return null
-        val bytes = runCatching { Base64.decode(base64Data, Base64.DEFAULT) }.getOrNull() ?: return null
+        val bytes = runCatching {
+            com.example.data.security.SecurityManager.decodeBase64Flexible(base64Data)
+        }.getOrNull() ?: return null
         if (bytes.isEmpty()) return null
         val cleanExt = extension.replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "jpg" }.lowercase()
         val dest = File(

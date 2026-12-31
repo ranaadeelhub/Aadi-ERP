@@ -31,7 +31,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `onboarding skip navigates to dashboard and supports urdu toggle`() {
+    fun `onboarding hides skip button and supports urdu toggle`() {
         composeTestRule.waitUntil(timeoutMillis = 15_000) {
             composeTestRule.onAllNodes(hasTestTag("lang_ur_chip")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -39,17 +39,10 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("lang_en_chip").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("onboarding_skip_all").performScrollTo().performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            composeTestRule
-                .onAllNodes(hasTestTag("dashboard_total_balance"))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-        composeTestRule.onNodeWithTag("dashboard_total_balance").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("quick_money_in"))
-        composeTestRule.onNodeWithTag("quick_money_in").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_money_out").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_transfer").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeTestRule.onAllNodes(hasTestTag("onboarding_skip_all")).fetchSemanticsNodes().size
+        )
+        composeTestRule.onNodeWithTag("onboarding_next_button").performScrollTo().assertIsDisplayed()
     }
 }

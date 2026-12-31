@@ -201,6 +201,8 @@ data class AppSettingsConfig(
     @DocumentId val docId: String = "",
     val paymentProvider: String = PaymentProviderType.MANUAL_VERIFICATION.name,
     val trialDurationDays: Long = MembershipConstants.TRIAL_DURATION_DAYS,
+    val paidPlanDurationDays: Long = 30L,
+    val paidPlansComingSoon: Boolean = true,
     val manualVerificationEnabled: Boolean = true,
     val updatedBy: String = "",
     val updatedAt: Timestamp? = null,
@@ -322,6 +324,7 @@ data class CachedMembershipSnapshot(
     val lastVerifiedServerMillis: Long = 0L,
     val lastVerifiedElapsedMillis: Long = 0L,
     val lastExpiryNotifiedKey: String = "",
+    val lastTrialPopupDay: String = "",
 )
 
 data class AdminAnalyticsSummary(

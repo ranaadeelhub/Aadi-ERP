@@ -531,6 +531,7 @@ fun AdminPaymentSettingsSection(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AdminAppSettingsSection(
     config: AppSettingsConfig,
@@ -543,15 +544,21 @@ fun AdminAppSettingsSection(
     var trialDaysStr by remember(config.trialDurationDays) {
         mutableStateOf(config.trialDurationDays.toString())
     }
+    var paidDaysStr by remember(config.paidPlanDurationDays) {
+        mutableStateOf(config.paidPlanDurationDays.toString())
+    }
+    var paidPlansComingSoon by remember(config.paidPlansComingSoon) {
+        mutableStateOf(config.paidPlansComingSoon)
+    }
     var manualVerificationEnabled by remember(config.manualVerificationEnabled) {
         mutableStateOf(config.manualVerificationEnabled)
     }
 
     GlassCard(cornerRadius = 20.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Subscription Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("Plan Duration & Provider Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                "Configure the active billing provider. No gateway credentials are invented or hardcoded.",
+                "Control Free Trial length, Paid Plan duration (days), Coming Soon banner, and active billing provider.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -565,18 +572,60 @@ fun AdminAppSettingsSection(
             }
             OutlinedTextField(
                 value = trialDaysStr,
-                onValueChange = { trialDaysStr = it.filter(Char::isDigit).take(3) },
+                onValueChange = { trialDaysStr = it.filter(Char::isDigit).take(2) },
                 label = { Text("Default Free Trial (days)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("admin_trial_days_input"),
             )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(3L, 7L, 14L, 30L).forEach { preset ->
+                    FilterChip(
+                        selected = trialDaysStr == preset.toString(),
+                        onClick = { trialDaysStr = preset.toString() },
+                        label = { Text("${preset}d") },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = paidDaysStr,
+                onValueChange = { paidDaysStr = it.filter(Char::isDigit).take(4) },
+                label = { Text("Default Paid Plan Duration (days)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_paid_plan_days_input"),
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(7L, 15L, 30L, 90L, 365L).forEach { preset ->
+                    FilterChip(
+                        selected = paidDaysStr == preset.toString(),
+                        onClick = { paidDaysStr = preset.toString() },
+                        label = { Text("${preset}d") },
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Manual Payment Verification Enabled", style = MaterialTheme.typography.bodyMedium)
+                Text("Show \"Paid Plans Coming Soon\" Banner", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = paidPlansComingSoon,
+                    onCheckedChange = { paidPlansComingSoon = it },
+                    modifier = Modifier.testTag("admin_coming_soon_switch"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Manual Payment Verification Enabled", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = manualVerificationEnabled,
                     onCheckedChange = { manualVerificationEnabled = it },
@@ -584,11 +633,14 @@ fun AdminAppSettingsSection(
             }
             Button(
                 onClick = {
-                    val days = (trialDaysStr.toLongOrNull() ?: 14L).coerceIn(1L, 90L)
+                    val trialDays = (trialDaysStr.toLongOrNull() ?: 14L).coerceIn(1L, 90L)
+                    val paidDays = (paidDaysStr.toLongOrNull() ?: 30L).coerceIn(1L, 3650L)
                     onSave(
                         config.copy(
                             paymentProvider = selectedProvider.name,
-                            trialDurationDays = days,
+                            trialDurationDays = trialDays,
+                            paidPlanDurationDays = paidDays,
+                            paidPlansComingSoon = paidPlansComingSoon,
                             manualVerificationEnabled = manualVerificationEnabled,
                         )
                     )

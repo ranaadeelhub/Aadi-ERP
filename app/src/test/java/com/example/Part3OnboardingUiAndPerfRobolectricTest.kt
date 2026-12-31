@@ -50,6 +50,8 @@ class Part3OnboardingUiAndPerfRobolectricTest {
                             completionCount++
                             lastCurrency = currency
                         },
+                        isGoogleSignedIn = true,
+                        googleAccountEmail = "member@example.com",
                     )
                 }
             }

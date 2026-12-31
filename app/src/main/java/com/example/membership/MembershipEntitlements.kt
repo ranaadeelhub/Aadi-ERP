@@ -213,6 +213,48 @@ object MembershipEntitlements {
         return existingProfileCount < MembershipConstants.FREE_MAX_BUSINESS_PROFILES
     }
 
+    /**
+     * Centralized write-lock policy:
+     * - Viewing existing Personal & Business data is ALWAYS allowed.
+     * - Creating new entries is allowed during active Trial, active Paid Plan, or for Admin.
+     * - Creating new entries is LOCKED when Trial or Paid Plan has expired, or account is suspended,
+     *   or a user has used their trial and has no active paid plan.
+     */
+    fun canCreateNewEntry(
+        entitlement: EffectiveMembershipResult,
+        isAdmin: Boolean = false,
+        trialUsed: Boolean = false,
+        isProfileLoading: Boolean = false,
+    ): Boolean {
+        if (isAdmin) return true
+        if (entitlement.hasPremiumAccess) return true
+        if (isProfileLoading) return true
+        return when (entitlement.status) {
+            MembershipStatus.EXPIRED,
+            MembershipStatus.SUSPENDED,
+            MembershipStatus.REJECTED -> false
+            MembershipStatus.FREE -> !trialUsed
+            MembershipStatus.PENDING -> false
+            MembershipStatus.PREMIUM,
+            MembershipStatus.TRIAL -> true
+        }
+    }
+
+    /**
+     * Returns true when a user should see the once-per-day Free Trial popup.
+     */
+    fun shouldShowDailyTrialPopup(
+        isSignedIn: Boolean,
+        isAdmin: Boolean,
+        entitlement: EffectiveMembershipResult,
+        lastPopupDay: String,
+        todayDayKey: String,
+    ): Boolean {
+        if (!isSignedIn || isAdmin) return false
+        if (!entitlement.isTrial || !entitlement.hasPremiumAccess) return false
+        return lastPopupDay != todayDayKey
+    }
+
     fun computeAnalytics(
         users: List<MembershipUser>,
         requests: List<PaymentRequest>,

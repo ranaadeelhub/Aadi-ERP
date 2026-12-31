@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
@@ -104,6 +105,9 @@ fun BusinessShell(
     onSwitchBusinessProfile: (Long) -> Unit = viewModel::switchBusinessProfile,
     onCreateBusinessProfile: (String) -> Unit = { viewModel.createBusinessProfile(it) },
     onApplyAppIcon: (BatvioAppIcon) -> Unit = {},
+    isNewEntryLocked: Boolean = false,
+    paidPlansComingSoon: Boolean = true,
+    onShowPlanLocked: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -176,8 +180,9 @@ fun BusinessShell(
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                             ?: error("Could not read selected file")
+                        com.example.data.security.SecurityManager.stripBomAndInvisible(String(bytes, Charsets.UTF_8)).trim()
                     }
                 }.onSuccess { json ->
                     viewModel.importBusinessBackupJson(json, replaceExisting = false)
@@ -186,6 +191,9 @@ fun BusinessShell(
                 }
             }
         }
+    }
+    val guardNewEntry: (() -> Unit) -> Unit = { action ->
+        if (isNewEntryLocked) onShowPlanLocked() else action()
     }
     LaunchedEffect(state.snackbarMessage) {
         state.snackbarMessage?.let { msg ->
@@ -257,13 +265,16 @@ fun BusinessShell(
             floatingActionButton = {
                 if (useRail && !showAppearanceScreen && !showAssistantScreen) {
                     FloatingActionButton(
-                        onClick = { showSaleSheet = true },
+                        onClick = { guardNewEntry { showSaleSheet = true } },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White,
                         shape = CircleShape,
                         modifier = Modifier.testTag("fab_business_new_sale")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = bStr.newSale)
+                        Icon(
+                            imageVector = if (isNewEntryLocked) androidx.compose.material.icons.Icons.Filled.Lock else Icons.Filled.Add,
+                            contentDescription = bStr.newSale
+                        )
                     }
                 }
             },
@@ -273,8 +284,9 @@ fun BusinessShell(
                         currentTab = currentTab,
                         items = navItems,
                         addDescription = bStr.newSale,
+                        isAddLocked = isNewEntryLocked,
                         onSelectTab = { currentTab = it },
-                        onAddClick = { showSaleSheet = true }
+                        onAddClick = { guardNewEntry { showSaleSheet = true } }
                     )
                 }
             }
@@ -304,7 +316,15 @@ fun BusinessShell(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (isNewEntryLocked) {
+                        com.example.membership.ui.ReadOnlyPlanExpiredBanner(
+                            isUrdu = state.prefs.language.isUrdu,
+                            paidPlansComingSoon = paidPlansComingSoon,
+                            onViewPlan = onShowPlanLocked,
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (showAppearanceScreen) {
                         val bizKey = ProfileAppearanceKeys.business(state.activeBusinessId)
                         val bizAppearance = state.prefs.appearanceFor(bizKey)
@@ -353,15 +373,17 @@ fun BusinessShell(
                             state = state,
                             onSelectDateFilter = viewModel::setDateFilter,
                             onQuickAction = { action ->
-                                when (action) {
-                                    BusinessQuickAction.NEW_SALE -> showSaleSheet = true
-                                    BusinessQuickAction.NEW_PURCHASE -> showPurchaseSheet = true
-                                    BusinessQuickAction.EXPENSE -> showExpenseSheet = true
-                                    BusinessQuickAction.OTHER_INCOME -> showExpenseSheet = false
-                                    BusinessQuickAction.RECEIVE_PAYMENT -> showCustomerPayment = null to null
-                                    BusinessQuickAction.PAY_SUPPLIER -> showSupplierPayment = null to null
-                                    BusinessQuickAction.TRANSFER -> showTransferSheet = true
-                                    BusinessQuickAction.ADJUSTMENT -> adjustAccount = state.accounts.firstOrNull { !it.isArchived }?.id
+                                guardNewEntry {
+                                    when (action) {
+                                        BusinessQuickAction.NEW_SALE -> showSaleSheet = true
+                                        BusinessQuickAction.NEW_PURCHASE -> showPurchaseSheet = true
+                                        BusinessQuickAction.EXPENSE -> showExpenseSheet = true
+                                        BusinessQuickAction.OTHER_INCOME -> showExpenseSheet = false
+                                        BusinessQuickAction.RECEIVE_PAYMENT -> showCustomerPayment = null to null
+                                        BusinessQuickAction.PAY_SUPPLIER -> showSupplierPayment = null to null
+                                        BusinessQuickAction.TRANSFER -> showTransferSheet = true
+                                        BusinessQuickAction.ADJUSTMENT -> adjustAccount = state.accounts.firstOrNull { !it.isArchived }?.id
+                                    }
                                 }
                             },
                             onUpdateBusinessName = viewModel::updateBusinessName,
@@ -397,14 +419,14 @@ fun BusinessShell(
                         BusinessTab.OPERATIONS -> BusinessOperationsScreen(
                             state = state,
                             initialTab = opsInitialTab,
-                            onNewSale = { showSaleSheet = true },
-                            onNewPurchase = { showPurchaseSheet = true },
-                            onNewExpense = { showExpenseSheet = true },
-                            onNewOtherIncome = { showExpenseSheet = false },
-                            onReceiveSalePayment = { sale -> showCustomerPayment = sale.customerId to sale.id },
-                            onSaleReturn = { sale -> saleForReturn = sale },
+                            onNewSale = { guardNewEntry { showSaleSheet = true } },
+                            onNewPurchase = { guardNewEntry { showPurchaseSheet = true } },
+                            onNewExpense = { guardNewEntry { showExpenseSheet = true } },
+                            onNewOtherIncome = { guardNewEntry { showExpenseSheet = false } },
+                            onReceiveSalePayment = { sale -> guardNewEntry { showCustomerPayment = sale.customerId to sale.id } },
+                            onSaleReturn = { sale -> guardNewEntry { saleForReturn = sale } },
                             onExportSalePdf = viewModel::exportAndShareSaleInvoicePdf,
-                            onPayPurchase = { pur -> showSupplierPayment = pur.supplierId to pur.id },
+                            onPayPurchase = { pur -> guardNewEntry { showSupplierPayment = pur.supplierId to pur.id } },
                             onEditLedgerEntry = ::handleInspectOrEditLedgerEntry,
                             onVoidLedgerEntry = { entry -> voidingLedgerEntry = entry },
                             onEditPurchase = { pur -> editingPurchase = pur },
@@ -421,16 +443,25 @@ fun BusinessShell(
                         BusinessTab.PARTIES -> BusinessPartiesScreen(
                             state = state,
                             initialTab = partiesInitialTab,
-                            onAddOrEditCustomer = { c -> editingCustomer = true to c },
-                            onCollectCustomerPayment = { c -> showCustomerPayment = c.id to null },
+                            onAddOrEditCustomer = { c ->
+                                if (c == null) guardNewEntry { editingCustomer = true to null }
+                                else editingCustomer = true to c
+                            },
+                            onCollectCustomerPayment = { c -> guardNewEntry { showCustomerPayment = c.id to null } },
                             onOpenCustomerStatement = { c -> statementCustomer = c },
-                            onAddOrEditSupplier = { s -> editingSupplier = true to s },
-                            onPaySupplier = { s -> showSupplierPayment = s.id to null },
+                            onAddOrEditSupplier = { s ->
+                                if (s == null) guardNewEntry { editingSupplier = true to null }
+                                else editingSupplier = true to s
+                            },
+                            onPaySupplier = { s -> guardNewEntry { showSupplierPayment = s.id to null } },
                             onOpenSupplierStatement = { s -> statementSupplier = s },
-                            onAddOrEditAccount = { a -> editingAccount = true to a },
+                            onAddOrEditAccount = { a ->
+                                if (a == null) guardNewEntry { editingAccount = true to null }
+                                else editingAccount = true to a
+                            },
                             onToggleArchiveAccount = viewModel::toggleArchiveAccount,
-                            onTransferAccounts = { showTransferSheet = true },
-                            onAdjustAccountBalance = { a -> adjustAccount = a.id },
+                            onTransferAccounts = { guardNewEntry { showTransferSheet = true } },
+                            onAdjustAccountBalance = { a -> guardNewEntry { adjustAccount = a.id } },
                             onOpenAccountHistory = { acc -> historyAccount = acc },
                             onToggleArchiveCustomer = viewModel::toggleArchiveCustomer,
                             onToggleArchiveSupplier = viewModel::toggleArchiveSupplier,
@@ -451,6 +482,7 @@ fun BusinessShell(
                             },
                         )
                     }
+                }
                 }
             }
         }
@@ -824,6 +856,7 @@ private fun BusinessBottomNavBar(
     currentTab: BusinessTab,
     items: List<BizNavDest>,
     addDescription: String,
+    isAddLocked: Boolean = false,
     onSelectTab: (BusinessTab) -> Unit,
     onAddClick: () -> Unit,
 ) {
@@ -878,12 +911,22 @@ private fun BusinessBottomNavBar(
                 .size(58.dp)
                 .shadow(14.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)))
+                .background(
+                    Brush.linearGradient(
+                        if (isAddLocked) listOf(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.85f))
+                        else listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)
+                    )
+                )
                 .clickable(onClick = onAddClick)
                 .testTag("fab_business_new_sale"),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.Add, contentDescription = addDescription, tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(
+                imageVector = if (isAddLocked) Icons.Filled.Lock else Icons.Filled.Add,
+                contentDescription = addDescription,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
         }
     }
 }

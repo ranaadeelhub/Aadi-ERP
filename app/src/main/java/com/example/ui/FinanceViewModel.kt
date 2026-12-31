@@ -1472,16 +1472,35 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun readBackupTextFromUri(uri: Uri): String {
+        val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+            it.readBytes()
+        } ?: error("Cannot read file")
+        val decoded = when {
+            bytes.size >= 3 &&
+                (bytes[0].toInt() and 0xFF) == 0xEF &&
+                (bytes[1].toInt() and 0xFF) == 0xBB &&
+                (bytes[2].toInt() and 0xFF) == 0xBF ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 2 &&
+                (bytes[0].toInt() and 0xFF) == 0xFF &&
+                (bytes[1].toInt() and 0xFF) == 0xFE ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 &&
+                (bytes[0].toInt() and 0xFF) == 0xFE &&
+                (bytes[1].toInt() and 0xFF) == 0xFF ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            else -> String(bytes, Charsets.UTF_8)
+        }
+        return com.example.data.security.SecurityManager.stripBomAndInvisible(decoded)
+    }
+
     fun prepareImportFromUri(uri: Uri, isJson: Boolean, isEncrypted: Boolean) {
         viewModelScope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: error("Cannot read file")
-                }
+                withContext(Dispatchers.IO) { readBackupTextFromUri(uri) }
             }.onSuccess { content ->
-                pendingImportFlow.value = PendingImportPayload(content, isJson, isEncrypted)
+                pendingImportFlow.value = PendingImportPayload(content.trim(), isJson, isEncrypted)
             }.onFailure {
                 showMessage("Read failed: ${it.message}")
             }
@@ -1491,16 +1510,21 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun prepareImportFromUriAuto(uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: error("Cannot read file")
-                }
-            }.onSuccess { content ->
-                val trimmed = content.trimStart('\uFEFF').trimStart()
-                val isEncrypted = trimmed.startsWith("FFBAK1:")
-                val isJson = isEncrypted || trimmed.startsWith("{")
-                pendingImportFlow.value = PendingImportPayload(content, isJson, isEncrypted)
+                withContext(Dispatchers.IO) { readBackupTextFromUri(uri) }
+            }.onSuccess { rawContent ->
+                val cleaned = rawContent.trim()
+                val isEncrypted = cleaned.startsWith("FFBAK1:", ignoreCase = true)
+                val maybeDecodedJson = if (!isEncrypted && !cleaned.startsWith("{")) {
+                    runCatching {
+                        String(
+                            com.example.data.security.SecurityManager.decodeBase64Flexible(cleaned),
+                            Charsets.UTF_8
+                        ).trim()
+                    }.getOrNull()?.takeIf { it.startsWith("{") }
+                } else null
+                val finalContent = maybeDecodedJson ?: cleaned
+                val isJson = isEncrypted || finalContent.startsWith("{")
+                pendingImportFlow.value = PendingImportPayload(finalContent, isJson, isEncrypted)
             }.onFailure {
                 showMessage("Read failed: ${it.message}")
             }
@@ -1534,9 +1558,13 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             }.onSuccess { msg ->
                 pendingImportFlow.value = null
                 showMessage(msg)
-            }.onFailure {
-                pendingImportFlow.value = null
-                showMessage("Import failed: ${it.message}")
+            }.onFailure { err ->
+                val isWrongPass = pending.isEncrypted &&
+                    (err.message?.contains("passphrase", ignoreCase = true) == true)
+                if (!isWrongPass) {
+                    pendingImportFlow.value = null
+                }
+                showMessage("Import failed: ${err.message}")
             }
         }
     }

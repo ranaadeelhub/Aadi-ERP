@@ -39,6 +39,7 @@ class MembershipPrefsStore(private val context: Context) {
         val LAST_VERIFIED_SERVER = longPreferencesKey("last_verified_server_millis")
         val LAST_VERIFIED_ELAPSED = longPreferencesKey("last_verified_elapsed_millis")
         val LAST_EXPIRY_NOTIFIED = stringPreferencesKey("last_expiry_notified_key")
+        val LAST_TRIAL_POPUP_DAY = stringPreferencesKey("last_trial_popup_day")
     }
 
     val snapshotFlow: Flow<CachedMembershipSnapshot> = context.membershipDataStore.data.map { prefs ->
@@ -63,6 +64,7 @@ class MembershipPrefsStore(private val context: Context) {
             lastVerifiedServerMillis = prefs[Keys.LAST_VERIFIED_SERVER] ?: 0L,
             lastVerifiedElapsedMillis = prefs[Keys.LAST_VERIFIED_ELAPSED] ?: 0L,
             lastExpiryNotifiedKey = prefs[Keys.LAST_EXPIRY_NOTIFIED].orEmpty(),
+            lastTrialPopupDay = prefs[Keys.LAST_TRIAL_POPUP_DAY].orEmpty(),
         )
     }
 
@@ -100,12 +102,22 @@ class MembershipPrefsStore(private val context: Context) {
         }
     }
 
+    suspend fun markTrialPopupShownToday(dayKey: String) {
+        context.membershipDataStore.edit { prefs ->
+            prefs[Keys.LAST_TRIAL_POPUP_DAY] = dayKey
+        }
+    }
+
     suspend fun clearSessionMetadata() {
         context.membershipDataStore.edit { prefs ->
             val notified = prefs[Keys.LAST_EXPIRY_NOTIFIED]
+            val popupDay = prefs[Keys.LAST_TRIAL_POPUP_DAY]
             prefs.clear()
             if (!notified.isNullOrBlank()) {
                 prefs[Keys.LAST_EXPIRY_NOTIFIED] = notified
+            }
+            if (!popupDay.isNullOrBlank()) {
+                prefs[Keys.LAST_TRIAL_POPUP_DAY] = popupDay
             }
         }
     }

@@ -61,16 +61,99 @@ object SecurityManager {
         ).joinToString(":")
     }
 
+    fun stripBomAndInvisible(input: String): String =
+        input
+            .replace("\uFEFF", "")
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .replace("\u2060", "")
+            .replace("\u0000", "")
+
+    /**
+     * Decodes Base64 strings exported by older app versions or modified in transit
+     * (BOM, line wraps, spaces, URL-safe `-`/`_`, percent-escaped `%2B`/`%2F`/`%3D`,
+     * missing/extra `=` padding, or wrapping quotes/punctuation).
+     */
+    fun decodeBase64Flexible(raw: String, replaceSpaceWithPlus: Boolean = false): ByteArray {
+        var s = stripBomAndInvisible(raw).trim()
+        // Remove wrapping quotes or trailing punctuation added by messaging/mail apps
+        s = s.trim('"', '\'', ';', ',', '.')
+        // Replace literal escaped newline/tab sequences if present
+        s = s.replace("\\r", "").replace("\\n", "").replace("\\t", "")
+        // Undo percent-encoding for Base64 special chars if present
+        if (s.contains('%')) {
+            s = s.replace("%2B", "+", ignoreCase = true)
+                .replace("%2F", "/", ignoreCase = true)
+                .replace("%3D", "=", ignoreCase = true)
+        }
+        // Convert URL-safe Base64 alphabet to standard Base64
+        s = s.replace('-', '+').replace('_', '/')
+        // Handle whitespace (either strip or convert spaces to '+' for form-encoded recovery)
+        s = s.replace("\r", "").replace("\n", "").replace("\t", "")
+        s = if (replaceSpaceWithPlus) {
+            s.replace(' ', '+').filter { !it.isWhitespace() }
+        } else {
+            s.filter { !it.isWhitespace() }
+        }
+        // Remove any remaining stray non-Base64 characters (except '=')
+        s = s.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+        // Normalize padding: strip existing '=' and re-pad cleanly
+        val unpadded = s.replace("=", "")
+        require(unpadded.isNotEmpty()) {
+            "Backup file appears empty or corrupted (missing Base64 data)."
+        }
+        val remainder = unpadded.length % 4
+        if (remainder == 1) {
+            throw IllegalArgumentException(
+                "Backup file appears corrupted or incomplete (truncated Base64 data). Please try another copy of your backup file."
+            )
+        }
+        val padded = when (remainder) {
+            2 -> "$unpadded=="
+            3 -> "$unpadded="
+            else -> unpadded
+        }
+        return Base64.decode(padded, Base64.DEFAULT)
+    }
+
     fun decryptWithPassphrase(payload: String, passphrase: String): String {
-        val parts = payload.trim().split(":")
-        require(parts.size == 4 && parts[0] == "FFBAK1") { "Invalid encrypted backup format" }
-        val salt = Base64.decode(parts[1], Base64.NO_WRAP)
-        val iv = Base64.decode(parts[2], Base64.NO_WRAP)
-        val cipherBytes = Base64.decode(parts[3], Base64.NO_WRAP)
-        val key = deriveAesKey(passphrase, salt)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-        return String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        val cleaned = stripBomAndInvisible(payload).trim().trim('"', '\'')
+        val parts = cleaned.split(":").map { it.trim() }
+        require(parts.size == 4 && parts[0].equals("FFBAK1", ignoreCase = true)) {
+            "Invalid encrypted backup format. Please select a valid .ffbak backup file."
+        }
+        val strategies = listOf(false, true)
+        var lastError: Throwable? = null
+        for (replaceSpace in strategies) {
+            val attempt = runCatching {
+                val salt = decodeBase64Flexible(parts[1], replaceSpaceWithPlus = replaceSpace)
+                val iv = decodeBase64Flexible(parts[2], replaceSpaceWithPlus = replaceSpace)
+                val cipherBytes = decodeBase64Flexible(parts[3], replaceSpaceWithPlus = replaceSpace)
+                require(salt.size == 16 && iv.size in 12..16 && cipherBytes.isNotEmpty()) {
+                    "Backup file header or data is incomplete or corrupted."
+                }
+                val key = deriveAesKey(passphrase, salt)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            lastError = attempt.exceptionOrNull()
+            // Wrong passphrase won't be fixed by retrying with space-to-plus if strict decode already passed
+            if (lastError is javax.crypto.AEADBadTagException && !replaceSpace && !parts[3].contains(' ')) {
+                break
+            }
+        }
+        when (val err = lastError) {
+            is javax.crypto.AEADBadTagException ->
+                throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", err)
+            is IllegalArgumentException -> throw err
+            else -> throw IllegalArgumentException(
+                err?.message?.takeIf { it.isNotBlank() } ?: "Could not decrypt backup file.",
+                err
+            )
+        }
     }
 
     private fun deriveAesKey(passphrase: String, salt: ByteArray): SecretKeySpec {
@@ -112,13 +195,13 @@ object SecurityManager {
     }
 
     fun unsealWithKeystore(payload: String, fallbackKeySeed: String? = null): String {
-        val parts = payload.trim().split(":")
-        return when (parts.firstOrNull()) {
+        val parts = stripBomAndInvisible(payload).trim().split(":").map { it.trim() }
+        return when (parts.firstOrNull()?.uppercase(java.util.Locale.ROOT)) {
             "FFAUTO1" -> {
                 require(parts.size == 3) { "Invalid auto-backup payload" }
                 val ksKey = getOrCreateKeystoreSecretKey() ?: error("Keystore key unavailable")
-                val iv = Base64.decode(parts[1], Base64.NO_WRAP)
-                val cipherBytes = Base64.decode(parts[2], Base64.NO_WRAP)
+                val iv = decodeBase64Flexible(parts[1])
+                val cipherBytes = decodeBase64Flexible(parts[2])
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, ksKey, GCMParameterSpec(128, iv))
                 String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
@@ -127,9 +210,9 @@ object SecurityManager {
                 require(parts.size == 4) { "Invalid auto-backup payload" }
                 val seed = fallbackKeySeed?.takeIf { it.isNotBlank() }
                     ?: error("Fallback key seed required")
-                val salt = Base64.decode(parts[1], Base64.NO_WRAP)
-                val iv = Base64.decode(parts[2], Base64.NO_WRAP)
-                val cipherBytes = Base64.decode(parts[3], Base64.NO_WRAP)
+                val salt = decodeBase64Flexible(parts[1])
+                val iv = decodeBase64Flexible(parts[2])
+                val cipherBytes = decodeBase64Flexible(parts[3])
                 val key = deriveAesKey(seed, salt)
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))

@@ -431,6 +431,7 @@ internal fun OnboardingGetStartedPage(
     googleAccountEmail: String,
     isAuthLoading: Boolean,
     authErrorMessage: String?,
+    trialDurationDays: Long = 14L,
     onContinueWithGoogle: (() -> Unit)?,
 ) {
     val strings = LocalAppStrings.current
@@ -515,7 +516,11 @@ internal fun OnboardingGetStartedPage(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Google Connected • 14-Day Free Trial",
+                                    text = if (isUrdu) {
+                                        "گوگل کنیکٹڈ • $trialDurationDays دن کا فری ٹرائل"
+                                    } else {
+                                        "Google Connected • $trialDurationDays-Day Free Trial"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -530,15 +535,19 @@ internal fun OnboardingGetStartedPage(
                         }
                     } else {
                         Text(
-                            text = if (isUrdu) "14 دن کا مفت ٹرائل شروع کریں (اختیاری)" else "Start Your 14-Day Free Trial (Optional)",
+                            text = if (isUrdu) {
+                                "گوگل سائن ان لازمی ہے — $trialDurationDays دن کا فری ٹرائل"
+                            } else {
+                                "Google Sign-In Required • $trialDurationDays-Day Free Trial"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
                             text = if (isUrdu) {
-                                "آپ آف لائن بھی جاری رکھ سکتے ہیں۔ گوگل سائن ان صرف اکاؤنٹ اور سبسکرپشن کے لیے ہے۔"
+                                "BATVIO تک رسائی حاصل کرنے اور اپنا $trialDurationDays دن کا فری ٹرائل شروع کرنے کے لیے گوگل اکاؤنٹ سے سائن ان کریں۔ آپ کا مالیاتی ڈیٹا آپ کے موبائل میں محفوظ رہتا ہے۔"
                             } else {
-                                "Sign in with Google for your account ID and 14-day free trial, or tap GET STARTED to use BATVIO offline right away."
+                                "Sign in with Google to unlock BATVIO and start your $trialDurationDays-day free trial. Your financial records stay stored locally on your device."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
