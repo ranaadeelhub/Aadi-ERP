@@ -113,11 +113,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up JDK 21 (for Firestore Emulator)
-        uses: actions/setup-java@v4
+      - name: Set up JDK 25 (for Firestore Emulator)
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Run Firestore rules unit tests in emulator
         shell: bash
