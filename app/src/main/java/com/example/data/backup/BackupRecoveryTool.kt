@@ -1,5 +1,6 @@
 package com.example.data.backup
 
+import com.example.data.security.Ffbak2Crypto
 import com.example.data.security.SecurityManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,6 +15,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 enum class DetectedBackupFormat {
+    FFBAK2,
     FFBAK1,
     FFAUTO1,
     FFAUTO2,
@@ -37,6 +39,9 @@ data class BackupForensicReport(
     val containsPlaintextJsonFragment: Boolean = false,
     val plaintextFragmentHint: String? = null,
     val canAttemptPassphraseRecovery: Boolean = false,
+    val backupUserId: String? = null,
+    val keyVersion: String? = null,
+    val adminRecoveryEnabled: Boolean = false,
 )
 
 data class RecoveredRecordSummary(
@@ -166,6 +171,40 @@ object BackupRecoveryTool {
         val markerMatch = PLAINTEXT_MARKER_REGEX.find(trimmedRaw)
         val hasPlainFragment = markerMatch != null
         val fragmentHint = markerMatch?.let { "Found unencrypted JSON key: ${it.value}" }
+
+        if (unwrapped.startsWith("FFBAK2:", ignoreCase = true)) {
+            return runCatching {
+                val env = Ffbak2Crypto.parseEnvelope(unwrapped)
+                BackupForensicReport(
+                    format = DetectedBackupFormat.FFBAK2,
+                    byteSize = byteSize,
+                    headerPreview = if (wasBase64Wrapped) "B64(FFBAK2)" else "FFBAK2",
+                    colonPartsCount = parts.size,
+                    saltLengthBytes = env.header.userWrap.salt.size,
+                    ivLengthBytes = env.header.dataIv.size,
+                    cipherLengthBytes = env.cipherBytes.size,
+                    base64Valid = true,
+                    containsPlaintextJsonFragment = hasPlainFragment,
+                    plaintextFragmentHint = fragmentHint,
+                    canAttemptPassphraseRecovery = true,
+                    backupUserId = env.header.userId,
+                    keyVersion = env.header.adminWrap?.keyVersion,
+                    adminRecoveryEnabled = env.header.adminWrap != null,
+                )
+            }.getOrElse { err ->
+                BackupForensicReport(
+                    format = DetectedBackupFormat.FFBAK2,
+                    byteSize = byteSize,
+                    headerPreview = "FFBAK2",
+                    colonPartsCount = parts.size,
+                    base64Valid = false,
+                    base64Issue = err.message ?: "Invalid or corrupted FFBAK2 backup envelope.",
+                    containsPlaintextJsonFragment = hasPlainFragment,
+                    plaintextFragmentHint = fragmentHint,
+                    canAttemptPassphraseRecovery = false,
+                )
+            }
+        }
 
         if (unwrapped.startsWith("FFBAK1:", ignoreCase = true)) {
             if (parts.size != 4) {
@@ -453,6 +492,47 @@ object BackupRecoveryTool {
             return RecoveryAttemptResult.NotFound(
                 testedCount = if (seed != null) 1 else 0,
                 message = "Could not unseal FFAUTO2 snapshot with the app fallback seed.",
+            )
+        }
+
+        if (report.format == DetectedBackupFormat.FFBAK2) {
+            if (!report.base64Valid) {
+                return RecoveryAttemptResult.Error(
+                    report.base64Issue ?: "FFBAK2 backup file is incomplete or corrupted."
+                )
+            }
+            val candidates = expandCandidates(rawCandidateLines, includeVariants = includeVariants)
+            if (candidates.isEmpty()) {
+                return RecoveryAttemptResult.Error("Enter at least one possible passphrase to test.")
+            }
+            var tested = 0
+            for ((candidate, label) in candidates) {
+                currentCoroutineContext().ensureActive()
+                tested++
+                onProgress(RecoveryProgress(tested = tested, total = candidates.size))
+                val decrypted = try {
+                    Ffbak2Crypto.decryptWithPassphrase(unwrapped, candidate)
+                } catch (_: IllegalArgumentException) {
+                    continue
+                } catch (e: Exception) {
+                    return RecoveryAttemptResult.Error("Decryption error: ${e.message ?: "unknown"}")
+                }
+                val summary = runCatching { validateAndSummarizeJson(decrypted) }.getOrNull()
+                if (summary != null && summary.isValidStructure) {
+                    return RecoveryAttemptResult.Recovered(
+                        decryptedJson = decrypted,
+                        summary = summary,
+                        matchedVariantLabel = label,
+                        matchedPassphrase = candidate,
+                    )
+                }
+                return RecoveryAttemptResult.Error(
+                    "Passphrase matched AES-GCM tag, but recovered content is not a valid BATVIO JSON archive."
+                )
+            }
+            return RecoveryAttemptResult.NotFound(
+                testedCount = tested,
+                message = "Tested $tested passphrase candidate(s); none matched the FFBAK2 envelope.",
             )
         }
 

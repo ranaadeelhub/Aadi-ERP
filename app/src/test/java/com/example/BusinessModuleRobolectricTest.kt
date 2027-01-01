@@ -430,7 +430,7 @@ class BusinessModuleRobolectricTest {
 
         val unifiedMgr = UnifiedAppBackupManager(context, personalDb, businessDb, prefsRepo)
         val encrypted = unifiedMgr.exportUnifiedEncrypted("AadiMaster#2026")
-        assertTrue(encrypted.startsWith("FFBAK1:"))
+        assertTrue(encrypted.startsWith("FFBAK2:"))
 
         // Wipe both DBs and delete the source receipt image
         personalDb.clearAllTables()

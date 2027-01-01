@@ -73,18 +73,28 @@ object SecurityManager {
     /**
      * If a backup file was accidentally wrapped in an extra Base64 layer by a transfer
      * tool or mail/messaging app, unwraps it once when the decoded UTF-8 text starts
-     * with `FFBAK1:` or `{`. Returns the cleaned input unchanged otherwise.
+     * with `FFBAK2:`, `FFBAK1:`, or `{`. Returns the cleaned input unchanged otherwise.
      */
     fun unwrapEncodedBackupPayload(raw: String): String {
         val cleaned = stripBomAndInvisible(raw).trim().trim('"', '\'')
-        if (cleaned.startsWith("FFBAK1:", ignoreCase = true) || cleaned.startsWith("{")) {
+        if (
+            cleaned.startsWith("FFBAK2:", ignoreCase = true) ||
+            cleaned.startsWith("FFBAK1:", ignoreCase = true) ||
+            cleaned.startsWith("{")
+        ) {
             return cleaned
         }
         if (cleaned.isEmpty()) return cleaned
         val decoded = runCatching {
             String(decodeBase64Flexible(cleaned), Charsets.UTF_8)
         }.getOrNull()?.let { stripBomAndInvisible(it).trim().trim('"', '\'') }
-        return if (decoded != null && (decoded.startsWith("FFBAK1:", ignoreCase = true) || decoded.startsWith("{"))) {
+        return if (
+            decoded != null && (
+                decoded.startsWith("FFBAK2:", ignoreCase = true) ||
+                decoded.startsWith("FFBAK1:", ignoreCase = true) ||
+                decoded.startsWith("{")
+            )
+        ) {
             decoded
         } else {
             cleaned
@@ -254,6 +264,9 @@ object SecurityManager {
     fun decryptWithPassphrase(payload: String, passphrase: String): String {
         require(passphrase.isNotEmpty()) { "Passphrase required" }
         val cleaned = unwrapEncodedBackupPayload(payload)
+        if (cleaned.startsWith("FFBAK2:", ignoreCase = true)) {
+            return Ffbak2Crypto.decryptWithPassphrase(cleaned, passphrase)
+        }
         val parts = cleaned.split(":").map { it.trim() }
         require(parts.size == 4 && parts[0].equals("FFBAK1", ignoreCase = true)) {
             "Invalid encrypted backup format. Please select a valid .ffbak backup file."

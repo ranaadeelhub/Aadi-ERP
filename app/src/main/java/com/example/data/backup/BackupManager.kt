@@ -25,6 +25,9 @@ import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionSplitEntity
 import com.example.data.db.TransactionType
+import com.example.data.security.AdminPublicKeySpec
+import com.example.data.security.AdminRecoveryKeyRegistry
+import com.example.data.security.Ffbak2Crypto
 import com.example.data.security.SecurityManager
 import com.example.util.MoneyFormat
 import org.json.JSONArray
@@ -253,9 +256,18 @@ class BackupManager(private val db: AppDatabase) {
         return root
     }
 
-    suspend fun exportEncrypted(passphrase: String): String {
+    suspend fun exportEncrypted(
+        passphrase: String,
+        userId: String = "local",
+        adminPublicKey: AdminPublicKeySpec? = AdminRecoveryKeyRegistry.activePublicKeyOrNull(),
+    ): String {
         val json = exportFullJson()
-        return SecurityManager.encryptWithPassphrase(json, passphrase)
+        return Ffbak2Crypto.encrypt(
+            plainText = json,
+            passphrase = passphrase,
+            userId = userId,
+            adminPublicKey = adminPublicKey,
+        )
     }
 
     suspend fun importEncrypted(encryptedPayload: String, passphrase: String, replaceExisting: Boolean): BackupImportSummary {

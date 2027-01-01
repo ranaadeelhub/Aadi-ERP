@@ -253,7 +253,7 @@ fun BackupRecoveryDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
-                            } else if (report.format == DetectedBackupFormat.FFBAK1) {
+                            } else if (report.format == DetectedBackupFormat.FFBAK1 || report.format == DetectedBackupFormat.FFBAK2) {
                                 Text(
                                     text = if (isUrdu) {
                                         "غیر خفیہ (plaintext) ڈیٹا موجود نہیں — تمام ریکارڈز AES-256-GCM میں محفوظ ہیں۔"
@@ -267,7 +267,7 @@ fun BackupRecoveryDialog(
                         }
                     }
 
-                    val needsCandidates = report.format == DetectedBackupFormat.FFBAK1 && report.canAttemptPassphraseRecovery
+                    val needsCandidates = (report.format == DetectedBackupFormat.FFBAK1 || report.format == DetectedBackupFormat.FFBAK2) && report.canAttemptPassphraseRecovery
                     if (needsCandidates) {
                         OutlinedTextField(
                             value = candidateInput,

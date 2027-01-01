@@ -43,3 +43,9 @@ key.properties
 # Firebase CLI ephemeral debug logs
 *-debug.log
 
+# Offline FFBAK2 admin recovery keys & plaintext recovery outputs (never commit)
+*.pem
+*.key
+offline_keys/
+*.recovered.json
+admin_recovery_audit.jsonl

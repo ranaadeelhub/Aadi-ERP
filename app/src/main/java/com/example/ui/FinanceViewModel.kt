@@ -1484,10 +1484,16 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun exportToUri(uri: Uri, mode: String, passphrase: String = "") {
         viewModelScope.launch {
             runCatching {
+                val usePasswordFreeJson = mode == "JSON" || (mode == "ENCRYPTED" && passphrase.isBlank())
                 val payload = withContext(Dispatchers.IO) {
-                    when (mode) {
-                        "JSON" -> unifiedBackupManager.exportUnifiedJson()
-                        "ENCRYPTED" -> unifiedBackupManager.exportUnifiedEncrypted(passphrase)
+                    when {
+                        usePasswordFreeJson -> unifiedBackupManager.exportUnifiedJson()
+                        mode == "ENCRYPTED" -> {
+                            val activeUserId = runCatching {
+                                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                            }.getOrNull().orEmpty().ifBlank { "local" }
+                            unifiedBackupManager.exportUnifiedEncrypted(passphrase, userId = activeUserId)
+                        }
                         else -> backupManager.exportTransactionsCsv()
                     }
                 }
@@ -1503,10 +1509,11 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                         out.flush()
                     }
                 }
-            }.onSuccess {
-                val label = when (mode) {
-                    "JSON" -> "Backup exported successfully (.json)"
-                    "ENCRYPTED" -> "Backup exported successfully (.ffbak)"
+                usePasswordFreeJson
+            }.onSuccess { exportedPlainJson ->
+                val label = when {
+                    exportedPlainJson -> "Backup exported successfully (.json — no password)"
+                    mode == "ENCRYPTED" -> "Backup exported successfully (.ffbak)"
                     else -> "Backup exported successfully (.csv)"
                 }
                 showMessage(label)
@@ -1563,7 +1570,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 withContext(Dispatchers.IO) { readBackupTextFromUri(uri) }
             }.onSuccess { rawContent ->
                 val finalContent = com.example.data.security.SecurityManager.unwrapEncodedBackupPayload(rawContent)
-                val isEncrypted = finalContent.startsWith("FFBAK1:", ignoreCase = true)
+                val isEncrypted = finalContent.startsWith("FFBAK2:", ignoreCase = true) ||
+                    finalContent.startsWith("FFBAK1:", ignoreCase = true)
                 val isJson = isEncrypted || finalContent.startsWith("{")
                 pendingImportFlow.value = PendingImportPayload(finalContent, isJson, isEncrypted)
             }.onFailure {
@@ -1600,8 +1608,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 pendingImportFlow.value = null
                 showMessage(msg)
             }.onFailure { err ->
-                val isWrongPass = pending.isEncrypted &&
-                    (err.message?.contains("passphrase", ignoreCase = true) == true)
+                val isWrongPass = pending.isEncrypted && (
+                    err.message?.contains("passphrase", ignoreCase = true) == true ||
+                        err.message?.contains("password", ignoreCase = true) == true
+                    )
                 if (!isWrongPass) {
                     pendingImportFlow.value = null
                 }

@@ -9,6 +9,9 @@ import com.example.business.storage.ReceiptImageStorage
 import com.example.data.db.AppDatabase
 import com.example.data.prefs.AppSection
 import com.example.data.prefs.UserPreferencesRepository
+import com.example.data.security.AdminPublicKeySpec
+import com.example.data.security.AdminRecoveryKeyRegistry
+import com.example.data.security.Ffbak2Crypto
 import com.example.data.security.SecurityManager
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
@@ -92,10 +95,19 @@ class UnifiedAppBackupManager(
         return root.toString(2)
     }
 
-    suspend fun exportUnifiedEncrypted(passphrase: String): String {
+    suspend fun exportUnifiedEncrypted(
+        passphrase: String,
+        userId: String = "local",
+        adminPublicKey: AdminPublicKeySpec? = AdminRecoveryKeyRegistry.activePublicKeyOrNull(),
+    ): String {
         require(passphrase.isNotBlank()) { "Passphrase cannot be empty" }
         val json = exportUnifiedJson()
-        return SecurityManager.encryptWithPassphrase(json, passphrase)
+        return Ffbak2Crypto.encrypt(
+            plainText = json,
+            passphrase = passphrase,
+            userId = userId,
+            adminPublicKey = adminPublicKey,
+        )
     }
 
     suspend fun importUnifiedEncrypted(

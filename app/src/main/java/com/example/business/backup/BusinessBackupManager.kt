@@ -23,6 +23,9 @@ import com.example.business.db.SaleItemEntity
 import com.example.business.db.SaleReturnEntity
 import com.example.business.db.SupplierEntity
 import com.example.business.db.SupplierPaymentEntity
+import com.example.data.security.AdminPublicKeySpec
+import com.example.data.security.AdminRecoveryKeyRegistry
+import com.example.data.security.Ffbak2Crypto
 import com.example.data.security.SecurityManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -314,9 +317,18 @@ class BusinessBackupManager(private val db: BusinessDatabase) {
         return root
     }
 
-    suspend fun exportEncrypted(passphrase: String): String {
+    suspend fun exportEncrypted(
+        passphrase: String,
+        userId: String = "local",
+        adminPublicKey: AdminPublicKeySpec? = AdminRecoveryKeyRegistry.activePublicKeyOrNull(),
+    ): String {
         val json = exportBusinessJson()
-        return SecurityManager.encryptWithPassphrase(json, passphrase)
+        return Ffbak2Crypto.encrypt(
+            plainText = json,
+            passphrase = passphrase,
+            userId = userId,
+            adminPublicKey = adminPublicKey,
+        )
     }
 
     suspend fun importEncrypted(encryptedPayload: String, passphrase: String, replaceExisting: Boolean): BusinessBackupSummary {
