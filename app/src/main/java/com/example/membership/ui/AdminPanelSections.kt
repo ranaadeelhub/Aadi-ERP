@@ -15,11 +15,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,11 +67,17 @@ import com.example.membership.AdminAuditLogEntry
 import com.example.membership.AdminLogEntry
 import com.example.membership.AppSettingsConfig
 import com.example.membership.ImageProofCompressor
+import com.example.membership.MembershipHistoryEntry
 import com.example.membership.MembershipPlan
 import com.example.membership.PaymentProviderType
 import com.example.membership.PaymentRequest
 import com.example.membership.PaymentRequestStatus
 import com.example.membership.PaymentSettings
+import com.example.ui.components.BatvioActionButton
+import com.example.ui.components.BatvioActionState
+import com.example.ui.components.BatvioEmptyState
+import com.example.ui.components.BatvioMetricTile
+import com.example.ui.components.BatvioOutlinedActionButton
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
 import java.util.Locale
@@ -70,34 +86,99 @@ import java.util.Locale
 fun AdminDashboardSection(analytics: AdminAnalyticsSummary) {
     val fin = LocalFinanceColors.current
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
     val errorColor = MaterialTheme.colorScheme.error
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Total Users", "${analytics.totalUsers}", primary, Modifier.weight(1f))
-            KpiCard("Active (7d)", "${analytics.activeLast7Days}", fin.income, Modifier.weight(1f))
+            BatvioMetricTile(
+                label = "Total Users",
+                value = "${analytics.totalUsers}",
+                icon = Icons.Filled.Group,
+                accent = primary,
+                containerColor = fin.softBlue,
+                modifier = Modifier.weight(1f),
+            )
+            BatvioMetricTile(
+                label = "Active (7d)",
+                value = "${analytics.activeLast7Days}",
+                icon = Icons.Filled.VerifiedUser,
+                accent = fin.income,
+                containerColor = fin.incomeContainer,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Active Trials", "${analytics.trialUsers}", tertiary, Modifier.weight(1f))
-            KpiCard("Expired Trials", "${analytics.expiredTrialUsers}", fin.expense, Modifier.weight(1f))
+            BatvioMetricTile(
+                label = "Active Trials",
+                value = "${analytics.trialUsers}",
+                icon = Icons.Filled.HourglassTop,
+                accent = fin.chartTeal,
+                containerColor = fin.chartTeal.copy(alpha = 0.14f),
+                modifier = Modifier.weight(1f),
+            )
+            BatvioMetricTile(
+                label = "Expired Trials",
+                value = "${analytics.expiredTrialUsers}",
+                icon = Icons.Filled.ErrorOutline,
+                accent = fin.warning,
+                containerColor = fin.warningContainer,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Premium Active", "${analytics.premiumUsers}", fin.income, Modifier.weight(1f))
-            KpiCard("Expired Premium", "${analytics.expiredPremiumUsers}", fin.expense, Modifier.weight(1f))
+            BatvioMetricTile(
+                label = "Premium Active",
+                value = "${analytics.premiumUsers}",
+                subtitle = if (analytics.lifetimeUsers > 0) "${analytics.lifetimeUsers} lifetime" else null,
+                icon = Icons.Filled.WorkspacePremium,
+                accent = fin.income,
+                containerColor = fin.incomeContainer,
+                modifier = Modifier.weight(1f),
+            )
+            BatvioMetricTile(
+                label = "Pending Req",
+                value = "${analytics.pendingRequests}",
+                icon = Icons.Filled.HourglassTop,
+                accent = primary,
+                containerColor = fin.softBlue,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Suspended", "${analytics.suspendedUsers}", errorColor, Modifier.weight(1f))
-            KpiCard("Pending Req", "${analytics.pendingRequests}", secondary, Modifier.weight(1f))
+            BatvioMetricTile(
+                label = "Expired Paid",
+                value = "${analytics.expiredPremiumUsers}",
+                icon = Icons.Filled.ErrorOutline,
+                accent = fin.expense,
+                containerColor = fin.expenseContainer,
+                modifier = Modifier.weight(1f),
+            )
+            BatvioMetricTile(
+                label = "Suspended",
+                value = "${analytics.suspendedUsers}",
+                icon = Icons.Filled.Close,
+                accent = errorColor,
+                containerColor = fin.expenseContainer,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("Verified Revenue", formatPkr(analytics.totalRevenuePkr), fin.income, Modifier.weight(1f))
-            KpiCard(
-                "Conversion",
-                String.format(Locale.US, "%.1f%%", analytics.conversionRatePercent),
-                primary,
-                Modifier.weight(1f),
+            BatvioMetricTile(
+                label = "Verified Revenue",
+                value = formatPkr(analytics.totalRevenuePkr),
+                subtitle = "${analytics.approvedPayments} approved",
+                icon = Icons.Filled.AccountBalanceWallet,
+                accent = fin.income,
+                containerColor = fin.incomeContainer,
+                modifier = Modifier.weight(1f),
+            )
+            BatvioMetricTile(
+                label = "Conversion",
+                value = String.format(Locale.US, "%.1f%%", analytics.conversionRatePercent),
+                icon = Icons.AutoMirrored.Filled.TrendingUp,
+                accent = primary,
+                containerColor = fin.softBlue,
+                modifier = Modifier.weight(1f),
             )
         }
 
@@ -151,10 +232,10 @@ fun AdminDashboardSection(analytics: AdminAnalyticsSummary) {
         GlassCard(cornerRadius = 20.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Subscription Distribution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                DistributionBarRow("Free Trials Active", analytics.trialUsers, analytics.totalUsers, tertiary)
-                DistributionBarRow("Expired Trials", analytics.expiredTrialUsers, analytics.totalUsers, fin.expense.copy(alpha = 0.75f))
+                DistributionBarRow("Free Trials Active", analytics.trialUsers, analytics.totalUsers, fin.chartTeal)
+                DistributionBarRow("Expired Trials", analytics.expiredTrialUsers, analytics.totalUsers, fin.warning)
                 DistributionBarRow("Free Users", analytics.freeUsers, analytics.totalUsers, primary)
-                DistributionBarRow("Pending Payment", analytics.pendingUsers, analytics.totalUsers, secondary)
+                DistributionBarRow("Pending Payment", analytics.pendingUsers, analytics.totalUsers, fin.deepBlue)
                 DistributionBarRow("Premium Active (${analytics.lifetimeUsers} Lifetime)", analytics.premiumUsers, analytics.totalUsers, fin.income)
                 DistributionBarRow("Expired Premium", analytics.expiredPremiumUsers, analytics.totalUsers, fin.expense)
                 DistributionBarRow("Suspended", analytics.suspendedUsers, analytics.totalUsers, errorColor)
@@ -203,16 +284,6 @@ private fun AdminBarChart(
             bars.forEach { (label, _) ->
                 Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-    }
-}
-
-@Composable
-private fun KpiCard(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
-    GlassCard(cornerRadius = 18.dp, modifier = modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = accent)
         }
     }
 }
@@ -301,31 +372,26 @@ fun AdminPaymentRequestCard(
 
             if (request.statusEnum == PaymentRequestStatus.PENDING) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onApprove,
+                    BatvioActionButton(
+                        text = "Approve",
+                        processingText = "Approving…",
+                        actionState = if (isBusy) BatvioActionState.PROCESSING else BatvioActionState.IDLE,
+                        leadingIcon = Icons.Filled.Check,
                         enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = fin.income),
+                        onClick = onApprove,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("approve_req_${request.docId}"),
-                    ) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("Approve")
-                    }
-                    OutlinedButton(
-                        onClick = { showRejectDialog = true },
+                    )
+                    BatvioOutlinedActionButton(
+                        text = "Reject",
                         enabled = !isBusy,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = fin.expense),
-                        border = BorderStroke(1.dp, fin.expense.copy(alpha = 0.5f)),
+                        leadingIcon = Icons.Filled.Close,
+                        onClick = { showRejectDialog = true },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("reject_req_${request.docId}"),
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("Reject")
-                    }
+                    )
                 }
             }
         }
@@ -444,7 +510,12 @@ private fun PlanEditorCard(
                 minLines = 2,
                 maxLines = 5,
             )
-            Button(
+            BatvioActionButton(
+                text = "Save ${plan.name}",
+                processingText = "Saving…",
+                actionState = if (isBusy) BatvioActionState.PROCESSING else BatvioActionState.IDLE,
+                leadingIcon = Icons.Filled.Save,
+                enabled = !isBusy,
                 onClick = {
                     onSave(
                         plan.copy(
@@ -458,13 +529,8 @@ private fun PlanEditorCard(
                         )
                     )
                 },
-                enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text("Save ${plan.name}")
-            }
+            )
         }
     }
 }
@@ -502,7 +568,12 @@ fun AdminPaymentSettingsSection(
             OutlinedTextField(value = contactPhone, onValueChange = { contactPhone = it.take(40) }, label = { Text("Admin Phone / WhatsApp") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = contactEmail, onValueChange = { contactEmail = it.take(160) }, label = { Text("Admin Support Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = contactNote, onValueChange = { contactNote = it.take(300) }, label = { Text("Support Note") }, modifier = Modifier.fillMaxWidth())
-            Button(
+            BatvioActionButton(
+                text = "Save Payment Settings",
+                processingText = "Saving…",
+                actionState = if (isBusy) BatvioActionState.PROCESSING else BatvioActionState.IDLE,
+                leadingIcon = Icons.Filled.Save,
+                enabled = !isBusy,
                 onClick = {
                     onSave(
                         settings.copy(
@@ -518,15 +589,10 @@ fun AdminPaymentSettingsSection(
                         )
                     )
                 },
-                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("save_payment_settings_button"),
-            ) {
-                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text("Save Payment Settings")
-            }
+            )
         }
     }
 }
@@ -631,7 +697,12 @@ fun AdminAppSettingsSection(
                     onCheckedChange = { manualVerificationEnabled = it },
                 )
             }
-            Button(
+            BatvioActionButton(
+                text = "Save App Settings",
+                processingText = "Saving…",
+                actionState = if (isBusy) BatvioActionState.PROCESSING else BatvioActionState.IDLE,
+                leadingIcon = Icons.Filled.Save,
+                enabled = !isBusy,
                 onClick = {
                     val trialDays = (trialDaysStr.toLongOrNull() ?: 14L).coerceIn(1L, 90L)
                     val paidDays = (paidDaysStr.toLongOrNull() ?: 30L).coerceIn(1L, 3650L)
@@ -645,12 +716,99 @@ fun AdminAppSettingsSection(
                         )
                     )
                 },
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().testTag("save_app_settings_button"),
-            ) {
-                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text("Save App Settings")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("save_app_settings_button"),
+            )
+        }
+    }
+}
+
+@Composable
+fun AdminHistorySection(
+    history: List<MembershipHistoryEntry>,
+    query: String,
+) {
+    val fin = LocalFinanceColors.current
+    val filtered = remember(history, query) {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) history else history.filter {
+            it.batvioUserId.lowercase().contains(q) ||
+                it.uid.lowercase().contains(q) ||
+                it.action.lowercase().contains(q) ||
+                it.planName.lowercase().contains(q) ||
+                it.note.lowercase().contains(q) ||
+                it.actorEmail.lowercase().contains(q)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (filtered.isEmpty()) {
+            BatvioEmptyState(
+                icon = Icons.Filled.History,
+                title = "No Membership History",
+                subtitle = if (query.isBlank()) {
+                    "Subscription upgrades, trial expirations, and admin changes will appear here."
+                } else {
+                    "No history records match \"$query\"."
+                },
+            )
+        } else {
+            filtered.forEach { entry ->
+                GlassCard(cornerRadius = 18.dp, contentPadding = 14.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = entry.action.replace('_', ' '),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = entry.batvioUserId.ifBlank { entry.uid.take(8) },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (entry.previousStatus.isNotBlank() || entry.newStatus.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = fin.softBlue,
+                            ) {
+                                Text(
+                                    text = "${entry.previousStatus.ifBlank { "NONE" }} → ${entry.newStatus.ifBlank { "NONE" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (entry.planName.isNotBlank()) {
+                            Text(
+                                text = "Plan: ${entry.planName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (entry.note.isNotBlank()) {
+                            Text(
+                                text = entry.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = "${entry.actorEmail.ifBlank { "System" }} • ${formatMembershipDate(entry.createdAt?.toDate()?.time ?: 0L)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }

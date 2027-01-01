@@ -8,23 +8,30 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -39,16 +46,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalFinanceColors
-import com.example.ui.theme.PrimaryBlue
 
 /**
- * Full-screen white and soft-blue glassmorphism backdrop with subtle blurred radial light orbs.
- * Note: Blur is applied ONLY to decorative background orbs (never onto text-bearing glass cards).
+ * Calm atmospheric soft-blue & white canvas following the 70/20/10 visual hierarchy.
+ * Decorative ambient washes are kept whisper-soft so crisp white cards read effortlessly.
  */
 @Composable
 fun AadiGlassBackground(
@@ -57,7 +65,7 @@ fun AadiGlassBackground(
 ) {
     val fin = LocalFinanceColors.current
     val orbModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(56.dp)
+        Modifier.blur(72.dp)
     } else {
         Modifier
     }
@@ -71,51 +79,34 @@ fun AadiGlassBackground(
                 )
             )
     ) {
-        // Top-right soft blue glow
+        // Subtle top-right soft blue ambient halo
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = 70.dp, y = (-40).dp)
-                .size(280.dp)
+                .offset(x = 90.dp, y = (-70).dp)
+                .size(290.dp)
                 .then(orbModifier)
                 .background(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            fin.orbBluePrimary.copy(alpha = if (fin.isDark) 0.30f else 0.42f),
+                            fin.orbBluePrimary.copy(alpha = if (fin.isDark) 0.16f else 0.18f),
                             Color.Transparent
                         )
                     ),
                     shape = CircleShape
                 )
         )
-        // Mid-left soft lavender-blue glow
+        // Subtle mid-left cool mist halo
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = (-90).dp, y = (-60).dp)
-                .size(260.dp)
+                .offset(x = (-110).dp, y = (-40).dp)
+                .size(250.dp)
                 .then(orbModifier)
                 .background(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            fin.orbBlueSecondary.copy(alpha = if (fin.isDark) 0.24f else 0.45f),
-                            Color.Transparent
-                        )
-                    ),
-                    shape = CircleShape
-                )
-        )
-        // Bottom-right accent glow
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 50.dp, y = 70.dp)
-                .size(240.dp)
-                .then(orbModifier)
-                .background(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            fin.orbBluePrimary.copy(alpha = if (fin.isDark) 0.22f else 0.30f),
+                            fin.orbBlueSecondary.copy(alpha = if (fin.isDark) 0.12f else 0.16f),
                             Color.Transparent
                         )
                     ),
@@ -128,13 +119,12 @@ fun AadiGlassBackground(
 }
 
 /**
- * Frosted glassmorphism container card with translucent background, white top-highlight border,
- * and soft ambient shadow.
+ * Clean elevated rounded container card with hairline tonal border and soft ambient shadow.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 22.dp,
     secondary: Boolean = false,
     onClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
@@ -144,12 +134,11 @@ fun GlassCard(
     val fin = LocalFinanceColors.current
     val shape = RoundedCornerShape(cornerRadius)
     val surfaceColor = backgroundColor ?: if (secondary) fin.glassSurfaceSecondary else fin.glassSurface
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(
-            fin.glassHighlight,
-            fin.glassBorder.copy(alpha = if (fin.isDark) 0.50f else 0.60f)
-        )
-    )
+    val borderColor = if (secondary) {
+        fin.glassBorder.copy(alpha = if (fin.isDark) 0.65f else 0.72f)
+    } else {
+        fin.glassBorder
+    }
 
     val clickMod = if (onClick != null) {
         Modifier.clickable(onClick = onClick)
@@ -160,7 +149,7 @@ fun GlassCard(
     Surface(
         modifier = modifier
             .shadow(
-                elevation = 6.dp,
+                elevation = if (secondary) 2.dp else 5.dp,
                 shape = shape,
                 ambientColor = fin.softShadow,
                 spotColor = fin.softShadow,
@@ -170,7 +159,7 @@ fun GlassCard(
             .then(clickMod),
         shape = shape,
         color = surfaceColor,
-        border = BorderStroke(1.dp, borderBrush)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
@@ -182,7 +171,7 @@ fun GlassCard(
 }
 
 /**
- * Frosted capsule filter button (active = vibrant blue gradient, inactive = translucent glass).
+ * Refined capsule filter pill (active = cobalt primary fill, inactive = crisp surface pill).
  */
 @Composable
 fun GlassPillChip(
@@ -197,21 +186,22 @@ fun GlassPillChip(
     val bgModifier = if (selected) {
         Modifier
             .shadow(
-                elevation = 8.dp,
+                elevation = 4.dp,
                 shape = shape,
-                ambientColor = PrimaryBlue.copy(alpha = 0.35f),
-                spotColor = PrimaryBlue.copy(alpha = 0.35f)
+                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             )
             .clip(shape)
             .background(Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue)))
     } else {
         Modifier
             .clip(shape)
-            .background(fin.glassSurfaceSecondary)
+            .background(fin.glassSurface)
     }
 
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .then(bgModifier)
             .clickable(onClick = onClick),
         shape = shape,
@@ -219,17 +209,281 @@ fun GlassPillChip(
         border = if (selected) null else BorderStroke(1.dp, fin.glassBorder)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+/**
+ * Consistent section title header with optional trailing action.
+ */
+@Composable
+fun BatvioSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Soft rounded icon badge container used across lists, settings, KPIs, and cards.
+ */
+@Composable
+fun BatvioIconBadge(
+    icon: ImageVector,
+    tint: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp,
+    iconSize: Dp = 20.dp,
+    cornerRadius: Dp = 14.dp,
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+/**
+ * Clean KPI metric tile with soft accent badge and tabular value display.
+ */
+@Composable
+fun BatvioMetricTile(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    accent: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    GlassCard(
+        modifier = modifier,
+        cornerRadius = 20.dp,
+        contentPadding = 14.dp,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BatvioIconBadge(
+                icon = icon,
+                tint = accent,
+                containerColor = containerColor,
+                size = 36.dp,
+                iconSize = 18.dp,
+                cornerRadius = 12.dp,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Compact tinted status banner for loading, warning, success, or error feedback.
+ */
+@Composable
+fun BatvioStatusBanner(
+    title: String,
+    message: String,
+    icon: ImageVector,
+    tint: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.24f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!actionLabel.isNullOrBlank() && onAction != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    TextButton(
+                        onClick = onAction,
+                        modifier = Modifier.offset(x = (-12).dp),
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = tint,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Polished empty-state card with clear icon badge, helpful message, and optional action.
+ */
+@Composable
+fun BatvioEmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val fin = LocalFinanceColors.current
+    GlassCard(
+        modifier = modifier.fillMaxWidth(),
+        secondary = true,
+        cornerRadius = 22.dp,
+        contentPadding = 24.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BatvioIconBadge(
+                icon = icon,
+                tint = MaterialTheme.colorScheme.primary,
+                containerColor = fin.softBlue,
+                size = 56.dp,
+                iconSize = 26.dp,
+                cornerRadius = 18.dp,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                BatvioActionButton(
+                    text = actionLabel,
+                    onClick = onAction,
+                )
+            }
         }
     }
 }

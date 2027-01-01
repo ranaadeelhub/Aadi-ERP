@@ -291,18 +291,30 @@ private fun buildTokens(spec: PaletteSpec): ResolvedThemeTokens {
     }
 
     val glassMain = if (spec.isDark) {
-        spec.cardLight.copy(alpha = 0.84f)
+        spec.cardLight
     } else {
-        spec.cardLight.copy(alpha = 0.78f)
+        spec.cardLight
     }
     val glassSecondary = if (spec.isDark) {
-        ThemeColorUtils.blend(spec.bgBottom, spec.cardLight, 0.65f).copy(alpha = 0.65f)
+        ThemeColorUtils.blend(spec.bgBottom, spec.cardLight, 0.72f)
     } else {
-        spec.cardLight.copy(alpha = 0.56f)
+        ThemeColorUtils.blend(spec.bgTop, spec.cardLight, 0.60f)
     }
-    val glassBorder = if (spec.isDark) Color(0x3DFFFFFF) else Color(0xE0FFFFFF)
-    val glassHighlight = if (spec.isDark) Color(0x52FFFFFF) else Color(0xF5FFFFFF)
-    val shadow = if (spec.isDark) Color(0x4D020612) else ThemeColorUtils.blend(spec.primary, Color(0xFF334155), 0.6f).copy(alpha = 0.12f)
+    val glassBorder = if (spec.isDark) {
+        spec.outline.copy(alpha = 0.55f)
+    } else {
+        ThemeColorUtils.blend(spec.cardLight, spec.outline, 0.65f)
+    }
+    val glassHighlight = if (spec.isDark) {
+        Color(0x2EC7D9FF)
+    } else {
+        ThemeColorUtils.blend(spec.cardLight, spec.outline, 0.42f)
+    }
+    val shadow = if (spec.isDark) {
+        Color(0x52020612)
+    } else {
+        ThemeColorUtils.blend(spec.primary, Color(0xFF1E3A5F), 0.70f).copy(alpha = 0.08f)
+    }
 
     val financeColors = FinanceColors(
         income = income,

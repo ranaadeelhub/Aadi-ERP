@@ -37,6 +37,11 @@ data class MembershipUiState(
     val authEmail: String = "",
     val authPhotoUrl: String = "",
     val isAdmin: Boolean = false,
+    val adminAccessStatus: AdminAccessStatus = AdminAccessStatus.IDLE,
+    val adminRole: String = "",
+    val adminAccessMessage: String = "",
+    val firebaseProjectId: String = "",
+    val firebaseDatabaseId: String = "",
     val isTrialExpired: Boolean = false,
     val isOnline: Boolean = true,
     val isLoading: Boolean = false,
@@ -54,9 +59,14 @@ data class MembershipUiState(
     // Admin-only datasets (empty when non-admin)
     val allUsers: List<MembershipUser> = emptyList(),
     val allRequests: List<PaymentRequest> = emptyList(),
+    val allMembershipHistory: List<MembershipHistoryEntry> = emptyList(),
     val adminLogs: List<AdminLogEntry> = emptyList(),
     val adminAuditLogs: List<AdminAuditLogEntry> = emptyList(),
     val selectedUserActivity: List<AccountActivityEntry> = emptyList(),
+    val selectedUserHistory: List<MembershipHistoryEntry> = emptyList(),
+    val adminDataLoading: Boolean = false,
+    val adminDataError: String? = null,
+    val adminLastRefreshMillis: Long = 0L,
     val analytics: AdminAnalyticsSummary = AdminAnalyticsSummary(),
     val proofImageBase64: String? = null,
     val isLoadingProof: Boolean = false,
@@ -73,12 +83,21 @@ class MembershipViewModel(
     private var auth: FirebaseAuth? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MembershipUiState(isOnline = checkIsOnline()))
+    private val _uiState = MutableStateFlow(
+        MembershipUiState(
+            isOnline = checkIsOnline(),
+            firebaseProjectId = repository?.projectId.orEmpty(),
+            firebaseDatabaseId = repository?.databaseId.orEmpty().ifBlank {
+                runCatching { appContext.getString(R.string.firestore_database_id) }.getOrDefault("")
+            },
+        )
+    )
     val uiState: StateFlow<MembershipUiState> = _uiState.asStateFlow()
 
     private val userJobs = mutableListOf<Job>()
     private val adminJobs = mutableListOf<Job>()
     private var selectedUserActivityJob: Job? = null
+    private var selectedUserHistoryJob: Job? = null
     private var activeUid: String? = null
     private var authListenerAttached = false
     private var silentSignInAttempted = false
@@ -185,6 +204,9 @@ class MembershipViewModel(
                     authEmail = "",
                     authPhotoUrl = "",
                     isAdmin = false,
+                    adminAccessStatus = AdminAccessStatus.IDLE,
+                    adminRole = "",
+                    adminAccessMessage = "",
                     isTrialExpired = false,
                     isLoading = false,
                     userProfile = null,
@@ -193,9 +215,14 @@ class MembershipViewModel(
                     ownNotifications = emptyList(),
                     allUsers = emptyList(),
                     allRequests = emptyList(),
+                    allMembershipHistory = emptyList(),
                     adminLogs = emptyList(),
                     adminAuditLogs = emptyList(),
                     selectedUserActivity = emptyList(),
+                    selectedUserHistory = emptyList(),
+                    adminDataLoading = false,
+                    adminDataError = null,
+                    adminLastRefreshMillis = 0L,
                     analytics = AdminAnalyticsSummary(),
                     isOnline = checkIsOnline(),
                     shouldShowDailyTrialPopup = false,
@@ -218,6 +245,11 @@ class MembershipViewModel(
                 authEmail = user.email.orEmpty(),
                 authPhotoUrl = user.photoUrl?.toString().orEmpty(),
                 isAdmin = false,
+                adminAccessStatus = AdminAccessStatus.CHECKING,
+                adminRole = "",
+                adminAccessMessage = "Verifying role in admin_roles/${user.uid}…",
+                firebaseProjectId = repo.projectId,
+                firebaseDatabaseId = repo.databaseId.ifBlank { it.firebaseDatabaseId },
                 isOnline = online,
                 isLoading = online,
                 errorMessage = null,
@@ -225,8 +257,8 @@ class MembershipViewModel(
         }
 
         viewModelScope.launch {
-            val adminVerified = repo.checkIsAdmin(user)
-            _uiState.update { it.copy(isAdmin = adminVerified) }
+            val check = repo.verifyAdminRole(user)
+            applyAdminCheckResult(check)
             if (online) {
                 repo.registerOrLoadUser(user).fold(
                     onSuccess = { profile ->
@@ -310,9 +342,45 @@ class MembershipViewModel(
                 _uiState.update { it.copy(isLoading = false) }
             }
             startUserListeners(user.uid)
-            if (adminVerified) {
-                startAdminListeners()
-            }
+        }
+    }
+
+    private fun applyAdminCheckResult(check: AdminAccessCheckResult) {
+        _uiState.update { state ->
+            val locked = state.isSignedIn && !MembershipEntitlements.canCreateNewEntry(
+                entitlement = state.entitlement,
+                isAdmin = check.isAdmin,
+                trialUsed = state.cachedSnapshot.trialUsed,
+                isProfileLoading = state.isLoading && state.userProfile == null,
+            )
+            val showPopup = MembershipEntitlements.shouldShowDailyTrialPopup(
+                isSignedIn = state.isSignedIn,
+                isAdmin = check.isAdmin,
+                entitlement = state.entitlement,
+                lastPopupDay = state.cachedSnapshot.lastTrialPopupDay,
+                todayDayKey = currentDayKey(),
+            )
+            state.copy(
+                isAdmin = check.isAdmin,
+                adminAccessStatus = check.status,
+                adminRole = check.role,
+                adminAccessMessage = check.message,
+                firebaseProjectId = check.projectId.ifBlank { state.firebaseProjectId },
+                firebaseDatabaseId = check.databaseId.ifBlank { state.firebaseDatabaseId },
+                isNewEntryLocked = locked,
+                shouldShowDailyTrialPopup = showPopup,
+                allUsers = if (check.isAdmin) state.allUsers else emptyList(),
+                allRequests = if (check.isAdmin) state.allRequests else emptyList(),
+                allMembershipHistory = if (check.isAdmin) state.allMembershipHistory else emptyList(),
+                adminLogs = if (check.isAdmin) state.adminLogs else emptyList(),
+                adminAuditLogs = if (check.isAdmin) state.adminAuditLogs else emptyList(),
+                adminDataError = if (check.isAdmin) state.adminDataError else null,
+            )
+        }
+        if (check.isAdmin) {
+            startAdminListeners()
+        } else {
+            stopAdminListeners()
         }
     }
 
@@ -382,18 +450,29 @@ class MembershipViewModel(
         }
     }
 
-    private fun startAdminListeners() {
-        val repo = repository ?: return
+    private fun stopAdminListeners() {
         adminJobs.forEach { it.cancel() }
         adminJobs.clear()
+        selectedUserActivityJob?.cancel()
+        selectedUserActivityJob = null
+        selectedUserHistoryJob?.cancel()
+        selectedUserHistoryJob = null
+    }
+
+    private fun startAdminListeners() {
+        val repo = repository ?: return
+        stopAdminListeners()
+        _uiState.update { it.copy(adminDataLoading = true, adminDataError = null) }
 
         adminJobs += viewModelScope.launch {
             repo.observeAllUsers()
-                .catch { handleStreamError("observeAllUsers", it) }
+                .catch { handleStreamError("observeAllUsers", it, isAdminStream = true) }
                 .collect { users ->
                     _uiState.update { state ->
                         state.copy(
                             allUsers = users,
+                            adminDataLoading = false,
+                            adminLastRefreshMillis = System.currentTimeMillis(),
                             analytics = MembershipEntitlements.computeAnalytics(users, state.allRequests),
                         )
                     }
@@ -401,33 +480,47 @@ class MembershipViewModel(
         }
         adminJobs += viewModelScope.launch {
             repo.observeAllRequests()
-                .catch { handleStreamError("observeAllRequests", it) }
+                .catch { handleStreamError("observeAllRequests", it, isAdminStream = true) }
                 .collect { reqs ->
                     _uiState.update { state ->
                         state.copy(
                             allRequests = reqs,
+                            adminDataLoading = false,
+                            adminLastRefreshMillis = System.currentTimeMillis(),
                             analytics = MembershipEntitlements.computeAnalytics(state.allUsers, reqs),
                         )
                     }
                 }
         }
         adminJobs += viewModelScope.launch {
+            repo.observeAllMembershipHistory()
+                .catch { handleStreamError("observeAllMembershipHistory", it, isAdminStream = true) }
+                .collect { history ->
+                    _uiState.update {
+                        it.copy(
+                            allMembershipHistory = history,
+                            adminLastRefreshMillis = System.currentTimeMillis(),
+                        )
+                    }
+                }
+        }
+        adminJobs += viewModelScope.launch {
             repo.observeAdminLogs()
-                .catch { handleStreamError("observeAdminLogs", it) }
+                .catch { handleStreamError("observeAdminLogs", it, isAdminStream = true) }
                 .collect { logs ->
                     _uiState.update { it.copy(adminLogs = logs) }
                 }
         }
         adminJobs += viewModelScope.launch {
             repo.observeAdminAuditLogs()
-                .catch { handleStreamError("observeAdminAuditLogs", it) }
+                .catch { handleStreamError("observeAdminAuditLogs", it, isAdminStream = true) }
                 .collect { logs ->
                     _uiState.update { it.copy(adminAuditLogs = logs) }
                 }
         }
     }
 
-    private fun handleStreamError(label: String, error: Throwable) {
+    private fun handleStreamError(label: String, error: Throwable, isAdminStream: Boolean = false) {
         val fsErr = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
@@ -435,23 +528,86 @@ class MembershipViewModel(
         val root = fsErr ?: error
         Log.w(TAG, "Stream error in $label", root)
         handleFirestoreError(root, OperationType.LIST, label)
-        _uiState.update { it.copy(errorMessage = friendlyMembershipError(root)) }
+        val friendly = friendlyMembershipError(root)
+        _uiState.update { state ->
+            if (isAdminStream) {
+                state.copy(
+                    adminDataLoading = false,
+                    adminDataError = friendly,
+                    errorMessage = friendly,
+                )
+            } else {
+                state.copy(errorMessage = friendly)
+            }
+        }
     }
 
     private fun stopAllListeners() {
         userJobs.forEach { it.cancel() }
         userJobs.clear()
-        adminJobs.forEach { it.cancel() }
-        adminJobs.clear()
-        selectedUserActivityJob?.cancel()
-        selectedUserActivityJob = null
+        stopAdminListeners()
+    }
+
+    fun verifyAdminAccessAndRefresh(showBanner: Boolean = true) {
+        val online = checkIsOnline()
+        _uiState.update { it.copy(isOnline = online, errorMessage = null, adminDataError = null) }
+        if (!ensureCloudInitialized()) {
+            _uiState.update {
+                it.copy(
+                    adminAccessStatus = AdminAccessStatus.CONFIG_ERROR,
+                    adminAccessMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE,
+                    errorMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE,
+                )
+            }
+            return
+        }
+        val repo = repository ?: return
+        val user = auth?.currentUser ?: run {
+            _uiState.update {
+                it.copy(
+                    isAdmin = false,
+                    adminAccessStatus = AdminAccessStatus.IDLE,
+                    adminAccessMessage = "Sign in with Google to verify Admin access.",
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                adminAccessStatus = AdminAccessStatus.CHECKING,
+                adminAccessMessage = "Verifying role in admin_roles/${user.uid}…",
+                adminDataLoading = true,
+                firebaseProjectId = repo.projectId,
+                firebaseDatabaseId = repo.databaseId.ifBlank { it.firebaseDatabaseId },
+            )
+        }
+        viewModelScope.launch {
+            val check = repo.verifyAdminRole(user)
+            applyAdminCheckResult(check)
+            _uiState.update { state ->
+                state.copy(
+                    adminDataLoading = if (check.isAdmin) state.adminDataLoading else false,
+                    bannerMessage = when {
+                        !showBanner -> state.bannerMessage
+                        check.isAdmin -> "Admin access verified (${check.role}). Data refreshed."
+                        else -> null
+                    },
+                )
+            }
+        }
     }
 
     fun refreshConnectionAndSync() {
         val online = checkIsOnline()
         _uiState.update { it.copy(isOnline = online, errorMessage = null) }
         if (!ensureCloudInitialized()) {
-            _uiState.update { it.copy(errorMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE) }
+            _uiState.update {
+                it.copy(
+                    adminAccessStatus = AdminAccessStatus.CONFIG_ERROR,
+                    adminAccessMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE,
+                    errorMessage = lastCloudInitError ?: CLOUD_UNAVAILABLE_MESSAGE,
+                )
+            }
             return
         }
         val repo = repository ?: return
@@ -461,12 +617,32 @@ class MembershipViewModel(
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    adminAccessStatus = AdminAccessStatus.CHECKING,
+                    adminAccessMessage = "Verifying role in admin_roles/${user.uid}…",
+                    firebaseProjectId = repo.projectId,
+                    firebaseDatabaseId = repo.databaseId.ifBlank { it.firebaseDatabaseId },
+                )
+            }
+            val check = repo.verifyAdminRole(user)
+            applyAdminCheckResult(check)
             repo.registerOrLoadUser(user).fold(
                 onSuccess = { profile ->
                     prefsStore.saveFromRemote(profile)
                     repo.syncExpiredStatusIfPast(profile)
-                    _uiState.update { it.copy(userProfile = profile, isLoading = false, bannerMessage = "Membership synced.") }
+                    _uiState.update {
+                        it.copy(
+                            userProfile = profile,
+                            isLoading = false,
+                            bannerMessage = if (check.isAdmin) {
+                                "Membership synced • ${check.role} active."
+                            } else {
+                                "Membership synced."
+                            },
+                        )
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = friendlyMembershipError(err)) }
@@ -908,7 +1084,7 @@ class MembershipViewModel(
         selectedUserActivityJob?.cancel()
         selectedUserActivityJob = viewModelScope.launch {
             repo.observeUserActivity(uid)
-                .catch { handleStreamError("observeUserActivity", it) }
+                .catch { handleStreamError("observeUserActivity", it, isAdminStream = true) }
                 .collect { items ->
                     _uiState.update { it.copy(selectedUserActivity = items) }
                 }
@@ -919,6 +1095,24 @@ class MembershipViewModel(
         selectedUserActivityJob?.cancel()
         selectedUserActivityJob = null
         _uiState.update { it.copy(selectedUserActivity = emptyList()) }
+    }
+
+    fun loadUserHistory(uid: String) {
+        val repo = repository ?: return
+        selectedUserHistoryJob?.cancel()
+        selectedUserHistoryJob = viewModelScope.launch {
+            repo.observeUserHistory(uid)
+                .catch { handleStreamError("observeUserHistory", it, isAdminStream = true) }
+                .collect { items ->
+                    _uiState.update { it.copy(selectedUserHistory = items) }
+                }
+        }
+    }
+
+    fun clearSelectedUserHistory() {
+        selectedUserHistoryJob?.cancel()
+        selectedUserHistoryJob = null
+        _uiState.update { it.copy(selectedUserHistory = emptyList()) }
     }
 
     fun markNotificationRead(notifId: String) {
@@ -1071,7 +1265,7 @@ class MembershipViewModel(
             val repository = try {
                 val databaseId = context.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(firebaseApp, databaseId)
-                MembershipRepository(db = db, auth = firebaseAuth)
+                MembershipRepository(db = db, auth = firebaseAuth, databaseId = databaseId)
             } catch (t: Throwable) {
                 Log.e(TAG, "FirebaseFirestore.getInstance failed", t)
                 return FirebaseInitResult(

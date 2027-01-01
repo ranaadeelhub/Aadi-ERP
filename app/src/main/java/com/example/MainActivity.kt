@@ -615,6 +615,9 @@ private fun MainShell(
                             onSetSuspended = membershipViewModel::adminSetSuspended,
                             onLoadUserActivity = membershipViewModel::loadUserActivity,
                             onClearUserActivity = membershipViewModel::clearSelectedUserActivity,
+                            onLoadUserHistory = membershipViewModel::loadUserHistory,
+                            onClearUserHistory = membershipViewModel::clearSelectedUserHistory,
+                            onRefreshAdmin = { membershipViewModel.verifyAdminAccessAndRefresh(showBanner = true) },
                             onSavePlan = membershipViewModel::savePlan,
                             onSeedPlans = membershipViewModel::seedDefaultPlans,
                             onSavePaymentSettings = membershipViewModel::savePaymentSettings,
@@ -631,6 +634,7 @@ private fun MainShell(
                             onRefreshClick = membershipViewModel::refreshConnectionAndSync,
                             onOpenUpgrade = { showUpgradeScreen = true },
                             onOpenAdminPanel = { showAdminScreen = true },
+                            onVerifyAdmin = { membershipViewModel.verifyAdminAccessAndRefresh(showBanner = true) },
                             onMarkNotificationRead = membershipViewModel::markNotificationRead,
                             onDeleteAccountClick = { membershipViewModel.deleteCloudAccount(context) },
                             onDismissBanner = membershipViewModel::clearBanner,
@@ -862,6 +866,9 @@ private fun MainShell(
                                 googleAccountEmail = membershipState.authEmail.ifBlank { membershipState.cachedSnapshot.email },
                                 onSignOutGoogle = { membershipViewModel.signOut(context) },
                                 isAuthorizedAdmin = membershipState.isAdmin,
+                                adminRole = membershipState.adminRole,
+                                adminAccessStatus = membershipState.adminAccessStatus,
+                                onVerifyAdmin = { membershipViewModel.verifyAdminAccessAndRefresh(showBanner = true) },
                                 pendingAdminRequests = membershipState.analytics.pendingRequests,
                                 onOpenMembership = { showMembershipScreen = true },
                                 onOpenAdminPanel = { showAdminScreen = true },
@@ -1105,15 +1112,15 @@ private fun FrostedBottomNavBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(18.dp, navShape, ambientColor = fin.softShadow, spotColor = fin.softShadow, clip = false),
+                .shadow(14.dp, navShape, ambientColor = fin.softShadow, spotColor = fin.softShadow, clip = false),
             shape = navShape,
-            color = fin.navSurface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, fin.glassHighlight)
+            color = if (fin.isDark) fin.navSurface.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.97f),
+            border = BorderStroke(1.dp, fin.glassBorder)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
@@ -1147,10 +1154,10 @@ private fun FrostedBottomNavBar(
                 .offset(y = (-14).dp)
                 .size(58.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 12.dp,
                     shape = CircleShape,
-                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
+                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
                 )
                 .clip(CircleShape)
                 .background(
@@ -1180,6 +1187,7 @@ private fun FrostedNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val fin = LocalFinanceColors.current
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
     val tint = if (selected) activeColor else inactiveColor
@@ -1187,24 +1195,32 @@ private fun FrostedNavItem(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
             )
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
             .testTag("nav_${dest.tab.name}"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-            contentDescription = dest.label,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (selected) fin.softBlue else Color.Transparent)
+                .padding(horizontal = 16.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                contentDescription = dest.label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = dest.label,
             style = MaterialTheme.typography.labelSmall,

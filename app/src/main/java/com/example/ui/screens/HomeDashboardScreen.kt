@@ -586,11 +586,11 @@ fun HomeDashboardScreen(
 
             // B. Total Balance Blue Gradient Hero Card (blue gradient + frosted glass sheen, eye toggle, bold balance, glass wallet icon, % pill + white sparkline)
             item {
-                val heroShape = RoundedCornerShape(26.dp)
+                val heroShape = RoundedCornerShape(28.dp)
                 val borderBrush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.50f),
-                        Color.White.copy(alpha = 0.14f)
+                        Color.White.copy(alpha = 0.36f),
+                        Color.White.copy(alpha = 0.08f)
                     )
                 )
                 val cardBrush = Brush.linearGradient(
@@ -605,40 +605,41 @@ fun HomeDashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .shadow(
-                            elevation = 16.dp,
+                            elevation = 14.dp,
                             shape = heroShape,
-                            ambientColor = finColors.heroEnd.copy(alpha = 0.35f),
-                            spotColor = finColors.heroStart.copy(alpha = 0.35f),
+                            ambientColor = finColors.heroEnd.copy(alpha = 0.32f),
+                            spotColor = finColors.heroStart.copy(alpha = 0.32f),
                             clip = false
                         )
                         .clip(heroShape),
                     shape = heroShape,
                     color = Color.Transparent,
-                    border = BorderStroke(1.2.dp, borderBrush)
+                    border = BorderStroke(1.dp, borderBrush)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(cardBrush)
                     ) {
-                        // Subtle top-right frosted light sheen inside the blue gradient card
+                        // Subtle geometric rings for modern fintech depth (lightweight, zero blur)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .offset(x = 36.dp, y = (-36).dp)
-                                .size(170.dp)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.22f),
-                                            Color.Transparent
-                                        )
-                                    ),
-                                    CircleShape
-                                )
+                                .offset(x = 46.dp, y = (-52).dp)
+                                .size(190.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 64.dp, y = 78.dp)
+                                .size(180.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.06f))
                         )
 
-                        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(22.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

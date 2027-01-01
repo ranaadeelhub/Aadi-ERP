@@ -55,9 +55,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.membership.AdminAccessStatus
 import com.example.membership.MembershipStatus
 import com.example.membership.MembershipUiState
 import com.example.membership.PaymentRequestStatus
+import com.example.ui.components.BatvioActionButton
+import com.example.ui.components.BatvioIconBadge
+import com.example.ui.components.BatvioOutlinedActionButton
+import com.example.ui.components.BatvioStatusBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.indexedStableKey
@@ -70,6 +75,7 @@ fun MyMembershipScreen(
     onRefreshClick: () -> Unit,
     onOpenUpgrade: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onVerifyAdmin: () -> Unit = onRefreshClick,
     onMarkNotificationRead: (String) -> Unit = {},
     onDeleteAccountClick: () -> Unit = {},
     onDismissBanner: () -> Unit,
@@ -345,6 +351,47 @@ fun MyMembershipScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
+                            if (state.authUid.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = fin.glassSurfaceSecondary,
+                                    border = BorderStroke(1.dp, fin.glassBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "FIREBASE AUTH UID",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = state.authUid,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.testTag("membership_auth_uid_text"),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { copyTextToClipboard(context, "Firebase Auth UID", state.authUid) },
+                                            modifier = Modifier.testTag("copy_auth_uid_button"),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.ContentCopy,
+                                                contentDescription = "Copy Firebase Auth UID",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             InfoRow("Subscription Status", state.subscriptionSummary.displayLabel)
                             InfoRow("Current Plan", planName)
                             if (state.subscriptionSummary.billingCycle != "NONE") {
@@ -445,9 +492,9 @@ fun MyMembershipScreen(
                     }
                 }
 
-                // Admin Panel entry shown ONLY to verified Admin account
-                if (state.isAdmin) {
-                    item {
+                // Transparent role-based Admin Panel entry & status feedback
+                when {
+                    state.isAdmin -> item {
                         GlassCard(
                             cornerRadius = 22.dp,
                             onClick = onOpenAdminPanel,
@@ -468,11 +515,28 @@ fun MyMembershipScreen(
                                     Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = Color.White)
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "BATVIO Admin Panel",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "BATVIO Admin Panel",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = fin.incomeContainer,
+                                        ) {
+                                            Text(
+                                                text = state.adminRole.ifBlank { "ADMIN" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = fin.income,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = "${state.analytics.totalUsers} users • ${state.analytics.pendingRequests} pending payment(s)",
                                         style = MaterialTheme.typography.bodySmall,
@@ -480,6 +544,69 @@ fun MyMembershipScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    state.adminAccessStatus == AdminAccessStatus.CHECKING -> item {
+                        GlassCard(cornerRadius = 20.dp, secondary = true) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Verifying Admin Access…", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "Checking role in ${state.firebaseDatabaseId.ifBlank { "Firestore" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    state.adminAccessStatus in setOf(
+                        AdminAccessStatus.NETWORK_ERROR,
+                        AdminAccessStatus.PERMISSION_DENIED,
+                        AdminAccessStatus.INACTIVE,
+                        AdminAccessStatus.INVALID_ROLE,
+                        AdminAccessStatus.CONFIG_ERROR,
+                    ) -> item {
+                        val isNetErr = state.adminAccessStatus == AdminAccessStatus.NETWORK_ERROR
+                        val tint = if (isNetErr) fin.warning else fin.expense
+                        val bg = if (isNetErr) fin.warningContainer else fin.expenseContainer
+                        BatvioStatusBanner(
+                            title = "Admin Check: ${state.adminAccessStatus.label}",
+                            message = buildString {
+                                append(state.adminAccessMessage.ifBlank { "Unable to verify Admin role." })
+                                if (state.firebaseDatabaseId.isNotBlank()) {
+                                    append("\nDB: ${state.firebaseDatabaseId}")
+                                }
+                            },
+                            icon = if (isNetErr) Icons.Filled.CloudOff else Icons.Filled.AdminPanelSettings,
+                            tint = tint,
+                            containerColor = bg,
+                            actionLabel = "Retry Verify",
+                            onAction = onVerifyAdmin,
+                        )
+                    }
+
+                    else -> item {
+                        TextButton(
+                            onClick = onVerifyAdmin,
+                            modifier = Modifier.testTag("verify_admin_access_button"),
+                        ) {
+                            Icon(
+                                Icons.Filled.AdminPanelSettings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Check Admin Role Access",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                 }

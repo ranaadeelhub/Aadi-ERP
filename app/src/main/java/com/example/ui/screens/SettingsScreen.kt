@@ -89,6 +89,7 @@ import com.example.BuildConfig
 import com.example.diagnostics.BatvioCrashLogger
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.membership.AdminAccessStatus
 import com.example.membership.MembershipStatus
 import com.example.membership.ui.MembershipStatusBadge
 import com.example.notifications.LocalNotificationHelper
@@ -138,6 +139,9 @@ fun SettingsScreen(
     googleAccountEmail: String = "",
     onSignOutGoogle: (() -> Unit)? = null,
     isAuthorizedAdmin: Boolean = false,
+    adminRole: String = "",
+    adminAccessStatus: AdminAccessStatus = AdminAccessStatus.IDLE,
+    onVerifyAdmin: () -> Unit = {},
     pendingAdminRequests: Int = 0,
     onOpenMembership: () -> Unit = {},
     onOpenAdminPanel: () -> Unit = {},
@@ -382,7 +386,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Admin Panel Entry Card (visible ONLY when verified Admin account is signed in)
+            // Transparent Admin Panel Entry Card
             if (isAuthorizedAdmin) {
                 item {
                     GlassCard(
@@ -398,8 +402,8 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(fin.income.copy(alpha = 0.16f)),
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(fin.incomeContainer),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -410,11 +414,28 @@ fun SettingsScreen(
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Admin Panel",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Admin Panel",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = fin.incomeContainer,
+                                    ) {
+                                        Text(
+                                            text = adminRole.ifBlank { "ADMIN" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = fin.income,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = if (pendingAdminRequests > 0) "$pendingAdminRequests pending payment request(s)" else "Manage users, plans & payments",
                                     style = MaterialTheme.typography.bodySmall,
@@ -426,6 +447,77 @@ fun SettingsScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            } else if (isGoogleSignedIn && adminAccessStatus == AdminAccessStatus.CHECKING) {
+                item {
+                    GlassCard(cornerRadius = 20.dp, secondary = true) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = "Verifying Admin role access…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else if (isGoogleSignedIn && adminAccessStatus in setOf(
+                    AdminAccessStatus.NETWORK_ERROR,
+                    AdminAccessStatus.PERMISSION_DENIED,
+                    AdminAccessStatus.INACTIVE,
+                    AdminAccessStatus.INVALID_ROLE,
+                    AdminAccessStatus.CONFIG_ERROR,
+                )
+            ) {
+                item {
+                    GlassCard(
+                        cornerRadius = 20.dp,
+                        onClick = onOpenAdminPanel,
+                        modifier = Modifier.testTag("settings_admin_error_card"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(fin.warningContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = "Admin status",
+                                    tint = fin.warning,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Admin Check: ${adminAccessStatus.label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Tap for diagnostics or retry verification",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = onVerifyAdmin) {
+                                Text("Retry")
+                            }
                         }
                     }
                 }

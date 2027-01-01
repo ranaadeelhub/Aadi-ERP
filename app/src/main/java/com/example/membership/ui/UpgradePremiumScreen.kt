@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import com.example.membership.MembershipPlan
 import com.example.membership.MembershipUiState
 import com.example.membership.PaymentMethod
 import com.example.membership.normalizeTransactionRef
+import com.example.ui.components.BatvioStatusBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.indexedStableKey
@@ -130,21 +132,13 @@ fun UpgradePremiumScreen(
 
             if (state.isTrialExpired) {
                 item(key = "trial_expired_banner") {
-                    GlassCard(cornerRadius = 18.dp, secondary = true) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Your 14-Day Free Trial Has Ended",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = fin.expense,
-                            )
-                            Text(
-                                text = "Choose a plan below to continue using Premium features. All your existing local finance records remain completely safe.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    BatvioStatusBanner(
+                        title = "Your 14-Day Free Trial Has Ended",
+                        message = "Choose a plan below to continue using Premium features. All your existing local finance records remain completely safe.",
+                        icon = Icons.Filled.ErrorOutline,
+                        tint = fin.expense,
+                        containerColor = fin.expenseContainer,
+                    )
                 }
             }
 
@@ -338,10 +332,22 @@ fun UpgradePremiumScreen(
                             }
 
                             if (localError != null) {
-                                Text(localError!!, style = MaterialTheme.typography.bodySmall, color = fin.expense)
+                                BatvioStatusBanner(
+                                    title = "Input Issue",
+                                    message = localError!!,
+                                    icon = Icons.Filled.ErrorOutline,
+                                    tint = fin.expense,
+                                    containerColor = fin.expenseContainer,
+                                )
                             }
                             if (state.errorMessage != null) {
-                                Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = fin.expense)
+                                BatvioStatusBanner(
+                                    title = "Request Failed",
+                                    message = state.errorMessage,
+                                    icon = Icons.Filled.ErrorOutline,
+                                    tint = fin.expense,
+                                    containerColor = fin.expenseContainer,
+                                )
                             }
 
                             Text(

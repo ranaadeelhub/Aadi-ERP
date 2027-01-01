@@ -269,17 +269,32 @@ fun BusinessDashboardScreen(
 
             // Hero Blue Gradient Card — Available Cash & Live Account Balances
             item {
-                val heroShape = RoundedCornerShape(26.dp)
+                val heroShape = RoundedCornerShape(28.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(16.dp, heroShape, ambientColor = fin.deepBlue.copy(alpha = 0.28f), spotColor = fin.deepBlue.copy(alpha = 0.28f))
+                        .shadow(18.dp, heroShape, ambientColor = fin.deepBlue.copy(alpha = 0.24f), spotColor = fin.deepBlue.copy(alpha = 0.24f))
                         .clip(heroShape)
                         .background(Brush.linearGradient(listOf(fin.heroStart, fin.heroEnd)))
-                        .padding(20.dp)
                         .testTag("business_hero_card")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Subtle geometric rings for refined visual depth without heavy blur
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(160.dp)
+                            .background(Color.White.copy(alpha = 0.08f), CircleShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .size(120.dp)
+                            .background(Color.White.copy(alpha = 0.05f), CircleShape)
+                    )
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -289,14 +304,15 @@ fun BusinessDashboardScreen(
                                 Text(
                                     text = if (isUrdu) "دستیاب کاروباری رقم" else "Available Business Balance",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    color = Color.White.copy(alpha = 0.88f)
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = MoneyFormat.format(d.totalLiquidBalanceMinor, currency),
                                     style = MaterialTheme.typography.displaySmall.copy(
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
                                     ),
                                     color = Color.White,
                                     maxLines = 1,
@@ -304,7 +320,7 @@ fun BusinessDashboardScreen(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = Color.White.copy(alpha = 0.16f)
                             ) {
                                 Column(
@@ -318,7 +334,11 @@ fun BusinessDashboardScreen(
                                     )
                                     Text(
                                         text = "+${MoneyFormat.minorToEditString(d.totalCashInAllTimeMinor)} / -${MoneyFormat.minorToEditString(d.totalCashOutAllTimeMinor)}",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = Color.White
                                     )
                                 }

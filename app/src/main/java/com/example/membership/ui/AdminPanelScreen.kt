@@ -24,10 +24,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,13 +55,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.membership.AccountActivityEntry
+import com.example.membership.AdminAccessStatus
 import com.example.membership.AppSettingsConfig
+import com.example.membership.MembershipHistoryEntry
 import com.example.membership.MembershipPlan
 import com.example.membership.MembershipStatus
 import com.example.membership.MembershipUiState
@@ -61,7 +74,12 @@ import com.example.membership.PaymentRequest
 import com.example.membership.PaymentRequestStatus
 import com.example.membership.PaymentSettings
 import com.example.membership.SubscriptionSource
+import com.example.ui.components.BatvioActionButton
+import com.example.ui.components.BatvioIconBadge
+import com.example.ui.components.BatvioOutlinedActionButton
+import com.example.ui.components.BatvioStatusBanner
 import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassPillChip
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.indexedStableKey
 import kotlin.math.ceil
@@ -73,6 +91,7 @@ enum class AdminSection(val label: String) {
     FREE_USERS("Free"),
     PREMIUM_USERS("Premium"),
     PAYMENT_REQUESTS("Requests"),
+    HISTORY("History"),
     EXPIRED("Expired"),
     SUSPENDED("Suspended"),
     PLANS("Plans"),
@@ -102,6 +121,9 @@ fun AdminPanelScreen(
     onSetSuspended: (MembershipUser, Boolean, String) -> Unit,
     onLoadUserActivity: (String) -> Unit = {},
     onClearUserActivity: () -> Unit = {},
+    onLoadUserHistory: (String) -> Unit = {},
+    onClearUserHistory: () -> Unit = {},
+    onRefreshAdmin: () -> Unit = {},
     onSavePlan: (MembershipPlan) -> Unit,
     onSeedPlans: () -> Unit,
     onSavePaymentSettings: (PaymentSettings) -> Unit,
@@ -110,36 +132,187 @@ fun AdminPanelScreen(
     onDismissError: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val fin = LocalFinanceColors.current
+
     // Defense-in-depth UI gate (Firestore security rules enforce strict role-based authorization server-side)
     if (!state.isAdmin) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            GlassCard(cornerRadius = 22.dp) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Admin Access Required", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        val status = state.adminAccessStatus
+        val isChecking = status == AdminAccessStatus.CHECKING
+        val isNetworkError = status == AdminAccessStatus.NETWORK_ERROR
+        val title = when (status) {
+            AdminAccessStatus.CHECKING -> "Verifying Admin Access…"
+            AdminAccessStatus.NETWORK_ERROR -> "Connection Error"
+            AdminAccessStatus.PERMISSION_DENIED -> "Permission Denied"
+            AdminAccessStatus.INACTIVE -> "Admin Role Inactive"
+            AdminAccessStatus.INVALID_ROLE -> "Unsupported Admin Role"
+            AdminAccessStatus.CONFIG_ERROR -> "Configuration Error"
+            else -> "Admin Access Required"
+        }
+        val subtitle = state.adminAccessMessage.ifBlank {
+            "Only accounts with an active OWNER or ADMIN document in Firestore /admin_roles may access the Admin Dashboard."
+        }
+        val accent = when {
+            isChecking -> MaterialTheme.colorScheme.primary
+            isNetworkError -> fin.warning
+            else -> fin.expense
+        }
+        val accentBg = when {
+            isChecking -> fin.softBlue
+            isNetworkError -> fin.warningContainer
+            else -> fin.expenseContainer
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlassCard(cornerRadius = 26.dp, modifier = Modifier.widthIn(max = 520.dp), contentPadding = 24.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(modifier = Modifier.size(44.dp), strokeWidth = 3.dp)
+                    } else {
+                        BatvioIconBadge(
+                            icon = if (isNetworkError) Icons.Filled.CloudOff else Icons.Filled.Lock,
+                            tint = accent,
+                            containerColor = accentBg,
+                            size = 58.dp,
+                            iconSize = 26.dp,
+                            cornerRadius = 20.dp,
+                        )
+                    }
                     Text(
-                        "Only authorized accounts with an active role in Firestore /admin_roles may access the Admin Dashboard.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
                     )
-                    Button(onClick = onBack, modifier = Modifier.testTag("admin_gate_back_button")) { Text("Back") }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (state.authUid.isNotBlank() || state.firebaseDatabaseId.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = fin.glassSurfaceSecondary,
+                            border = BorderStroke(1.dp, fin.glassBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Diagnostics",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (state.authUid.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "UID: ${state.authUid}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = { copyTextToClipboard(context, "Firebase UID", state.authUid) },
+                                            modifier = Modifier.testTag("admin_gate_copy_uid_button"),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.ContentCopy,
+                                                contentDescription = "Copy Firebase UID",
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.firebaseProjectId.isNotBlank()) {
+                                    Text(
+                                        text = "Project: ${state.firebaseProjectId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                                if (state.firebaseDatabaseId.isNotBlank()) {
+                                    Text(
+                                        text = "Database: ${state.firebaseDatabaseId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                                Text(
+                                    text = "Expected doc: admin_roles/${state.authUid.ifBlank { "{uid}" }} (role: \"OWNER\", active: true)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BatvioOutlinedActionButton(
+                            text = "Back",
+                            onClick = onBack,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_gate_back_button"),
+                        )
+                        BatvioActionButton(
+                            text = "Retry Verify",
+                            processingText = "Checking…",
+                            actionState = if (isChecking) com.example.ui.components.BatvioActionState.PROCESSING else com.example.ui.components.BatvioActionState.IDLE,
+                            enabled = !isChecking,
+                            leadingIcon = Icons.Filled.Refresh,
+                            onClick = onRefreshAdmin,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_gate_retry_button"),
+                        )
+                    }
                 }
             }
         }
         return
     }
 
-    val fin = LocalFinanceColors.current
     var activeSection by remember { mutableStateOf(AdminSection.DASHBOARD) }
     var searchQuery by remember { mutableStateOf("") }
+    var requestSearchQuery by remember { mutableStateOf("") }
+    var historySearchQuery by remember { mutableStateOf("") }
     var requestFilter by remember { mutableStateOf<PaymentRequestStatus?>(PaymentRequestStatus.PENDING) }
-    var selectedUser by remember { mutableStateOf<MembershipUser?>(null) }
+    var selectedUserId by remember { mutableStateOf<String?>(null) }
     var showProofDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedUser?.uid) {
-        val uid = selectedUser?.uid
-        if (uid != null && uid.isNotBlank()) {
+    // Always resolve the live user record from state.allUsers so updates show immediately
+    val selectedUser = remember(selectedUserId, state.allUsers) {
+        selectedUserId?.let { uid -> state.allUsers.firstOrNull { it.uid == uid } }
+    }
+
+    LaunchedEffect(selectedUserId) {
+        val uid = selectedUserId
+        if (!uid.isNullOrBlank()) {
             onLoadUserActivity(uid)
+            onLoadUserHistory(uid)
         } else {
             onClearUserActivity()
+            onClearUserHistory()
         }
     }
 
@@ -178,8 +351,16 @@ fun AdminPanelScreen(
         }
     }
 
-    val filteredRequests = remember(state.allRequests, requestFilter) {
-        if (requestFilter == null) state.allRequests else state.allRequests.filter { it.statusEnum == requestFilter }
+    val filteredRequests = remember(state.allRequests, requestFilter, requestSearchQuery) {
+        val byStatus = if (requestFilter == null) state.allRequests else state.allRequests.filter { it.statusEnum == requestFilter }
+        val q = requestSearchQuery.trim().lowercase()
+        if (q.isBlank()) byStatus else byStatus.filter {
+            it.batvioUserId.lowercase().contains(q) ||
+                it.transactionRef.lowercase().contains(q) ||
+                it.userEmail.lowercase().contains(q) ||
+                it.userName.lowercase().contains(q) ||
+                it.planName.lowercase().contains(q)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -193,56 +374,94 @@ fun AdminPanelScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("admin_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("admin_back_button")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Admin Console", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = fin.incomeContainer,
+                                ) {
+                                    Text(
+                                        text = state.adminRole.ifBlank { "ADMIN" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = fin.income,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = state.authEmail.ifBlank { state.authUid.take(12) } +
+                                    if (state.adminLastRefreshMillis > 0L) {
+                                        " • Synced ${formatMembershipDate(state.adminLastRefreshMillis)}"
+                                    } else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    Column {
-                        Text("BATVIO Admin Dashboard", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "${state.authEmail} • Role-Verified Owner/Admin",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = fin.income,
-                        )
+                    IconButton(
+                        onClick = onRefreshAdmin,
+                        modifier = Modifier.testTag("admin_refresh_button"),
+                    ) {
+                        if (state.adminDataLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh Admin Data")
+                        }
                     }
                 }
             }
 
             if (state.bannerMessage != null) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = fin.income.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, fin.income.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(state.bannerMessage, style = MaterialTheme.typography.bodySmall, color = fin.income, modifier = Modifier.weight(1f))
-                            TextButton(onClick = onDismissBanner) { Text("OK") }
-                        }
-                    }
+                    BatvioStatusBanner(
+                        title = "Updated",
+                        message = state.bannerMessage,
+                        icon = Icons.Filled.CheckCircle,
+                        tint = fin.income,
+                        containerColor = fin.incomeContainer,
+                        actionLabel = "OK",
+                        onAction = onDismissBanner,
+                    )
                 }
             }
 
-            if (state.errorMessage != null) {
+            if (state.adminDataError != null) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = fin.expense.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, fin.expense.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = fin.expense, modifier = Modifier.weight(1f))
-                            TextButton(onClick = onDismissError) { Text("Dismiss") }
-                        }
-                    }
+                    BatvioStatusBanner(
+                        title = "Admin Sync Error",
+                        message = state.adminDataError,
+                        icon = Icons.Filled.ErrorOutline,
+                        tint = fin.expense,
+                        containerColor = fin.expenseContainer,
+                        actionLabel = "Retry",
+                        onAction = onRefreshAdmin,
+                    )
+                }
+            } else if (state.errorMessage != null) {
+                item {
+                    BatvioStatusBanner(
+                        title = "Notice",
+                        message = state.errorMessage,
+                        icon = Icons.Filled.ErrorOutline,
+                        tint = fin.expense,
+                        containerColor = fin.expenseContainer,
+                        actionLabel = "Dismiss",
+                        onAction = onDismissError,
+                    )
                 }
             }
 
@@ -252,10 +471,10 @@ fun AdminPanelScreen(
                         val badge = if (section == AdminSection.PAYMENT_REQUESTS && state.analytics.pendingRequests > 0) {
                             " (${state.analytics.pendingRequests})"
                         } else ""
-                        FilterChip(
+                        GlassPillChip(
+                            label = "${section.label}$badge",
                             selected = activeSection == section,
                             onClick = { activeSection = section },
-                            label = { Text("${section.label}$badge") },
                             modifier = Modifier.testTag("admin_tab_${section.name}"),
                         )
                     }
@@ -296,7 +515,7 @@ fun AdminPanelScreen(
                             val trialDaysLeft = remainingDaysFromMillis(user.trialExpiryAt?.toDate()?.time ?: 0L, now)
                             GlassCard(
                                 cornerRadius = 18.dp,
-                                onClick = { selectedUser = user },
+                                onClick = { selectedUserId = user.uid },
                                 modifier = Modifier.testTag("admin_user_card_${user.batvioUserId}"),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -342,6 +561,18 @@ fun AdminPanelScreen(
                 }
 
                 AdminSection.PAYMENT_REQUESTS -> {
+                    item {
+                        OutlinedTextField(
+                            value = requestSearchQuery,
+                            onValueChange = { requestSearchQuery = it },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            placeholder = { Text("Search by BAT-ID, reference, email, or name") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_request_search_input"),
+                        )
+                    }
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
@@ -390,12 +621,33 @@ fun AdminPanelScreen(
                                     showProofDialog = true
                                 },
                                 onViewUser = {
-                                    selectedUser = state.allUsers.firstOrNull { it.uid == req.uid }
+                                    selectedUserId = req.uid
                                 },
                                 onApprove = { onApproveRequest(req) },
                                 onReject = { reason -> onRejectRequest(req, reason) },
                             )
                         }
+                    }
+                }
+
+                AdminSection.HISTORY -> {
+                    item {
+                        OutlinedTextField(
+                            value = historySearchQuery,
+                            onValueChange = { historySearchQuery = it },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            placeholder = { Text("Filter history by BAT-ID, action, plan, or email") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_history_search_input"),
+                        )
+                    }
+                    item {
+                        AdminHistorySection(
+                            history = state.allMembershipHistory,
+                            query = historySearchQuery,
+                        )
                     }
                 }
 
@@ -451,28 +703,29 @@ fun AdminPanelScreen(
             user = user,
             userRequests = userRequests,
             userActivity = state.selectedUserActivity,
+            userHistory = state.selectedUserHistory,
             isBusy = state.isBusy,
             onGrantPremium = { planName, planId, days, lifetime, reason, source ->
                 onGrantPremium(user, planName, planId, days, lifetime, reason, source)
-                selectedUser = null
+                selectedUserId = null
             },
             onGrantComplimentary = { days, lifetime, reason ->
                 onGrantComplimentary(user, days, lifetime, reason)
-                selectedUser = null
+                selectedUserId = null
             },
             onSetExpiryDate = { expiryMillis, reason ->
                 onSetExpiryDate(user, expiryMillis, reason)
-                selectedUser = null
+                selectedUserId = null
             },
             onSetFree = { reason ->
                 onSetFree(user, reason)
-                selectedUser = null
+                selectedUserId = null
             },
             onToggleSuspend = { suspend, reason ->
                 onSetSuspended(user, suspend, reason)
-                selectedUser = null
+                selectedUserId = null
             },
-            onDismiss = { selectedUser = null },
+            onDismiss = { selectedUserId = null },
         )
     }
 }
@@ -488,6 +741,7 @@ private fun AdminUserDetailDialog(
     user: MembershipUser,
     userRequests: List<PaymentRequest>,
     userActivity: List<AccountActivityEntry>,
+    userHistory: List<MembershipHistoryEntry>,
     isBusy: Boolean,
     onGrantPremium: (String, String, Long, Boolean, String, SubscriptionSource) -> Unit,
     onGrantComplimentary: (Long, Boolean, String) -> Unit,
@@ -686,6 +940,24 @@ private fun AdminUserDetailDialog(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = fin.expense),
                         modifier = Modifier.weight(1f),
                     ) { Text(if (user.suspended) "Reactivate" else "Suspend") }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text("Membership History", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                if (userHistory.isEmpty()) {
+                    Text(
+                        "No membership history entries yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    userHistory.take(8).forEach { entry ->
+                        Text(
+                            text = "• ${entry.action.replace('_', ' ')} (${entry.previousStatus} → ${entry.newStatus}) — ${formatMembershipDate(entry.createdAt?.toDate()?.time ?: 0L)}" +
+                                if (entry.note.isNotBlank()) " • ${entry.note}" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))

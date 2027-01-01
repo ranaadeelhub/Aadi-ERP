@@ -701,12 +701,13 @@ class BusinessModuleRobolectricTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("business_ops_tab_PURCHASES").performClick()
-        composeRule.onNodeWithTag("business_ops_tab_EXPENSES").performClick()
+        composeRule.onNodeWithTag("business_ops_tab_PURCHASES").performScrollTo().performClick()
+        composeRule.onNodeWithTag("business_ops_tab_EXPENSES").performScrollTo().performClick()
         composeRule.onNodeWithTag("expenses_total_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("business_ops_tab_LEDGER").performClick()
-        composeRule.onNodeWithTag("business_ops_tab_AUDIT").performClick()
-        composeRule.onNodeWithText("No audit events yet").assertIsDisplayed()
+        composeRule.onNodeWithTag("business_ops_tab_LEDGER").performScrollTo().performClick()
+        composeRule.onNodeWithTag("business_ops_tab_AUDIT").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No audit events yet").performScrollTo().assertIsDisplayed()
     }
 
     @Test

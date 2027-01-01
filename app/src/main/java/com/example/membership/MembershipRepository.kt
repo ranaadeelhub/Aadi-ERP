@@ -10,7 +10,9 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -21,35 +23,154 @@ import java.util.Date
 class MembershipRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
+    val databaseId: String = "",
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        databaseId = context.applicationContext.getString(R.string.firestore_database_id),
     )
+
+    val projectId: String
+        get() = runCatching { db.app.options.projectId.orEmpty() }.getOrDefault("")
 
     private fun requireUser(): FirebaseUser =
         auth.currentUser ?: error("Please sign in with Google first.")
 
     /**
-     * Strict role-based admin verification.
+     * Strict role-based admin verification with full diagnostics.
+     * Queries SERVER first so freshly created admin_roles/{uid} docs are never masked by stale cache.
      * NEVER grants admin access purely from email address or Google registration.
      */
-    suspend fun checkIsAdmin(user: FirebaseUser?): Boolean {
-        if (user == null) return false
+    suspend fun verifyAdminRole(user: FirebaseUser?): AdminAccessCheckResult {
+        val dbId = databaseId.ifBlank { "(default)" }
+        val projId = projectId
+        if (user == null) {
+            return AdminAccessCheckResult(
+                isAdmin = false,
+                status = AdminAccessStatus.IDLE,
+                message = "Sign in with Google to verify Admin access.",
+                projectId = projId,
+                databaseId = dbId,
+            )
+        }
+        val uid = user.uid
         return try {
-            val roleDoc = db.collection("admin_roles").document(user.uid).get().await()
+            val roleDoc = try {
+                db.collection("admin_roles").document(uid).get(Source.SERVER).await()
+            } catch (serverErr: FirebaseFirestoreException) {
+                if (serverErr.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    val cached = runCatching {
+                        db.collection("admin_roles").document(uid).get(Source.CACHE).await()
+                    }.getOrNull()
+                    if (cached != null && cached.exists()) {
+                        cached
+                    } else {
+                        throw serverErr
+                    }
+                } else {
+                    throw serverErr
+                }
+            }
+
             if (roleDoc.exists()) {
                 val active = roleDoc.getBoolean("active") == true
-                val role = roleDoc.getString("role").orEmpty().uppercase()
-                if (active && role in setOf("OWNER", "ADMIN")) return true
+                val role = roleDoc.getString("role")?.trim()?.uppercase().orEmpty()
+                return when {
+                    !active -> AdminAccessCheckResult(
+                        isAdmin = false,
+                        role = role,
+                        status = AdminAccessStatus.INACTIVE,
+                        message = "admin_roles/$uid exists, but active is not true.",
+                        checkedUid = uid,
+                        projectId = projId,
+                        databaseId = dbId,
+                    )
+                    role !in setOf("OWNER", "ADMIN") -> AdminAccessCheckResult(
+                        isAdmin = false,
+                        role = role,
+                        status = AdminAccessStatus.INVALID_ROLE,
+                        message = "admin_roles/$uid has unsupported role '${role.ifBlank { "(empty)" }}'. Expected OWNER or ADMIN.",
+                        checkedUid = uid,
+                        projectId = projId,
+                        databaseId = dbId,
+                    )
+                    else -> AdminAccessCheckResult(
+                        isAdmin = true,
+                        role = role,
+                        status = AdminAccessStatus.AUTHORIZED,
+                        message = "Verified $role access.",
+                        checkedUid = uid,
+                        projectId = projId,
+                        databaseId = dbId,
+                    )
+                }
             }
-            val legacyDoc = db.collection("admins").document(user.uid).get().await()
-            legacyDoc.exists()
-        } catch (_: Exception) {
-            false
+
+            // Legacy admins/{uid} fallback only if admin_roles/{uid} does not exist
+            val legacyDoc = runCatching {
+                db.collection("admins").document(uid).get(Source.SERVER).await()
+            }.getOrElse { err ->
+                val fsErr = err as? FirebaseFirestoreException
+                if (fsErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    runCatching { db.collection("admins").document(uid).get(Source.CACHE).await() }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            if (legacyDoc != null && legacyDoc.exists()) {
+                AdminAccessCheckResult(
+                    isAdmin = true,
+                    role = "ADMIN",
+                    status = AdminAccessStatus.AUTHORIZED,
+                    message = "Verified legacy ADMIN access.",
+                    checkedUid = uid,
+                    projectId = projId,
+                    databaseId = dbId,
+                )
+            } else {
+                AdminAccessCheckResult(
+                    isAdmin = false,
+                    status = AdminAccessStatus.NOT_FOUND,
+                    message = "No admin_roles/$uid document found in database '$dbId'.",
+                    checkedUid = uid,
+                    projectId = projId,
+                    databaseId = dbId,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            val status = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED -> AdminAccessStatus.PERMISSION_DENIED
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> AdminAccessStatus.NETWORK_ERROR
+                FirebaseFirestoreException.Code.NOT_FOUND,
+                FirebaseFirestoreException.Code.FAILED_PRECONDITION -> AdminAccessStatus.CONFIG_ERROR
+                else -> AdminAccessStatus.CONFIG_ERROR
+            }
+            AdminAccessCheckResult(
+                isAdmin = false,
+                status = status,
+                message = "${e.code.name}: ${e.localizedMessage ?: "Unable to verify admin role."}",
+                checkedUid = uid,
+                projectId = projId,
+                databaseId = dbId,
+            )
+        } catch (e: Exception) {
+            AdminAccessCheckResult(
+                isAdmin = false,
+                status = AdminAccessStatus.CONFIG_ERROR,
+                message = e.localizedMessage ?: e.javaClass.simpleName,
+                checkedUid = uid,
+                projectId = projId,
+                databaseId = dbId,
+            )
         }
     }
+
+    suspend fun checkIsAdmin(user: FirebaseUser?): Boolean = verifyAdminRole(user).isAdmin
 
     /**
      * Atomically loads existing user profile (preserving BATVIO User ID across reinstalls/devices)
@@ -273,6 +394,25 @@ class MembershipRepository(
             .snapshots()
             .map { qs ->
                 qs.toObjects(AdminAuditLogEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    fun observeAllMembershipHistory(): Flow<List<MembershipHistoryEntry>> =
+        db.collection("membershipHistory")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(200)
+            .snapshots()
+            .map { qs ->
+                qs.toObjects(MembershipHistoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    fun observeUserHistory(uid: String): Flow<List<MembershipHistoryEntry>> =
+        db.collection("membershipHistory")
+            .whereEqualTo("uid", uid)
+            .snapshots()
+            .map { qs ->
+                qs.toObjects(MembershipHistoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    .take(60)
             }
 
     fun observeAppSettings(): Flow<AppSettingsConfig> =
@@ -607,8 +747,10 @@ class MembershipRepository(
 
             val reqRef = db.collection("paymentRequests").document(reqId)
             val userRef = db.collection("users").document(request.uid)
+            val subRef = db.collection("subscriptions").document(request.uid)
             val histRef = db.collection("membershipHistory").document()
             val logRef = db.collection("adminLogs").document()
+            val auditRef = db.collection("admin_audit_logs").document()
 
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
@@ -638,6 +780,7 @@ class MembershipRepository(
 
                 val userUpdate = mutableMapOf<String, Any>(
                     "membershipStatus" to MembershipStatus.PREMIUM.name,
+                    "subscriptionSource" to SubscriptionSource.PAYMENT_VERIFIED.name,
                     "planId" to request.planId,
                     "planName" to request.planName,
                     "lifetime" to isLifetime,
@@ -654,6 +797,25 @@ class MembershipRepository(
                 }
                 tx.update(userRef, userUpdate)
 
+                val subPayload = mutableMapOf<String, Any>(
+                    "uid" to request.uid,
+                    "batvioUserId" to request.batvioUserId,
+                    "status" to MembershipStatus.PREMIUM.name,
+                    "source" to SubscriptionSource.PAYMENT_VERIFIED.name,
+                    "planId" to request.planId.take(40),
+                    "planName" to request.planName.take(60),
+                    "billingCycle" to SubscriptionManager.resolveBillingCycle(request.planId, isLifetime, false),
+                    "paymentProvider" to PaymentProviderType.MANUAL_VERIFICATION.name,
+                    "lifetime" to isLifetime,
+                    "activatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (newExpiryMs != null) {
+                    subPayload["expiryAt"] = Timestamp(Date(newExpiryMs))
+                }
+                tx.set(subRef, subPayload)
+
+                val detailsText = "Approved ${request.planName} (PKR ${request.amountPkr}, Ref ${request.transactionRef}).".take(400)
                 tx.set(
                     histRef,
                     mapOf(
@@ -676,7 +838,22 @@ class MembershipRepository(
                         "action" to "APPROVE_PAYMENT",
                         "targetUid" to request.uid,
                         "targetBatvioId" to request.batvioUserId,
-                        "details" to "Approved ${request.planName} (PKR ${request.amountPkr}, Ref ${request.transactionRef}).".take(400),
+                        "details" to detailsText,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "adminUid" to admin.uid,
+                        "adminEmail" to adminEmail,
+                        "targetUid" to request.uid,
+                        "targetBatvioId" to request.batvioUserId,
+                        "action" to "APPROVE_PAYMENT",
+                        "previousStatus" to prevStatus,
+                        "newStatus" to MembershipStatus.PREMIUM.name,
+                        "reason" to "Payment verified (${request.methodEnum.label})".take(300),
+                        "details" to detailsText,
                         "createdAt" to FieldValue.serverTimestamp(),
                     )
                 )
@@ -702,8 +879,10 @@ class MembershipRepository(
             val safeReason = reason.trim().ifBlank { "Payment could not be verified." }.take(300)
             val reqRef = db.collection("paymentRequests").document(reqId)
             val userRef = db.collection("users").document(request.uid)
+            val subRef = db.collection("subscriptions").document(request.uid)
             val histRef = db.collection("membershipHistory").document()
             val logRef = db.collection("adminLogs").document()
+            val auditRef = db.collection("admin_audit_logs").document()
 
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
@@ -714,8 +893,9 @@ class MembershipRepository(
                 val userSnap = tx.get(userRef)
                 val prevStatus = userSnap.getString("membershipStatus") ?: MembershipStatus.PENDING.name
                 val existingExpiryMs = userSnap.getTimestamp("expiryAt")?.toDate()?.time ?: 0L
+                val existingLifetime = userSnap.getBoolean("lifetime") == true
                 val isStillActivePremium = prevStatus == MembershipStatus.PREMIUM.name &&
-                    ((userSnap.getBoolean("lifetime") == true) || existingExpiryMs > System.currentTimeMillis())
+                    (existingLifetime || existingExpiryMs > System.currentTimeMillis())
                 val nextUserStatus = if (isStillActivePremium) {
                     MembershipStatus.PREMIUM.name
                 } else {
@@ -741,6 +921,24 @@ class MembershipRepository(
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 )
+                if (!isStillActivePremium) {
+                    tx.set(
+                        subRef,
+                        mapOf(
+                            "uid" to request.uid,
+                            "batvioUserId" to request.batvioUserId,
+                            "status" to nextUserStatus,
+                            "source" to SubscriptionSource.FREE.name,
+                            "planId" to request.planId.take(40),
+                            "planName" to request.planName.take(60),
+                            "billingCycle" to "NONE",
+                            "paymentProvider" to PaymentProviderType.MANUAL_VERIFICATION.name,
+                            "lifetime" to false,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                val detailsText = "Rejected ${request.planName} (Ref ${request.transactionRef}): $safeReason".take(400)
                 tx.set(
                     histRef,
                     mapOf(
@@ -763,7 +961,22 @@ class MembershipRepository(
                         "action" to "REJECT_PAYMENT",
                         "targetUid" to request.uid,
                         "targetBatvioId" to request.batvioUserId,
-                        "details" to "Rejected ${request.planName} (Ref ${request.transactionRef}): $safeReason".take(400),
+                        "details" to detailsText,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "adminUid" to admin.uid,
+                        "adminEmail" to adminEmail,
+                        "targetUid" to request.uid,
+                        "targetBatvioId" to request.batvioUserId,
+                        "action" to "REJECT_PAYMENT",
+                        "previousStatus" to prevStatus,
+                        "newStatus" to nextUserStatus,
+                        "reason" to safeReason,
+                        "details" to detailsText,
                         "createdAt" to FieldValue.serverTimestamp(),
                     )
                 )

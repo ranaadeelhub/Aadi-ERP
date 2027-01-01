@@ -81,6 +81,28 @@ enum class PaymentRequestStatus(val label: String) {
     }
 }
 
+enum class AdminAccessStatus(val label: String) {
+    IDLE("Not Checked"),
+    CHECKING("Verifying Access"),
+    AUTHORIZED("Authorized"),
+    NOT_FOUND("Not Assigned"),
+    INACTIVE("Role Inactive"),
+    INVALID_ROLE("Unsupported Role"),
+    PERMISSION_DENIED("Permission Denied"),
+    NETWORK_ERROR("Connection Error"),
+    CONFIG_ERROR("Configuration Error"),
+}
+
+data class AdminAccessCheckResult(
+    val isAdmin: Boolean = false,
+    val role: String = "",
+    val status: AdminAccessStatus = AdminAccessStatus.IDLE,
+    val message: String = "",
+    val checkedUid: String = "",
+    val projectId: String = "",
+    val databaseId: String = "",
+)
+
 @Keep
 @IgnoreExtraProperties
 data class MembershipUser(
