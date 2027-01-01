@@ -31,23 +31,54 @@ enum class AppThemePreset(
     OCEAN_BLUE("ocean_blue", "Ocean Blue", "اوشن بلیو", "#0284C7", "#0369A1", "#E6F4FB"),
     SKY_BLUE("sky_blue", "Sky Blue", "اسکائی بلیو", "#0EA5E9", "#38BDF8", "#EFF8FF"),
     ARCTIC_BLUE("arctic_blue", "Arctic Blue", "آرکٹک بلیو", "#0891B2", "#0E7490", "#ECFEFF"),
+    ARCTIC_SILVER("arctic_silver", "Arctic Silver", "آرکٹک سلور", "#64748B", "#475569", "#F1F5F9"),
     ROYAL_BLUE("royal_blue", "Royal Blue", "رائل بلیو", "#2563EB", "#4F46E5", "#EEF2FF"),
-    EMERALD("emerald", "Emerald", "زمرد (ایمرالڈ)", "#059669", "#047857", "#ECFDF5"),
+    EMERALD("emerald", "Emerald Green", "ایمرالڈ گرین", "#059669", "#047857", "#ECFDF5"),
     LAVENDER("lavender", "Lavender", "لیوینڈر", "#7C3AED", "#6D28D9", "#F5F3FF"),
+    AURORA_PURPLE("aurora_purple", "Aurora Purple", "ارورا پرپل", "#8B5CF6", "#6366F1", "#F3E8FF"),
+    SUNSET_ORANGE("sunset_orange", "Sunset Orange", "سن سیٹ اورنج", "#EA580C", "#F97316", "#FFF7ED"),
+    ROSE_PINK("rose_pink", "Rose Pink", "روز پنک", "#E11D48", "#EC4899", "#FFF1F2"),
+    MIDNIGHT_BLACK("midnight_black", "Midnight Black", "مڈ نائٹ بلیک", "#60A5FA", "#3B82F6", "#05070B", prefersDark = true),
     CUSTOM("custom", "Custom Theme", "کسٹم تھیم", "#2468F5", "#1452D8", "#EDF1FC");
 
     companion object {
         val featuredPresets: List<AppThemePreset> = listOf(
-            CLASSIC_BLUE,
-            DARK_PREMIUM,
-            MODERN_LIGHT,
-            MIDNIGHT_BLUE,
+            OCEAN_BLUE,
+            MIDNIGHT_BLACK,
+            AURORA_PURPLE,
+            EMERALD,
+            SUNSET_ORANGE,
+            ROSE_PINK,
+            ARCTIC_SILVER,
             GRAPHITE,
-            SOFT_WHITE,
         )
 
         fun fromId(id: String?): AppThemePreset =
             entries.firstOrNull { it.id == id } ?: CLASSIC_BLUE
+    }
+}
+
+enum class DashboardColorAccent(
+    val id: String,
+    val labelEn: String,
+    val labelUr: String,
+    val startHex: String,
+    val endHex: String,
+    val primaryHex: String,
+) {
+    DEFAULT("default", "Default", "ڈیفالٹ", "#1452D8", "#2468F5", "#2468F5"),
+    BLUE("blue", "Blue", "نیلا", "#1D4ED8", "#3B82F6", "#2563EB"),
+    OCEAN("ocean", "Ocean", "سمندری", "#0369A1", "#06B6D4", "#0284C7"),
+    PURPLE("purple", "Purple", "جامنی", "#6D28D9", "#8B5CF6", "#7C3AED"),
+    EMERALD("emerald", "Emerald", "زمرد", "#047857", "#10B981", "#059669"),
+    SUNSET("sunset", "Sunset", "غروب", "#C2410C", "#F97316", "#EA580C"),
+    ROSE("rose", "Rose", "گلابی", "#BE123C", "#F43F5E", "#E11D48"),
+    MIDNIGHT("midnight", "Midnight", "آدھی رات", "#0F172A", "#334155", "#3B82F6"),
+    CUSTOM("custom", "Custom", "کسٹم", "#1D4ED8", "#3B82F6", "#2563EB");
+
+    companion object {
+        fun fromId(id: String?): DashboardColorAccent =
+            entries.firstOrNull { it.id == id } ?: DEFAULT
     }
 }
 
@@ -589,7 +620,120 @@ fun resolveBatvioTheme(
             outline = Color(0xFF283959), orbA = Color(0xFF0EA5E9), orbB = Color(0xFF6366F1),
             heroStart = Color(0xFF0F172A), heroEnd = Color(0xFF1D4ED8), navSurface = Color(0xF20A0F1A), isDark = true
         )
+
+        AppThemePreset.ARCTIC_SILVER -> if (forceDark) PaletteSpec(
+            primary = Color(0xFFCBD5E1), secondary = Color(0xFF94A3B8), accent = Color(0xFF38BDF8),
+            bgTop = Color(0xFF0D1117), bgBottom = Color(0xFF141B24), cardLight = Color(0xFF1C2531),
+            onText = Color(0xFFF1F5F9), mutedText = Color(0xFF94A3B8), softContainer = Color(0xFF263140),
+            outline = Color(0xFF364558), orbA = Color(0xFF64748B), orbB = Color(0xFF38BDF8),
+            heroStart = Color(0xFF334155), heroEnd = Color(0xFF64748B), navSurface = Color(0xEE111720), isDark = true
+        ) else PaletteSpec(
+            primary = Color(0xFF475569), secondary = Color(0xFF334155), accent = Color(0xFF0284C7),
+            bgTop = Color(0xFFF1F5F9), bgBottom = Color(0xFFF8FAFC), cardLight = Color.White,
+            onText = Color(0xFF0F172A), mutedText = Color(0xFF475569), softContainer = Color(0xFFE2E8F0),
+            outline = Color(0xFFCBD5E1), orbA = Color(0xFFCBD5E1), orbB = Color(0xFFE0F2FE),
+            heroStart = Color(0xFF334155), heroEnd = Color(0xFF64748B), navSurface = Color(0xF4FFFFFF), isDark = false
+        )
+
+        AppThemePreset.AURORA_PURPLE -> if (forceDark) PaletteSpec(
+            primary = Color(0xFFA78BFA), secondary = Color(0xFF6366F1), accent = Color(0xFF22D3EE),
+            bgTop = Color(0xFF0F0A22), bgBottom = Color(0xFF171133), cardLight = Color(0xFF201842),
+            onText = Color(0xFFF5F3FF), mutedText = Color(0xFFB4A5E0), softContainer = Color(0xFF2A2054),
+            outline = Color(0xFF40317A), orbA = Color(0xFF7C3AED), orbB = Color(0xFF06B6D4),
+            heroStart = Color(0xFF4C1D95), heroEnd = Color(0xFF6366F1), navSurface = Color(0xEE140E2D), isDark = true
+        ) else PaletteSpec(
+            primary = Color(0xFF7C3AED), secondary = Color(0xFF4F46E5), accent = Color(0xFF06B6D4),
+            bgTop = Color(0xFFF5F3FF), bgBottom = Color(0xFFFAF9FF), cardLight = Color.White,
+            onText = Color(0xFF1E1140), mutedText = Color(0xFF63538F), softContainer = Color(0xFFEDE9FE),
+            outline = Color(0xFFDDD6FE), orbA = Color(0xFFC4B5FD), orbB = Color(0xFFA5F3FC),
+            heroStart = Color(0xFF6D28D9), heroEnd = Color(0xFF8B5CF6), navSurface = Color(0xF2FAF8FF), isDark = false
+        )
+
+        AppThemePreset.SUNSET_ORANGE -> if (forceDark) PaletteSpec(
+            primary = Color(0xFFFB923C), secondary = Color(0xFFEA580C), accent = Color(0xFFFBBF24),
+            bgTop = Color(0xFF1A0F0A), bgBottom = Color(0xFF26160E), cardLight = Color(0xFF331D13),
+            onText = Color(0xFFFFF7ED), mutedText = Color(0xFFD6A88A), softContainer = Color(0xFF422518),
+            outline = Color(0xFF5C3422), orbA = Color(0xFFEA580C), orbB = Color(0xFFD97706),
+            heroStart = Color(0xFF9A3412), heroEnd = Color(0xFFEA580C), navSurface = Color(0xEE21130C), isDark = true
+        ) else PaletteSpec(
+            primary = Color(0xFFEA580C), secondary = Color(0xFFC2410C), accent = Color(0xFFF59E0B),
+            bgTop = Color(0xFFFFF7ED), bgBottom = Color(0xFFFFFBF5), cardLight = Color.White,
+            onText = Color(0xFF3B1A08), mutedText = Color(0xFF8C5A3C), softContainer = Color(0xFFFFEDD5),
+            outline = Color(0xFFFED7AA), orbA = Color(0xFFFDBA74), orbB = Color(0xFFFDE68A),
+            heroStart = Color(0xFFC2410C), heroEnd = Color(0xFFF97316), navSurface = Color(0xF2FFFBF5), isDark = false
+        )
+
+        AppThemePreset.ROSE_PINK -> if (forceDark) PaletteSpec(
+            primary = Color(0xFFFB7185), secondary = Color(0xFFE11D48), accent = Color(0xFFF472B6),
+            bgTop = Color(0xFF1B0B14), bgBottom = Color(0xFF26101C), cardLight = Color(0xFF331526),
+            onText = Color(0xFFFFF1F2), mutedText = Color(0xFFD6A0B1), softContainer = Color(0xFF421C32),
+            outline = Color(0xFF5C2845), orbA = Color(0xFFE11D48), orbB = Color(0xFFDB2777),
+            heroStart = Color(0xFF9F1239), heroEnd = Color(0xFFEC4899), navSurface = Color(0xEE220E19), isDark = true
+        ) else PaletteSpec(
+            primary = Color(0xFFE11D48), secondary = Color(0xFFBE123C), accent = Color(0xFFEC4899),
+            bgTop = Color(0xFFFFF1F2), bgBottom = Color(0xFFFFF8F9), cardLight = Color.White,
+            onText = Color(0xFF3F0D1D), mutedText = Color(0xFF8C4C60), softContainer = Color(0xFFFFE4E6),
+            outline = Color(0xFFFECDD3), orbA = Color(0xFFFDA4AF), orbB = Color(0xFFFBCFE8),
+            heroStart = Color(0xFFBE123C), heroEnd = Color(0xFFEC4899), navSurface = Color(0xF2FFF8F9), isDark = false
+        )
+
+        AppThemePreset.MIDNIGHT_BLACK -> PaletteSpec(
+            primary = Color(0xFF60A5FA), secondary = Color(0xFF3B82F6), accent = Color(0xFF22D3EE),
+            bgTop = Color(0xFF03050A), bgBottom = Color(0xFF090D16), cardLight = Color(0xFF101622),
+            onText = Color(0xFFF8FAFC), mutedText = Color(0xFF94A3B8), softContainer = Color(0xFF162033),
+            outline = Color(0xFF24324B), orbA = Color(0xFF1D4ED8), orbB = Color(0xFF0EA5E9),
+            heroStart = Color(0xFF090F1E), heroEnd = Color(0xFF1D4ED8), navSurface = Color(0xF5060910), isDark = true
+        )
     }
 
     return buildTokens(spec)
+}
+
+fun applyDashboardAccent(
+    tokens: ResolvedThemeTokens,
+    accent: DashboardColorAccent,
+    customHex: String? = null,
+): ResolvedThemeTokens {
+    if (accent == DashboardColorAccent.DEFAULT) return tokens
+    val customColor = customHex?.takeIf { ThemeColorUtils.isValidHex(it) }
+        ?.let { ThemeColorUtils.parseHexColor(it) }
+    val heroStart = when (accent) {
+        DashboardColorAccent.CUSTOM -> customColor?.let { ThemeColorUtils.blend(it, Color(0xFF0F172A), 0.32f) }
+            ?: tokens.financeColors.heroStart
+        else -> ThemeColorUtils.parseHexColor(accent.startHex, tokens.financeColors.heroStart)
+    }
+    val heroEnd = when (accent) {
+        DashboardColorAccent.CUSTOM -> customColor ?: tokens.financeColors.heroEnd
+        else -> ThemeColorUtils.parseHexColor(accent.endHex, tokens.financeColors.heroEnd)
+    }
+    val primary = when (accent) {
+        DashboardColorAccent.CUSTOM -> customColor ?: tokens.colorScheme.primary
+        else -> ThemeColorUtils.parseHexColor(accent.primaryHex, tokens.colorScheme.primary)
+    }
+    val safePrimary = if (tokens.isDark && ThemeColorUtils.contrastRatio(primary, tokens.colorScheme.background) < 3.0) {
+        ThemeColorUtils.blend(primary, Color.White, 0.35f)
+    } else if (!tokens.isDark && ThemeColorUtils.contrastRatio(primary, tokens.colorScheme.background) < 3.0) {
+        ThemeColorUtils.blend(primary, Color(0xFF0F172A), 0.35f)
+    } else {
+        primary
+    }
+    val updatedScheme = tokens.colorScheme.copy(
+        primary = safePrimary,
+        onPrimary = ThemeColorUtils.bestOnColor(safePrimary),
+        secondary = heroStart,
+        onSecondary = ThemeColorUtils.bestOnColor(heroStart),
+    )
+    val updatedFin = tokens.financeColors.copy(
+        heroStart = heroStart,
+        heroEnd = heroEnd,
+        chartBlue = safePrimary,
+        buttonColor = safePrimary,
+        deepBlue = heroStart,
+        orbBluePrimary = heroEnd.copy(alpha = if (tokens.isDark) 0.55f else 0.42f),
+        orbBlueSecondary = heroStart.copy(alpha = if (tokens.isDark) 0.48f else 0.35f),
+    )
+    return tokens.copy(
+        colorScheme = updatedScheme,
+        financeColors = updatedFin,
+    )
 }

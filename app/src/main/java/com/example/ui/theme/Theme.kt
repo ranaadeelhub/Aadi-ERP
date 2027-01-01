@@ -84,14 +84,21 @@ fun FamilyFinanceTheme(
         themePreset = themePreset,
         themeMode = themeMode,
     ),
+    dashboardAccent: DashboardColorAccent = DashboardColorAccent.DEFAULT,
+    dashboardCustomHex: String? = null,
     content: @Composable () -> Unit,
 ) {
     val systemIsDark = isSystemInDarkTheme()
-    val resolved = resolveBatvioTheme(
+    val baseResolved = resolveBatvioTheme(
         preset = themePreset,
         themeMode = themeMode,
         customConfig = customTheme,
         systemIsDark = systemIsDark,
+    )
+    val resolved = applyDashboardAccent(
+        tokens = baseResolved,
+        accent = dashboardAccent,
+        customHex = dashboardCustomHex,
     )
     val typography = buildAppTypography(
         isUrdu = isUrdu,

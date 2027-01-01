@@ -56,6 +56,8 @@ data class UserPreferences(
     val profileAppearances: Map<String, ProfileAppearanceConfig> = emptyMap(),
     val soundEnabled: Boolean = true,
     val selectedSoundId: String = "soft_pop",
+    val dashboardColorAccent: com.example.ui.theme.DashboardColorAccent = com.example.ui.theme.DashboardColorAccent.DEFAULT,
+    val dashboardCustomHex: String = "#2468F5",
 ) {
     val activeCustomTheme: CustomThemeConfig?
         get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
@@ -119,6 +121,8 @@ class UserPreferencesRepository(private val context: Context) {
         val PROFILE_APPEARANCES_JSON = stringPreferencesKey("profile_appearances_json")
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         val SELECTED_SOUND_ID = stringPreferencesKey("selected_sound_id")
+        val DASHBOARD_COLOR_ACCENT = stringPreferencesKey("dashboard_color_accent")
+        val DASHBOARD_CUSTOM_HEX = stringPreferencesKey("dashboard_custom_hex")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -158,6 +162,8 @@ class UserPreferencesRepository(private val context: Context) {
             profileAppearances = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON]),
             soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
             selectedSoundId = prefs[Keys.SELECTED_SOUND_ID] ?: "soft_pop",
+            dashboardColorAccent = com.example.ui.theme.DashboardColorAccent.fromId(prefs[Keys.DASHBOARD_COLOR_ACCENT]),
+            dashboardCustomHex = com.example.ui.theme.ThemeColorUtils.normalizeHex(prefs[Keys.DASHBOARD_CUSTOM_HEX], "#2468F5"),
         )
     }
 
@@ -447,4 +453,24 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun resetProfileLedgerDesign(profileKey: String) {
         updateProfileAppearance(profileKey) { it.copy(ledgerDesign = LedgerDesignConfig()) }
     }
+
+    suspend fun setDashboardColorAccent(
+        accent: com.example.ui.theme.DashboardColorAccent,
+        customHex: String? = null,
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DASHBOARD_COLOR_ACCENT] = accent.id
+            if (!customHex.isNullOrBlank()) {
+                prefs[Keys.DASHBOARD_CUSTOM_HEX] = com.example.ui.theme.ThemeColorUtils.normalizeHex(customHex, "#2468F5")
+            }
+        }
+    }
+
+    suspend fun resetDashboardColorAccent() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DASHBOARD_COLOR_ACCENT] = com.example.ui.theme.DashboardColorAccent.DEFAULT.id
+            prefs[Keys.DASHBOARD_CUSTOM_HEX] = "#2468F5"
+        }
+    }
 }
+

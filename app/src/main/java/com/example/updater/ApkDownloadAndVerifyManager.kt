@@ -38,29 +38,50 @@ class ApkDownloadAndVerifyManager(
 
     suspend fun downloadAndVerify(
         release: GitHubReleaseInfo,
+        notifySystem: Boolean = true,
+        isUrdu: Boolean = false,
         onState: (UpdateDownloadState) -> Unit,
     ): UpdateDownloadState = withContext(Dispatchers.IO) {
+        fun failAndNotify(failed: UpdateDownloadState.Failed): UpdateDownloadState.Failed {
+            if (notifySystem) {
+                UpdateNotificationHelper.showDownloadFailedNotification(
+                    context = context,
+                    release = release,
+                    message = failed.message,
+                    isCancelled = failed.reason == UpdateErrorReason.DOWNLOAD_CANCELLED,
+                    isUrdu = isUrdu,
+                )
+            }
+            return failed.also(onState)
+        }
+
         if (!GitHubReleaseClient.isNetworkAvailable(context)) {
-            return@withContext UpdateDownloadState.Failed(
-                UpdateErrorReason.OFFLINE,
-                "Internet connection unavailable. Please connect and retry."
-            ).also(onState)
+            return@withContext failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.OFFLINE,
+                    "Internet connection unavailable. Please connect and retry."
+                )
+            )
         }
 
         val url = release.apkDownloadUrl.trim()
         if (!isValidDownloadUrl(url)) {
-            return@withContext UpdateDownloadState.Failed(
-                UpdateErrorReason.INVALID_RELEASE,
-                "Invalid or untrusted APK download link."
-            ).also(onState)
+            return@withContext failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.INVALID_RELEASE,
+                    "Invalid or untrusted APK download link."
+                )
+            )
         }
 
         val expectedSha = release.expectedSha256?.trim()?.lowercase(Locale.US)
         if (expectedSha.isNullOrBlank() || expectedSha.length != 64) {
-            return@withContext UpdateDownloadState.Failed(
-                UpdateErrorReason.CHECKSUM_MISSING,
-                "Release checksum missing. Update blocked for your safety."
-            ).also(onState)
+            return@withContext failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.CHECKSUM_MISSING,
+                    "Release checksum missing. Update blocked for your safety."
+                )
+            )
         }
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -74,10 +95,12 @@ class ApkDownloadAndVerifyManager(
 
         val dirPrefix = updatesDir.canonicalPath + File.separator
         if (!targetFile.canonicalPath.startsWith(dirPrefix) || !partFile.canonicalPath.startsWith(dirPrefix)) {
-            return@withContext UpdateDownloadState.Failed(
-                UpdateErrorReason.INVALID_RELEASE,
-                "Invalid update file path."
-            ).also(onState)
+            return@withContext failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.INVALID_RELEASE,
+                    "Invalid update file path."
+                )
+            )
         }
 
         onState(
@@ -88,6 +111,17 @@ class ApkDownloadAndVerifyManager(
                 speedBytesPerSec = 0L
             )
         )
+        if (notifySystem) {
+            UpdateNotificationHelper.showDownloadProgressNotification(
+                context = context,
+                release = release,
+                progressPercent = 0,
+                bytesDownloaded = 0L,
+                totalBytes = release.apkSizeBytes,
+                speedBytesPerSec = 0L,
+                isUrdu = isUrdu,
+            )
+        }
 
         val request = Request.Builder()
             .url(url)
@@ -102,18 +136,22 @@ class ApkDownloadAndVerifyManager(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     partFile.delete()
-                    return@withContext UpdateDownloadState.Failed(
-                        UpdateErrorReason.DOWNLOAD_FAILED,
-                        "Download failed (HTTP ${response.code})."
-                    ).also(onState)
+                    return@withContext failAndNotify(
+                        UpdateDownloadState.Failed(
+                            UpdateErrorReason.DOWNLOAD_FAILED,
+                            "Download failed (HTTP ${response.code})."
+                        )
+                    )
                 }
 
                 val body = response.body ?: run {
                     partFile.delete()
-                    return@withContext UpdateDownloadState.Failed(
-                        UpdateErrorReason.DOWNLOAD_FAILED,
-                        "Empty APK download stream."
-                    ).also(onState)
+                    return@withContext failAndNotify(
+                        UpdateDownloadState.Failed(
+                            UpdateErrorReason.DOWNLOAD_FAILED,
+                            "Empty APK download stream."
+                        )
+                    )
                 }
 
                 val contentLen = body.contentLength()
@@ -126,6 +164,8 @@ class ApkDownloadAndVerifyManager(
                 var downloaded = 0L
                 val startTimeNs = System.nanoTime()
                 var lastEmitTimeNs = startTimeNs
+                var lastNotifyTimeNs = startTimeNs
+                var lastNotifiedPct = 0
                 val buffer = ByteArray(16 * 1024)
 
                 body.byteStream().use { input ->
@@ -138,7 +178,8 @@ class ApkDownloadAndVerifyManager(
                             downloaded += read
 
                             val nowNs = System.nanoTime()
-                            if (nowNs - lastEmitTimeNs >= 80_000_000L || downloaded == totalBytes) {
+                            val shouldEmitUi = nowNs - lastEmitTimeNs >= 80_000_000L || downloaded == totalBytes
+                            if (shouldEmitUi) {
                                 lastEmitTimeNs = nowNs
                                 val elapsedSec = ((nowNs - startTimeNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
                                 val speed = (downloaded / elapsedSec).toLong().coerceAtLeast(0L)
@@ -155,6 +196,19 @@ class ApkDownloadAndVerifyManager(
                                         speedBytesPerSec = speed
                                     )
                                 )
+                                if (notifySystem && (nowNs - lastNotifyTimeNs >= 450_000_000L || pct >= lastNotifiedPct + 5 || downloaded == totalBytes)) {
+                                    lastNotifyTimeNs = nowNs
+                                    lastNotifiedPct = pct
+                                    UpdateNotificationHelper.showDownloadProgressNotification(
+                                        context = context,
+                                        release = release,
+                                        progressPercent = pct,
+                                        bytesDownloaded = downloaded,
+                                        totalBytes = totalBytes,
+                                        speedBytesPerSec = speed,
+                                        isUrdu = isUrdu,
+                                    )
+                                }
                             }
                         }
                         output.flush()
@@ -163,10 +217,12 @@ class ApkDownloadAndVerifyManager(
 
                 if (downloaded <= 0L || (contentLen > 0L && downloaded != contentLen)) {
                     partFile.delete()
-                    return@withContext UpdateDownloadState.Failed(
-                        UpdateErrorReason.DOWNLOAD_FAILED,
-                        "Incomplete download ($downloaded bytes received)."
-                    ).also(onState)
+                    return@withContext failAndNotify(
+                        UpdateDownloadState.Failed(
+                            UpdateErrorReason.DOWNLOAD_FAILED,
+                            "Incomplete download ($downloaded bytes received)."
+                        )
+                    )
                 }
 
                 if (targetFile.exists()) targetFile.delete()
@@ -177,22 +233,36 @@ class ApkDownloadAndVerifyManager(
             }
 
             onState(UpdateDownloadState.Verifying)
+            if (notifySystem) {
+                UpdateNotificationHelper.showDownloadProgressNotification(
+                    context = context,
+                    release = release,
+                    progressPercent = 100,
+                    bytesDownloaded = targetFile.length(),
+                    totalBytes = targetFile.length(),
+                    speedBytesPerSec = 0L,
+                    isVerifying = true,
+                    isUrdu = isUrdu,
+                )
+            }
 
             // 1. Verify SHA-256 integrity
             val actualSha = computeSha256(targetFile)
             if (!actualSha.equals(expectedSha, ignoreCase = true)) {
                 targetFile.delete()
-                return@withContext UpdateDownloadState.Failed(
-                    UpdateErrorReason.CHECKSUM_MISMATCH,
-                    "Security verification failed: SHA-256 checksum mismatch."
-                ).also(onState)
+                return@withContext failAndNotify(
+                    UpdateDownloadState.Failed(
+                        UpdateErrorReason.CHECKSUM_MISMATCH,
+                        "Security verification failed: SHA-256 checksum mismatch."
+                    )
+                )
             }
 
             // 2. Verify APK archive validity, package name, and signing compatibility
             val apkCheck = verifyDownloadedApkPackage(targetFile)
             if (apkCheck != null) {
                 targetFile.delete()
-                return@withContext apkCheck.also(onState)
+                return@withContext failAndNotify(apkCheck)
             }
 
             val finalState = if (canRequestPackageInstalls()) {
@@ -200,33 +270,54 @@ class ApkDownloadAndVerifyManager(
                     apkFilePath = targetFile.absolutePath,
                     verifiedSha256 = actualSha,
                     release = release
-                )
+                ).also { ready ->
+                    if (notifySystem) {
+                        UpdateNotificationHelper.showDownloadCompletedNotification(
+                            context = context,
+                            release = release,
+                            apkFilePath = ready.apkFilePath,
+                            isUrdu = isUrdu,
+                        )
+                    }
+                }
             } else {
                 UpdateDownloadState.PermissionRequired(
                     apkFilePath = targetFile.absolutePath,
                     verifiedSha256 = actualSha,
                     release = release
-                )
+                ).also {
+                    if (notifySystem) {
+                        UpdateNotificationHelper.showInstallPermissionRequiredNotification(
+                            context = context,
+                            release = release,
+                            isUrdu = isUrdu,
+                        )
+                    }
+                }
             }
             onState(finalState)
             finalState
         } catch (_: CancellationException) {
             partFile.delete()
-            UpdateDownloadState.Failed(
-                UpdateErrorReason.DOWNLOAD_CANCELLED,
-                "Download cancelled."
-            ).also(onState)
+            failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.DOWNLOAD_CANCELLED,
+                    "Download cancelled."
+                )
+            )
         } catch (e: IOException) {
             partFile.delete()
             val reason = if (call.isCanceled()) UpdateErrorReason.DOWNLOAD_CANCELLED else UpdateErrorReason.DOWNLOAD_FAILED
             val msg = if (call.isCanceled()) "Download cancelled." else "Download interrupted: ${e.message ?: "network error"}"
-            UpdateDownloadState.Failed(reason, msg).also(onState)
+            failAndNotify(UpdateDownloadState.Failed(reason, msg))
         } catch (e: Exception) {
             partFile.delete()
-            UpdateDownloadState.Failed(
-                UpdateErrorReason.DOWNLOAD_FAILED,
-                e.message ?: "Update download failed."
-            ).also(onState)
+            failAndNotify(
+                UpdateDownloadState.Failed(
+                    UpdateErrorReason.DOWNLOAD_FAILED,
+                    e.message ?: "Update download failed."
+                )
+            )
         } finally {
             activeCall.compareAndSet(call, null)
         }

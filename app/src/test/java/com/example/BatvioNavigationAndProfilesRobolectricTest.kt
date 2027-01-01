@@ -231,16 +231,18 @@ class BatvioNavigationAndProfilesRobolectricTest {
     }
 
     @Test
-    fun `all 6 featured themes appear in featuredPresets and meet WCAG contrast`() {
+    fun `all 8 featured themes appear in featuredPresets and meet WCAG contrast`() {
         val featured = AppThemePreset.featuredPresets
-        assertEquals(6, featured.size)
+        assertEquals(8, featured.size)
         val names = featured.map { it.labelEn }
-        assertTrue(names.contains("Classic Blue & White"))
-        assertTrue(names.contains("Modern Dark"))
-        assertTrue(names.contains("Modern Light"))
-        assertTrue(names.contains("Midnight Blue"))
+        assertTrue(names.contains("Ocean Blue"))
+        assertTrue(names.contains("Midnight Black"))
+        assertTrue(names.contains("Aurora Purple"))
+        assertTrue(names.contains("Emerald Green"))
+        assertTrue(names.contains("Sunset Orange"))
+        assertTrue(names.contains("Rose Pink"))
+        assertTrue(names.contains("Arctic Silver"))
         assertTrue(names.contains("Elegant Grey"))
-        assertTrue(names.contains("Soft Minimal"))
 
         featured.forEach { preset ->
             val light = resolveBatvioTheme(preset, ThemeMode.LIGHT, CustomThemeConfig(), false)

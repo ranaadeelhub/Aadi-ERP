@@ -10,29 +10,40 @@ import kotlinx.coroutines.launch
 
 class UpdateNotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_REMIND_LATER) return
+        when (intent.action) {
+            ACTION_CANCEL_DOWNLOAD -> {
+                UpdateNotificationHelper.cancelDownloadNotification(context)
+                onCancelDownloadRequested?.invoke()
+            }
+            ACTION_REMIND_LATER -> {
+                val pendingResult = goAsync()
+                val tagName = intent.getStringExtra(UpdateNotificationHelper.EXTRA_RELEASE_TAG).orEmpty()
+                UpdateNotificationHelper.cancelUpdateNotification(context)
 
-        val pendingResult = goAsync()
-        val tagName = intent.getStringExtra(UpdateNotificationHelper.EXTRA_RELEASE_TAG).orEmpty()
-        UpdateNotificationHelper.cancelUpdateNotification(context)
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                if (tagName.isNotBlank()) {
-                    val prefs = UserPreferencesRepository(context)
-                    prefs.snoozeUpdate(
-                        tagName = tagName,
-                        snoozeUntilMillis = System.currentTimeMillis() + DEFAULT_SNOOZE_MILLIS
-                    )
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        if (tagName.isNotBlank()) {
+                            val prefs = UserPreferencesRepository(context)
+                            prefs.snoozeUpdate(
+                                tagName = tagName,
+                                snoozeUntilMillis = System.currentTimeMillis() + DEFAULT_SNOOZE_MILLIS
+                            )
+                        }
+                    } finally {
+                        pendingResult.finish()
+                    }
                 }
-            } finally {
-                pendingResult.finish()
             }
         }
     }
 
     companion object {
         const val ACTION_REMIND_LATER = "com.example.updater.ACTION_REMIND_LATER"
+        const val ACTION_CANCEL_DOWNLOAD = "com.example.updater.ACTION_CANCEL_DOWNLOAD"
         const val DEFAULT_SNOOZE_MILLIS = 24L * 60L * 60L * 1000L
+
+        @Volatile
+        var onCancelDownloadRequested: (() -> Unit)? = null
     }
 }
+

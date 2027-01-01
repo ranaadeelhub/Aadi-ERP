@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,8 +37,8 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Autorenew
-import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
@@ -68,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,6 +156,8 @@ fun HomeDashboardScreen(
     onSwitchToBusiness: (Long) -> Unit = {},
     onCreateBusinessProfile: (String) -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onOpenIncomeLedger: () -> Unit = { onQuickAction(TransactionType.INCOME) },
+    onOpenExpenseLedger: () -> Unit = { onQuickAction(TransactionType.EXPENSE) },
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -164,8 +172,10 @@ fun HomeDashboardScreen(
     val catMap = remember(state.categories) { state.categories.associateBy { it.id } }
     val memberMap = state.allMembersById
 
-    // Compute real monthly % change vs previous month net cashflow
-    val monthlyChangePct = remember(state.transactions, state.monthlyIncomeMinor, state.monthlyExpenseMinor, state.currentMonthKey) {
+    // Compute real monthly % changes vs previous month
+    val (monthlyChangePct, incomeChangePct, expenseChangePct) = remember(
+        state.transactions, state.monthlyIncomeMinor, state.monthlyExpenseMinor, state.currentMonthKey
+    ) {
         val cal = Calendar.getInstance()
         cal.add(Calendar.MONTH, -1)
         val prevKey = DateFormatUtil.monthKey(cal.timeInMillis)
@@ -175,13 +185,41 @@ fun HomeDashboardScreen(
         val prevExp = prevTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountMinor }
         val currentNet = state.monthlyIncomeMinor - state.monthlyExpenseMinor
         val prevNet = prevInc - prevExp
-        when {
+        val netPct = when {
             prevNet != 0L -> (((currentNet - prevNet).toDouble() / kotlin.math.abs(prevNet).toDouble()) * 100.0).roundToInt()
             state.monthlyIncomeMinor > 0L && state.monthlyExpenseMinor == 0L -> 100
             state.monthlyExpenseMinor > state.monthlyIncomeMinor -> -100
             currentNet > 0L -> 100
             else -> 0
         }
+        val incPct = when {
+            prevInc > 0L -> (((state.monthlyIncomeMinor - prevInc).toDouble() / prevInc.toDouble()) * 100.0).roundToInt()
+            state.monthlyIncomeMinor > 0L -> 100
+            else -> 0
+        }
+        val expPct = when {
+            prevExp > 0L -> (((state.monthlyExpenseMinor - prevExp).toDouble() / prevExp.toDouble()) * 100.0).roundToInt()
+            state.monthlyExpenseMinor > 0L -> 100
+            else -> 0
+        }
+        Triple(netPct, incPct, expPct)
+    }
+
+    // Real current-month top expense categories for compact Spending Overview chart
+    val topSpendingCategories = remember(state.transactions, state.categories, state.currentMonthKey) {
+        val (mStart, mEnd) = DateFormatUtil.monthBoundsMillis(state.currentMonthKey)
+        val totals = state.transactions
+            .filter { it.type == TransactionType.EXPENSE && it.timestamp in mStart until mEnd }
+            .groupBy { it.categoryId }
+            .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
+        totals.entries
+            .sortedByDescending { it.value }
+            .take(4)
+            .map { (catId, amount) ->
+                val cat = catMap[catId]
+                val name = if (isUrdu) cat?.nameUrdu?.ifBlank { cat.name } ?: "دیگر" else cat?.name ?: "Other"
+                name to amount
+            }
     }
 
     // Build real sparkline points from running net progression across recent transactions
@@ -392,27 +430,46 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        // Offline Smart Assistant button (48.dp touch target)
+                        // Offline Personal AI Assistant button with sparkle icon & blue-violet gradient glow (48.dp touch target)
+                        val pulseTransition = rememberInfiniteTransition(label = "ai_glow")
+                        val glowAlpha by pulseTransition.animateFloat(
+                            initialValue = 0.28f,
+                            targetValue = 0.58f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1900),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "ai_glow_alpha"
+                        )
                         IconButton(
                             onClick = onOpenAssistant,
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("dashboard_open_assistant_button")
                         ) {
-                            Surface(
-                                shape = profileAppearance.iconStyle.containerShape(12),
-                                color = finColors.glassSurface,
-                                border = BorderStroke(1.dp, finColors.glassBorder),
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Calculate,
-                                        contentDescription = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO Smart Assistant",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(19.dp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .shadow(
+                                        elevation = 8.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color(0xFF7C3AED).copy(alpha = glowAlpha),
+                                        spotColor = Color(0xFF2563EB).copy(alpha = glowAlpha),
                                     )
-                                }
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF2563EB), Color(0xFF7C3AED))
+                                        )
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO AI Assistant",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
 
@@ -812,104 +869,176 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // C. Two Side-by-Side Income & Expense Glass Cards
+            // C. Two Colorful Side-by-Side Income (Green) & Expense (Coral/Red) Cards opening dedicated ledgers
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    GlassCard(
-                        cornerRadius = 22.dp,
-                        onClick = { onQuickAction(TransactionType.INCOME) },
+                    val incomeGradient = Brush.linearGradient(
+                        listOf(Color(0xFF047857), Color(0xFF10B981))
+                    )
+                    val expenseGradient = Brush.linearGradient(
+                        listOf(Color(0xFFDC2626), Color(0xFFF43F5E))
+                    )
+                    val cardShape = RoundedCornerShape(22.dp)
+
+                    Surface(
+                        onClick = onOpenIncomeLedger,
+                        shape = cardShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .weight(1f)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = cardShape,
+                                ambientColor = finColors.income.copy(alpha = 0.28f),
+                                spotColor = finColors.income.copy(alpha = 0.28f),
+                                clip = false
+                            )
                             .testTag("quick_money_in")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(incomeGradient)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(finColors.incomeContainer),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowDownward,
-                                    contentDescription = glassStr.incomeShort,
-                                    tint = finColors.income,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ArrowDownward,
+                                        contentDescription = glassStr.incomeShort,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.20f)
+                                ) {
+                                    Text(
+                                        text = if (incomeChangePct > 0) "+$incomeChangePct%" else "$incomeChangePct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = glassStr.incomeShort,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.90f),
                                 fontWeight = FontWeight.Medium
                             )
+                            Text(
+                                text = if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(state.monthlyIncomeMinor, currency),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = InterFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("dashboard_monthly_income")
+                            )
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = MoneyFormat.format(state.monthlyIncomeMinor, currency),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = InterFontFamily,
-                                fontFeatureSettings = "tnum",
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("dashboard_monthly_income")
-                        )
                     }
 
-                    GlassCard(
-                        cornerRadius = 22.dp,
-                        onClick = { onQuickAction(TransactionType.EXPENSE) },
+                    Surface(
+                        onClick = onOpenExpenseLedger,
+                        shape = cardShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .weight(1f)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = cardShape,
+                                ambientColor = finColors.expense.copy(alpha = 0.28f),
+                                spotColor = finColors.expense.copy(alpha = 0.28f),
+                                clip = false
+                            )
                             .testTag("quick_money_out")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(expenseGradient)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(finColors.expenseContainer),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowUpward,
-                                    contentDescription = glassStr.expenseShort,
-                                    tint = finColors.expense,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ArrowUpward,
+                                        contentDescription = glassStr.expenseShort,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.20f)
+                                ) {
+                                    Text(
+                                        text = if (expenseChangePct > 0) "+$expenseChangePct%" else "$expenseChangePct%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = InterFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = glassStr.expenseShort,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.90f),
                                 fontWeight = FontWeight.Medium
                             )
+                            Text(
+                                text = if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(state.monthlyExpenseMinor, currency),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = InterFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("dashboard_monthly_expense")
+                            )
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = MoneyFormat.format(state.monthlyExpenseMinor, currency),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = InterFontFamily,
-                                fontFeatureSettings = "tnum",
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("dashboard_monthly_expense")
-                        )
                     }
                 }
             }
@@ -1029,6 +1158,93 @@ fun HomeDashboardScreen(
                 }
             }
 
+            // D2. Spending Overview Chart Card (real DB category breakdown)
+            if (topSpendingCategories.isNotEmpty()) {
+                item {
+                    val maxAmount = topSpendingCategories.maxOf { it.second }.coerceAtLeast(1L)
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        onClick = onOpenExpenseLedger,
+                        modifier = Modifier.testTag("dashboard_spending_chart_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isUrdu) "اخراجات کا خلاصہ" else "Spending Overview",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (isUrdu) "لیجر دیکھیں" else "View Ledger",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val palette = listOf(
+                            Color(0xFFEF4444),
+                            Color(0xFFF59E0B),
+                            Color(0xFF3B82F6),
+                            Color(0xFF8B5CF6),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            topSpendingCategories.forEachIndexed { idx, (label, amt) ->
+                                val barColor = palette[idx % palette.size]
+                                val frac = (amt.toFloat() / maxAmount.toFloat()).coerceIn(0.05f, 1f)
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (hideBalances) MASKED_AMOUNT else MoneyFormat.format(amt, currency),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = InterFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(barColor.copy(alpha = 0.14f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(frac)
+                                                .height(7.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(barColor, barColor.copy(alpha = 0.72f))
+                                                    )
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Compact Quick Actions & Family Tools Strip (Transfer, Loans, Bills, Family, Search...)
             item {
                 LazyRow(
@@ -1132,6 +1348,72 @@ fun HomeDashboardScreen(
                                     }
                                 },
                                 modifier = Modifier.testTag("dashboard_cat_${shortcut.key}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // AI Assistant Shortcut Card (offline Personal AI Assistant)
+            item {
+                val aiShape = RoundedCornerShape(22.dp)
+                Surface(
+                    onClick = onOpenAssistant,
+                    shape = aiShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(8.dp, aiShape, ambientColor = Color(0xFF6366F1).copy(alpha = 0.25f), clip = false)
+                        .testTag("dashboard_ai_shortcut_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(Color(0xFF1D4ED8), Color(0xFF7C3AED))))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = if (isUrdu) "پرسنل اے آئی اسسٹنٹ" else "AI Financial Assistant",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "BATVIO سمارٹ اسسٹنٹ" else "BATVIO AI Assistant",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isUrdu) "اپنے اخراجات اور بجٹ کا آف لائن تجزیہ پوچھیں" else "Ask about your spending, income & budgets",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.22f)
+                        ) {
+                            Text(
+                                text = if (isUrdu) "پوچھیں" else "Ask",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }

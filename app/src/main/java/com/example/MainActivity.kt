@@ -137,6 +137,7 @@ import com.example.ui.screens.ReportsTab
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartAssistantScreen
 import com.example.ui.screens.TransactionEntrySheet
+import com.example.ui.components.AddEntryActionSheet
 import com.example.ui.screens.TransactionReceiptSheet
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.screens.TrashFolderScreen
@@ -242,6 +243,8 @@ fun FamilyFinanceApp(
             themePreset = activeAppearance.themePreset,
             customTheme = activeAppearance.activeCustomTheme,
             profileAppearance = activeAppearance,
+            dashboardAccent = state.prefs.dashboardColorAccent,
+            dashboardCustomHex = state.prefs.dashboardCustomHex,
         ) {
             AadiGlassBackground {
                 if (!state.isReady) {
@@ -414,6 +417,7 @@ private fun MainShell(
     val membershipState by membershipViewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var showTransactionsScreen by remember { mutableStateOf(false) }
+    var transactionsInitialFilterType by remember { mutableStateOf<TransactionType?>(null) }
     var showAppearanceScreen by remember { mutableStateOf(false) }
     var openAppearanceOnLedger by remember { mutableStateOf(false) }
     var activeCategoryLedger by remember { mutableStateOf<CategoryEntity?>(null) }
@@ -423,6 +427,7 @@ private fun MainShell(
     var showAdminScreen by remember { mutableStateOf(false) }
     var showTrashScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
+    var showAddActionSheet by remember { mutableStateOf(false) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var initialCategoryIdForEntry by remember { mutableStateOf<Long?>(null) }
@@ -483,10 +488,7 @@ private fun MainShell(
     val openAddEntry = {
         guardNewEntry {
             if (state.accounts.any { !it.isArchived }) {
-                editingTx = null
-                initialCategoryIdForEntry = null
-                initialTxType = TransactionType.EXPENSE
-                showEntrySheet = true
+                showAddActionSheet = true
             }
         }
     }
@@ -731,6 +733,15 @@ private fun MainShell(
                     } else if (showTransactionsScreen) {
                         TransactionsScreen(
                             state = state,
+                            initialFilterType = transactionsInitialFilterType,
+                            onAddEntry = { type ->
+                                guardNewEntry {
+                                    editingTx = null
+                                    initialCategoryIdForEntry = null
+                                    initialTxType = type
+                                    showEntrySheet = true
+                                }
+                            },
                             onEditTransaction = { tx ->
                                 editingTx = tx
                                 initialCategoryIdForEntry = null
@@ -738,7 +749,10 @@ private fun MainShell(
                             },
                             onOpenReceipt = { tx -> showReceiptForTx = tx },
                             onRestoreTransaction = viewModel::restoreTransaction,
-                            onBack = { showTransactionsScreen = false },
+                            onBack = {
+                                showTransactionsScreen = false
+                                transactionsInitialFilterType = null
+                            },
                             onMessage = viewModel::showMessage
                         )
                     } else {
@@ -757,7 +771,18 @@ private fun MainShell(
                                         }
                                     }
                                 },
-                                onOpenAllTransactions = { showTransactionsScreen = true },
+                                onOpenAllTransactions = {
+                                    transactionsInitialFilterType = null
+                                    showTransactionsScreen = true
+                                },
+                                onOpenIncomeLedger = {
+                                    transactionsInitialFilterType = TransactionType.INCOME
+                                    showTransactionsScreen = true
+                                },
+                                onOpenExpenseLedger = {
+                                    transactionsInitialFilterType = TransactionType.EXPENSE
+                                    showTransactionsScreen = true
+                                },
                                 onOpenAccounts = { currentTab = AppTab.WALLET },
                                 onEditTransaction = { tx ->
                                     editingTx = tx
@@ -893,6 +918,8 @@ private fun MainShell(
                                 },
                                 onSoundEnabledChange = viewModel::setSoundEnabled,
                                 onSelectedSoundChange = viewModel::setSelectedSoundId,
+                                onDashboardColorAccentChange = viewModel::setDashboardColorAccent,
+                                onResetDashboardColorAccent = viewModel::resetDashboardColorAccent,
                             )
                         }
                     }
@@ -900,6 +927,37 @@ private fun MainShell(
                 }
             }
         }
+    }
+
+    if (showAddActionSheet) {
+        AddEntryActionSheet(
+            isUrdu = state.prefs.language.isUrdu,
+            onSelectMoneyIn = {
+                showAddActionSheet = false
+                guardNewEntry {
+                    editingTx = null
+                    initialCategoryIdForEntry = null
+                    initialTxType = TransactionType.INCOME
+                    showEntrySheet = true
+                }
+            },
+            onSelectMoneyOut = {
+                showAddActionSheet = false
+                guardNewEntry {
+                    editingTx = null
+                    initialCategoryIdForEntry = null
+                    initialTxType = TransactionType.EXPENSE
+                    showEntrySheet = true
+                }
+            },
+            onSelectTransfer = {
+                showAddActionSheet = false
+                guardNewEntry {
+                    showMoneyMoveOutSheet = true
+                }
+            },
+            onDismiss = { showAddActionSheet = false },
+        )
     }
 
     if (showNotificationsSheet) {

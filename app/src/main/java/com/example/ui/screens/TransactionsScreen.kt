@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +23,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,12 +67,18 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
 import com.example.ui.components.TransactionRowItem
+import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
 import com.example.util.MoneyFormat
+import java.util.Calendar
 
 enum class TxSortOrder {
     DATE_DESC, AMOUNT_DESC, AMOUNT_ASC
+}
+
+enum class TxDateRange {
+    ALL, TODAY, THIS_WEEK, THIS_MONTH, LAST_MONTH
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +90,9 @@ fun TransactionsScreen(
     onRestoreTransaction: (TransactionEntity) -> Unit,
     onBack: (() -> Unit)? = null,
     onMessage: (String) -> Unit = {},
+    initialFilterType: TransactionType? = null,
+    ledgerTitleOverride: String? = null,
+    onAddEntry: ((TransactionType) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -87,7 +102,8 @@ fun TransactionsScreen(
     val currency = state.prefs.currencyCode
 
     var query by remember { mutableStateOf("") }
-    var filterType by remember { mutableStateOf<TransactionType?>(null) }
+    var filterType by remember(initialFilterType) { mutableStateOf(initialFilterType) }
+    var dateRange by remember { mutableStateOf(TxDateRange.ALL) }
     var filterAccountId by remember { mutableStateOf<Long?>(null) }
     var filterCategoryId by remember { mutableStateOf<Long?>(null) }
     var filterMemberId by remember { mutableStateOf<Long?>(null) }
@@ -100,12 +116,44 @@ fun TransactionsScreen(
     val catMap = remember(state.categories) { state.categories.associateBy { it.id } }
     val memberMap = state.allMembersById
 
+    val dateBounds = remember(dateRange, state.currentMonthKey) {
+        when (dateRange) {
+            TxDateRange.ALL -> null
+            TxDateRange.TODAY -> {
+                val cal = Calendar.getInstance()
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val start = cal.timeInMillis
+                start to (start + 24L * 60L * 60L * 1000L)
+            }
+            TxDateRange.THIS_WEEK -> {
+                val cal = Calendar.getInstance()
+                cal.set(Calendar.DAY_OF_WEEK, cal.firstDayOfWeek)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val start = cal.timeInMillis
+                start to (start + 7L * 24L * 60L * 60L * 1000L)
+            }
+            TxDateRange.THIS_MONTH -> DateFormatUtil.monthBoundsMillis(state.currentMonthKey)
+            TxDateRange.LAST_MONTH -> {
+                val cal = Calendar.getInstance()
+                cal.add(Calendar.MONTH, -1)
+                DateFormatUtil.monthBoundsMillis(DateFormatUtil.monthKey(cal.timeInMillis))
+            }
+        }
+    }
+
     val filtered = remember(
-        state.transactions, query, filterType, filterAccountId, filterCategoryId, filterMemberId, sortOrder, memberMap
+        state.transactions, query, filterType, dateBounds, filterAccountId, filterCategoryId, filterMemberId, sortOrder, memberMap
     ) {
         val q = query.trim().lowercase()
         val list = state.transactions.filter { tx ->
             (filterType == null || tx.type == filterType) &&
+                (dateBounds == null || tx.timestamp in dateBounds.first until dateBounds.second) &&
                 (filterAccountId == null || tx.accountId == filterAccountId || tx.toAccountId == filterAccountId) &&
                 (filterCategoryId == null || tx.categoryId == filterCategoryId) &&
                 (filterMemberId == null || tx.memberId == filterMemberId ||
@@ -123,6 +171,13 @@ fun TransactionsScreen(
             TxSortOrder.AMOUNT_DESC -> list.sortedByDescending { it.amountMinor }
             TxSortOrder.AMOUNT_ASC -> list.sortedBy { it.amountMinor }
         }
+    }
+
+    val filteredTotalMinor = remember(filtered) { filtered.sumOf { it.amountMinor } }
+    val resolvedTitle = ledgerTitleOverride ?: when (filterType) {
+        TransactionType.INCOME -> if (isUrdu) "آمدنی لیجر" else "Income Ledger"
+        TransactionType.EXPENSE -> if (isUrdu) "اخراجات لیجر" else "Expense Ledger"
+        else -> strings.transactionsTitle
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -162,7 +217,7 @@ fun TransactionsScreen(
                             }
                         }
                         Text(
-                            text = strings.transactionsTitle,
+                            text = resolvedTitle,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -266,6 +321,85 @@ fun TransactionsScreen(
                 }
             }
 
+            // Total Summary Banner & colorful + Entry button
+            item {
+                val summaryGradient = when (filterType) {
+                    TransactionType.INCOME -> listOf(Color(0xFF047857), Color(0xFF10B981))
+                    TransactionType.EXPENSE -> listOf(Color(0xFFDC2626), Color(0xFFF43F5E))
+                    else -> listOf(fin.heroStart, fin.heroEnd)
+                }
+                val entryTargetType = when (filterType) {
+                    TransactionType.INCOME -> TransactionType.INCOME
+                    TransactionType.EXPENSE -> TransactionType.EXPENSE
+                    else -> TransactionType.EXPENSE
+                }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth().testTag("ledger_summary_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(summaryGradient))
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when (filterType) {
+                                    TransactionType.INCOME -> if (isUrdu) "کل آمدنی" else "Total Income"
+                                    TransactionType.EXPENSE -> if (isUrdu) "کل اخراجات" else "Total Expenses"
+                                    else -> if (isUrdu) "فلٹر شدہ کل رقم" else "Total Shown"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                            Text(
+                                text = MoneyFormat.format(filteredTotalMinor, currency),
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = InterFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.testTag("ledger_summary_total")
+                            )
+                            Text(
+                                text = if (isUrdu) "${filtered.size} اندراجات" else "${filtered.size} entries",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        if (onAddEntry != null) {
+                            Button(
+                                onClick = { onAddEntry(entryTargetType) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = summaryGradient.first()
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.testTag("ledger_add_entry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = if (isUrdu) "اندراج شامل کریں" else "Add Entry",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isUrdu) "اندراج" else "Entry",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 GlassCard(cornerRadius = 18.dp, contentPadding = 4.dp) {
                     OutlinedTextField(
@@ -289,6 +423,47 @@ fun TransactionsScreen(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("tx_search_input")
                     )
+                }
+            }
+
+            // Date range chips
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        GlassPillChip(
+                            label = if (isUrdu) "تمام تاریخیں" else "All Dates",
+                            selected = dateRange == TxDateRange.ALL,
+                            onClick = { dateRange = TxDateRange.ALL }
+                        )
+                    }
+                    item {
+                        GlassPillChip(
+                            label = if (isUrdu) "آج" else "Today",
+                            selected = dateRange == TxDateRange.TODAY,
+                            onClick = { dateRange = TxDateRange.TODAY }
+                        )
+                    }
+                    item {
+                        GlassPillChip(
+                            label = if (isUrdu) "اس ہفتے" else "This Week",
+                            selected = dateRange == TxDateRange.THIS_WEEK,
+                            onClick = { dateRange = TxDateRange.THIS_WEEK }
+                        )
+                    }
+                    item {
+                        GlassPillChip(
+                            label = if (isUrdu) "اس مہینے" else "This Month",
+                            selected = dateRange == TxDateRange.THIS_MONTH,
+                            onClick = { dateRange = TxDateRange.THIS_MONTH }
+                        )
+                    }
+                    item {
+                        GlassPillChip(
+                            label = if (isUrdu) "گزشتہ مہینہ" else "Last Month",
+                            selected = dateRange == TxDateRange.LAST_MONTH,
+                            onClick = { dateRange = TxDateRange.LAST_MONTH }
+                        )
+                    }
                 }
             }
 

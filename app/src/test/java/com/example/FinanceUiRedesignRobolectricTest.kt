@@ -170,6 +170,9 @@ class FinanceUiRedesignRobolectricTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_section_backup"))
+        composeRule.onNodeWithTag("settings_section_backup").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_export_button"))
         composeRule.onAllNodesWithTag("settings_export_button").assertCountEquals(1)
         composeRule.onAllNodesWithTag("settings_import_button").assertCountEquals(1)

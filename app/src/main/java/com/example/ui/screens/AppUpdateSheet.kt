@@ -99,6 +99,22 @@ fun AppUpdateSheet(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onUpdateNow()
+    }
+
+    val requestDownloadWithNotification = {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            !com.example.updater.UpdateNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onUpdateNow()
+        }
+    }
+
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -131,7 +147,7 @@ fun AppUpdateSheet(
         AppUpdateContent(
             updateState = updateState,
             onCheckAgain = onCheckAgain,
-            onUpdateNow = onUpdateNow,
+            onUpdateNow = requestDownloadWithNotification,
             onCancelDownload = onCancelDownload,
             onRemindLater = onRemindLater,
             onInstallClick = triggerInstaller,

@@ -629,6 +629,20 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setDashboardColorAccent(accent: com.example.ui.theme.DashboardColorAccent, customHex: String? = null) {
+        viewModelScope.launch {
+            prefsRepo.setDashboardColorAccent(accent, customHex)
+            showMessage("Dashboard color updated")
+        }
+    }
+
+    fun resetDashboardColorAccent() {
+        viewModelScope.launch {
+            prefsRepo.resetDashboardColorAccent()
+            showMessage("Dashboard color reset to default")
+        }
+    }
+
     fun saveCustomTheme(config: CustomThemeConfig) {
         viewModelScope.launch {
             prefsRepo.saveCustomTheme(config, applyImmediately = true)
@@ -1813,9 +1827,15 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
 
     fun startUpdateDownload() {
         val release = updateFlow.value.availableRelease ?: return
+        val isUrdu = uiState.value.prefs.language.isUrdu
+        UpdateNotificationActionReceiver.onCancelDownloadRequested = { cancelUpdateDownload() }
         downloadJob?.cancel()
         downloadJob = viewModelScope.launch {
-            downloadManager.downloadAndVerify(release) { dlState ->
+            downloadManager.downloadAndVerify(
+                release = release,
+                notifySystem = true,
+                isUrdu = isUrdu,
+            ) { dlState ->
                 updateFlow.update { it.copy(downloadState = dlState) }
             }
         }
@@ -1825,6 +1845,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         downloadManager.cancelDownload()
         downloadJob?.cancel()
         downloadJob = null
+        UpdateNotificationActionReceiver.onCancelDownloadRequested = null
+        UpdateNotificationHelper.cancelDownloadNotification(getApplication())
         updateFlow.update { it.copy(downloadState = UpdateDownloadState.Idle) }
     }
 
@@ -1882,6 +1904,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         assistantQueryJob?.cancel()
         geminiStreamJob?.cancel()
         downloadJob?.cancel()
+        UpdateNotificationActionReceiver.onCancelDownloadRequested = null
         super.onCleared()
     }
 }

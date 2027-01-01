@@ -193,11 +193,24 @@ fun BusinessDashboardScreen(
                                 .size(48.dp)
                                 .testTag("business_assistant_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = "BATVIO Business Assistant",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF2563EB), Color(0xFF7C3AED))
+                                        )
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = "BATVIO Business Assistant",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -382,41 +395,51 @@ fun BusinessDashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Button(
+                    Surface(
                         onClick = { onQuickAction(BusinessQuickAction.OTHER_INCOME) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp)
                             .testTag("business_primary_cash_in"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = fin.income,
-                            contentColor = Color.White,
-                        ),
                     ) {
-                        Text(
-                            text = if (isUrdu) "+ کیش اِن" else "+ Cash In",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF10B981)))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isUrdu) "+ کیش اِن" else "+ Cash In",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
                     }
-                    Button(
+                    Surface(
                         onClick = { onQuickAction(BusinessQuickAction.EXPENSE) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp)
                             .testTag("business_primary_cash_out"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = fin.expense,
-                            contentColor = Color.White,
-                        ),
                     ) {
-                        Text(
-                            text = if (isUrdu) "− کیش آؤٹ" else "− Cash Out",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Brush.linearGradient(listOf(Color(0xFFDC2626), Color(0xFFF43F5E)))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isUrdu) "− کیش آؤٹ" else "− Cash Out",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }
