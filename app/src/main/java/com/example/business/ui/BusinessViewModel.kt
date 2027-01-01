@@ -97,6 +97,9 @@ data class BusinessUiState(
     val customerPayments: List<CustomerPaymentEntity> = emptyList(),
     val supplierPayments: List<SupplierPaymentEntity> = emptyList(),
     val unifiedLedger: List<UnifiedLedgerRow> = emptyList(),
+    val voidedLedgerEntries: List<BusinessLedgerEntryEntity> = emptyList(),
+    val voidedSales: List<SaleEntity> = emptyList(),
+    val voidedPurchases: List<PurchaseEntity> = emptyList(),
     val auditLog: List<BusinessAuditLogEntity> = emptyList(),
     val reports: BusinessFinancialReports? = null,
     val dashboard: BusinessDashboardMetrics = BusinessDashboardMetrics(
@@ -333,6 +336,9 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             customerPayments = docs.customerPayments,
             supplierPayments = docs.supplierPayments,
             unifiedLedger = unified,
+            voidedLedgerEntries = meta.entries.filter { it.isVoided },
+            voidedSales = docs.sales.filter { it.isVoided },
+            voidedPurchases = docs.purchases.filter { it.isVoided },
             auditLog = meta.audit,
             reports = reports,
             dashboard = dashboard,
@@ -1227,6 +1233,39 @@ class BusinessViewModel(application: Application) : AndroidViewModel(application
             runCatching { repo.restoreVoidedLedgerEntry(entryId) }
                 .onSuccess { showMessage("Entry restored") }
                 .onFailure { showMessage(it.message ?: "Could not restore entry") }
+        }
+    }
+
+    fun purgeVoidedLedgerEntry(entryId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.purgeVoidedLedgerEntry(entryId) }
+                .onSuccess { showMessage("Entry permanently deleted") }
+                .onFailure { showMessage(it.message ?: "Could not permanently delete entry") }
+        }
+    }
+
+    fun purgeVoidedSale(saleId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.purgeVoidedSale(saleId) }
+                .onSuccess { showMessage("Sale permanently deleted") }
+                .onFailure { showMessage(it.message ?: "Could not permanently delete sale") }
+        }
+    }
+
+    fun purgeVoidedPurchase(purchaseId: Long) {
+        viewModelScope.launch {
+            runCatching { repo.purgeVoidedPurchase(purchaseId) }
+                .onSuccess { showMessage("Purchase permanently deleted") }
+                .onFailure { showMessage(it.message ?: "Could not permanently delete purchase") }
+        }
+    }
+
+    fun emptyBusinessTrash() {
+        viewModelScope.launch {
+            val bizId = uiState.value.activeBusinessId
+            runCatching { repo.emptyBusinessTrash(bizId) }
+                .onSuccess { showMessage("Business trash cleared") }
+                .onFailure { showMessage(it.message ?: "Could not clear business trash") }
         }
     }
 

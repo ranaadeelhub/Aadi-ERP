@@ -83,6 +83,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.AadiGlassBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.ui.components.MandatoryDeleteReasonDialog
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
@@ -119,6 +120,7 @@ fun TransactionEntrySheet(
     onOpenReceipt: ((TransactionEntity) -> Unit)? = null,
     initialCategoryId: Long? = null,
     onDelete: ((TransactionEntity) -> Unit)? = null,
+    onDeleteWithReason: ((TransactionEntity, String) -> Unit)? = null,
     transactions: List<TransactionEntity> = emptyList(),
     splitsByTxId: Map<Long, List<TransactionSplitEntity>> = emptyMap(),
     onUpdateCustomCategory: ((CategoryEntity, String) -> Unit)? = null,
@@ -232,7 +234,7 @@ fun TransactionEntrySheet(
                                 )
                             }
                         }
-                        if (editingTransaction != null && onDelete != null) {
+                        if (editingTransaction != null && (onDeleteWithReason != null || onDelete != null)) {
                             IconButton(
                                 onClick = { showDeleteConfirm = true },
                                 modifier = Modifier.testTag("tx_entry_header_delete_button")
@@ -856,29 +858,25 @@ fun TransactionEntrySheet(
         }
     }
 
-    if (showDeleteConfirm && editingTransaction != null && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(strings.redesign.deleteConfirmTitle) },
-            text = { Text(strings.redesign.deleteConfirmBody) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete(editingTransaction)
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("tx_delete_confirm_button")
-                ) {
-                    Text(strings.redesign.deleteEntryButton)
+    if (showDeleteConfirm && editingTransaction != null && (onDeleteWithReason != null || onDelete != null)) {
+        val summaryText = "${editingTransaction.note.ifBlank { editingTransaction.type.name }} • ${MoneyFormat.format(editingTransaction.amountMinor, currencyCode)}"
+        MandatoryDeleteReasonDialog(
+            title = if (isUrdu) "لین دین حذف کریں" else "Delete Transaction",
+            itemSummary = summaryText,
+            isUrdu = isUrdu,
+            minLength = 3,
+            reasonInputTag = "tx_delete_reason_input",
+            confirmButtonTag = "tx_delete_confirm_button",
+            onConfirm = { reason ->
+                showDeleteConfirm = false
+                if (onDeleteWithReason != null) {
+                    onDeleteWithReason(editingTransaction, reason)
+                } else {
+                    onDelete?.invoke(editingTransaction)
                 }
+                onDismiss()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(strings.cancel)
-                }
-            }
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 

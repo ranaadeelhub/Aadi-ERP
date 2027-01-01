@@ -129,6 +129,12 @@ interface SaleDao {
     @Update
     suspend fun update(sale: SaleEntity)
 
+    @Query("DELETE FROM sales WHERE id = :id AND isVoided = 1")
+    suspend fun deleteVoidedById(id: Long)
+
+    @Query("DELETE FROM sale_returns WHERE saleId = :saleId")
+    suspend fun deleteReturnsBySale(saleId: Long)
+
     @Query("SELECT * FROM sale_returns WHERE businessId = :businessId ORDER BY returnDateMillis DESC, id DESC")
     fun observeReturns(businessId: Long = 1L): Flow<List<SaleReturnEntity>>
 
@@ -171,6 +177,9 @@ interface PurchaseDao {
     @Update
     suspend fun update(purchase: PurchaseEntity)
 
+    @Query("DELETE FROM purchases WHERE id = :id AND isVoided = 1")
+    suspend fun deleteVoidedById(id: Long)
+
     @Query("SELECT * FROM purchase_items WHERE businessId = :businessId ORDER BY purchaseId DESC, sortOrder ASC, id ASC")
     fun observeAllItems(businessId: Long = 1L): Flow<List<PurchaseItemEntity>>
 
@@ -212,6 +221,18 @@ interface PartyPaymentDao {
 
     @Query("UPDATE supplier_payments SET isVoided = 1 WHERE id = :id")
     suspend fun voidSupplierPayment(id: Long)
+
+    @Query("DELETE FROM customer_payments WHERE saleId = :saleId")
+    suspend fun deleteCustomerPaymentsBySale(saleId: Long)
+
+    @Query("DELETE FROM supplier_payments WHERE purchaseId = :purchaseId")
+    suspend fun deleteSupplierPaymentsByPurchase(purchaseId: Long)
+
+    @Query("DELETE FROM customer_payments WHERE ledgerEntryId = :ledgerEntryId")
+    suspend fun deleteCustomerPaymentsByLedgerEntry(ledgerEntryId: Long)
+
+    @Query("DELETE FROM supplier_payments WHERE ledgerEntryId = :ledgerEntryId")
+    suspend fun deleteSupplierPaymentsByLedgerEntry(ledgerEntryId: Long)
 }
 
 @Dao
@@ -230,6 +251,15 @@ interface BusinessLedgerDao {
 
     @Update
     suspend fun update(entry: BusinessLedgerEntryEntity)
+
+    @Query("DELETE FROM business_ledger_entries WHERE id = :id AND isVoided = 1")
+    suspend fun deleteVoidedById(id: Long)
+
+    @Query("DELETE FROM business_ledger_entries WHERE linkedSaleId = :saleId AND isVoided = 1")
+    suspend fun deleteVoidedBySaleId(saleId: Long)
+
+    @Query("DELETE FROM business_ledger_entries WHERE linkedPurchaseId = :purchaseId AND isVoided = 1")
+    suspend fun deleteVoidedByPurchaseId(purchaseId: Long)
 
     @Query("SELECT * FROM business_audit_log WHERE businessId = :businessId ORDER BY timestamp DESC, id DESC LIMIT 300")
     fun observeAuditLog(businessId: Long = 1L): Flow<List<BusinessAuditLogEntity>>

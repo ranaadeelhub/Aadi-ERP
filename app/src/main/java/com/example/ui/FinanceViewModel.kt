@@ -1118,6 +1118,38 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         softDeleteFamilyMember(member, "Archived by user")
     }
 
+    fun restoreFamilyMember(member: FamilyMemberEntity) {
+        viewModelScope.launch {
+            runCatching { repo.restoreFamilyMember(member) }
+                .onSuccess { showMessage("Member restored") }
+                .onFailure { showMessage(it.message ?: "Could not restore member") }
+        }
+    }
+
+    fun purgeFamilyMember(member: FamilyMemberEntity) {
+        viewModelScope.launch {
+            runCatching { repo.purgeFamilyMember(member) }
+                .onSuccess { showMessage("Member permanently deleted") }
+                .onFailure { showMessage(it.message ?: "Could not permanently delete member") }
+        }
+    }
+
+    fun emptyPersonalTrash() {
+        viewModelScope.launch {
+            runCatching { repo.emptyPersonalTrash() }
+                .onSuccess { showMessage("Trash cleared") }
+                .onFailure { showMessage(it.message ?: "Could not clear trash") }
+        }
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSoundEnabled(enabled) }
+    }
+
+    fun setSelectedSoundId(soundId: String) {
+        viewModelScope.launch { prefsRepo.setSelectedSoundId(soundId) }
+    }
+
     // Categories
     fun addCustomCategory(name: String, type: CategoryType) {
         addCustomCategoryWithIcon(name = name, type = type, iconKey = "custom")
@@ -1459,13 +1491,25 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                         else -> backupManager.exportTransactionsCsv()
                     }
                 }
+                require(payload.isNotEmpty()) { "Generated backup payload is empty" }
                 withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                    val cr = getApplication<Application>().contentResolver
+                    // Prefer "wt" so overwriting an existing larger backup file never leaves trailing garbage bytes.
+                    val stream = runCatching { cr.openOutputStream(uri, "wt") }.getOrNull()
+                        ?: cr.openOutputStream(uri)
+                        ?: error("Cannot open destination file")
+                    stream.buffered().use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
-                    } ?: error("Cannot open destination file")
+                        out.flush()
+                    }
                 }
             }.onSuccess {
-                showMessage("Backup exported successfully (.ffbak)")
+                val label = when (mode) {
+                    "JSON" -> "Backup exported successfully (.json)"
+                    "ENCRYPTED" -> "Backup exported successfully (.ffbak)"
+                    else -> "Backup exported successfully (.csv)"
+                }
+                showMessage(label)
             }.onFailure {
                 showMessage("Export failed: ${it.message}")
             }
@@ -1473,9 +1517,10 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun readBackupTextFromUri(uri: Uri): String {
-        val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+        val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.buffered()?.use {
             it.readBytes()
         } ?: error("Cannot read file")
+        require(bytes.isNotEmpty()) { "Selected backup file is empty." }
         val decoded = when {
             bytes.size >= 3 &&
                 (bytes[0].toInt() and 0xFF) == 0xEF &&
@@ -1500,7 +1545,12 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 withContext(Dispatchers.IO) { readBackupTextFromUri(uri) }
             }.onSuccess { content ->
-                pendingImportFlow.value = PendingImportPayload(content.trim(), isJson, isEncrypted)
+                val prepared = if (isEncrypted) {
+                    com.example.data.security.SecurityManager.unwrapEncodedBackupPayload(content)
+                } else {
+                    content.trim()
+                }
+                pendingImportFlow.value = PendingImportPayload(prepared, isJson, isEncrypted)
             }.onFailure {
                 showMessage("Read failed: ${it.message}")
             }
@@ -1512,17 +1562,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 withContext(Dispatchers.IO) { readBackupTextFromUri(uri) }
             }.onSuccess { rawContent ->
-                val cleaned = rawContent.trim()
-                val isEncrypted = cleaned.startsWith("FFBAK1:", ignoreCase = true)
-                val maybeDecodedJson = if (!isEncrypted && !cleaned.startsWith("{")) {
-                    runCatching {
-                        String(
-                            com.example.data.security.SecurityManager.decodeBase64Flexible(cleaned),
-                            Charsets.UTF_8
-                        ).trim()
-                    }.getOrNull()?.takeIf { it.startsWith("{") }
-                } else null
-                val finalContent = maybeDecodedJson ?: cleaned
+                val finalContent = com.example.data.security.SecurityManager.unwrapEncodedBackupPayload(rawContent)
+                val isEncrypted = finalContent.startsWith("FFBAK1:", ignoreCase = true)
                 val isJson = isEncrypted || finalContent.startsWith("{")
                 pendingImportFlow.value = PendingImportPayload(finalContent, isJson, isEncrypted)
             }.onFailure {
@@ -1565,6 +1606,21 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     pendingImportFlow.value = null
                 }
                 showMessage("Import failed: ${err.message}")
+            }
+        }
+    }
+
+    fun importRecoveredJson(jsonString: String, replaceExisting: Boolean = false) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val summary = unifiedBackupManager.importUnifiedJson(jsonString, replaceExisting)
+                    "Restored: Personal (${summary.personal.transactionsImported} tx), Business (${summary.business.purchasesRestored} purchases, ${summary.business.salesRestored} sales), ${summary.receiptsRestored} receipts"
+                }
+            }.onSuccess { msg ->
+                showMessage(msg)
+            }.onFailure { err ->
+                showMessage("Recovery import failed: ${err.message}")
             }
         }
     }

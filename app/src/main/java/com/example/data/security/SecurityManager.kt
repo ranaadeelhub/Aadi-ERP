@@ -71,9 +71,86 @@ object SecurityManager {
             .replace("\u0000", "")
 
     /**
+     * If a backup file was accidentally wrapped in an extra Base64 layer by a transfer
+     * tool or mail/messaging app, unwraps it once when the decoded UTF-8 text starts
+     * with `FFBAK1:` or `{`. Returns the cleaned input unchanged otherwise.
+     */
+    fun unwrapEncodedBackupPayload(raw: String): String {
+        val cleaned = stripBomAndInvisible(raw).trim().trim('"', '\'')
+        if (cleaned.startsWith("FFBAK1:", ignoreCase = true) || cleaned.startsWith("{")) {
+            return cleaned
+        }
+        if (cleaned.isEmpty()) return cleaned
+        val decoded = runCatching {
+            String(decodeBase64Flexible(cleaned), Charsets.UTF_8)
+        }.getOrNull()?.let { stripBomAndInvisible(it).trim().trim('"', '\'') }
+        return if (decoded != null && (decoded.startsWith("FFBAK1:", ignoreCase = true) || decoded.startsWith("{"))) {
+            decoded
+        } else {
+            cleaned
+        }
+    }
+
+    /**
+     * Exact strict inverse of `Base64.encodeToString(bytes, Base64.NO_WRAP)`.
+     * Strips only BOM/invisible characters and ASCII/NBSP whitespace, validates the
+     * standard Base64 alphabet, padding placement, and block length, and decodes cleanly.
+     */
+    fun decodeBase64Strict(raw: String): ByteArray {
+        val s = stripBomAndInvisible(raw)
+            .replace(" ", "")
+            .replace("\r", "")
+            .replace("\n", "")
+            .replace("\t", "")
+            .replace("\u00A0", "")
+        require(s.isNotEmpty()) {
+            "Backup file appears empty or corrupted (missing Base64 data)."
+        }
+        val firstPad = s.indexOf('=')
+        if (firstPad != -1) {
+            val padSuffix = s.substring(firstPad)
+            if (padSuffix.length > 2 || padSuffix.any { it != '=' }) {
+                throw IllegalArgumentException(
+                    "Backup file appears corrupted or incomplete (invalid Base64 data)."
+                )
+            }
+        }
+        val bodyEnd = if (firstPad == -1) s.length else firstPad
+        for (i in 0 until bodyEnd) {
+            val ch = s[i]
+            val ok = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/'
+            if (!ok) {
+                throw IllegalArgumentException(
+                    "Backup file appears corrupted or incomplete (invalid Base64 data)."
+                )
+            }
+        }
+        if (s.length % 4 != 0) {
+            val unpaddedLen = bodyEnd
+            if (unpaddedLen % 4 == 1) {
+                throw IllegalArgumentException(
+                    "Backup file appears corrupted or incomplete (truncated Base64 data). Please try another copy of your backup file."
+                )
+            }
+            throw IllegalArgumentException(
+                "Backup file appears corrupted or incomplete (invalid Base64 data)."
+            )
+        }
+        return try {
+            Base64.decode(s, Base64.NO_WRAP)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "Backup file appears corrupted or incomplete (invalid Base64 data).",
+                e
+            )
+        }
+    }
+
+    /**
      * Decodes Base64 strings exported by older app versions or modified in transit
      * (BOM, line wraps, spaces, URL-safe `-`/`_`, percent-escaped `%2B`/`%2F`/`%3D`,
-     * missing/extra `=` padding, or wrapping quotes/punctuation).
+     * missing `=` padding, or wrapping quotes/punctuation) without silently hiding
+     * genuinely corrupted non-Base64 characters.
      */
     fun decodeBase64Flexible(raw: String, replaceSpaceWithPlus: Boolean = false): ByteArray {
         var s = stripBomAndInvisible(raw).trim()
@@ -90,18 +167,32 @@ object SecurityManager {
         // Convert URL-safe Base64 alphabet to standard Base64
         s = s.replace('-', '+').replace('_', '/')
         // Handle whitespace (either strip or convert spaces to '+' for form-encoded recovery)
-        s = s.replace("\r", "").replace("\n", "").replace("\t", "")
+        s = s.replace("\r", "").replace("\n", "").replace("\t", "").replace("\u00A0", " ")
         s = if (replaceSpaceWithPlus) {
             s.replace(' ', '+').filter { !it.isWhitespace() }
         } else {
             s.filter { !it.isWhitespace() }
         }
-        // Remove any remaining stray non-Base64 characters (except '=')
-        s = s.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
-        // Normalize padding: strip existing '=' and re-pad cleanly
+        require(s.isNotEmpty()) {
+            "Backup file appears empty or corrupted (missing Base64 data)."
+        }
+        val firstPad = s.indexOf('=')
+        if (firstPad != -1 && s.substring(firstPad).any { it != '=' }) {
+            throw IllegalArgumentException(
+                "Backup file appears corrupted or incomplete (invalid Base64 data)."
+            )
+        }
         val unpadded = s.replace("=", "")
         require(unpadded.isNotEmpty()) {
             "Backup file appears empty or corrupted (missing Base64 data)."
+        }
+        for (ch in unpadded) {
+            val ok = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/'
+            if (!ok) {
+                throw IllegalArgumentException(
+                    "Backup file appears corrupted or incomplete (invalid Base64 data)."
+                )
+            }
         }
         val remainder = unpadded.length % 4
         if (remainder == 1) {
@@ -114,34 +205,84 @@ object SecurityManager {
             3 -> "$unpadded="
             else -> unpadded
         }
-        return Base64.decode(padded, Base64.DEFAULT)
+        return try {
+            Base64.decode(padded, Base64.NO_WRAP)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "Backup file appears corrupted or incomplete (invalid Base64 data).",
+                e
+            )
+        }
+    }
+
+    private fun decryptAesGcm(
+        salt: ByteArray,
+        iv: ByteArray,
+        cipherBytes: ByteArray,
+        passphrase: String,
+    ): String {
+        require(salt.size == 16 && iv.size in 12..16 && cipherBytes.size >= 16) {
+            "Backup file header or data is incomplete or corrupted."
+        }
+        val key = deriveAesKey(passphrase, salt)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+    }
+
+    private fun decryptWithPassphraseCandidates(
+        salt: ByteArray,
+        iv: ByteArray,
+        cipherBytes: ByteArray,
+        passphrase: String,
+    ): String {
+        return try {
+            decryptAesGcm(salt, iv, cipherBytes, passphrase)
+        } catch (e: javax.crypto.AEADBadTagException) {
+            val trimmed = passphrase.trim()
+            if (trimmed.isNotEmpty() && trimmed != passphrase) {
+                decryptAesGcm(salt, iv, cipherBytes, trimmed)
+            } else {
+                throw e
+            }
+        }
     }
 
     fun decryptWithPassphrase(payload: String, passphrase: String): String {
-        val cleaned = stripBomAndInvisible(payload).trim().trim('"', '\'')
+        require(passphrase.isNotEmpty()) { "Passphrase required" }
+        val cleaned = unwrapEncodedBackupPayload(payload)
         val parts = cleaned.split(":").map { it.trim() }
         require(parts.size == 4 && parts[0].equals("FFBAK1", ignoreCase = true)) {
             "Invalid encrypted backup format. Please select a valid .ffbak backup file."
         }
-        val strategies = listOf(false, true)
+        val anyPartContainsSpace = parts[1].contains(' ') || parts[2].contains(' ') || parts[3].contains(' ')
+
+        // 1. Strict decode first (exact match for BATVIO Base64.NO_WRAP exports).
         var lastError: Throwable? = null
+        val strictAttempt = runCatching {
+            val salt = decodeBase64Strict(parts[1])
+            val iv = decodeBase64Strict(parts[2])
+            val cipherBytes = decodeBase64Strict(parts[3])
+            decryptWithPassphraseCandidates(salt, iv, cipherBytes, passphrase)
+        }
+        if (strictAttempt.isSuccess) return strictAttempt.getOrThrow()
+        lastError = strictAttempt.exceptionOrNull()
+        if (lastError is javax.crypto.AEADBadTagException && !anyPartContainsSpace) {
+            throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", lastError)
+        }
+
+        // 2. Flexible compatibility recovery for older/transport-modified backups.
+        val strategies = if (anyPartContainsSpace) listOf(false, true) else listOf(false)
         for (replaceSpace in strategies) {
             val attempt = runCatching {
                 val salt = decodeBase64Flexible(parts[1], replaceSpaceWithPlus = replaceSpace)
                 val iv = decodeBase64Flexible(parts[2], replaceSpaceWithPlus = replaceSpace)
                 val cipherBytes = decodeBase64Flexible(parts[3], replaceSpaceWithPlus = replaceSpace)
-                require(salt.size == 16 && iv.size in 12..16 && cipherBytes.isNotEmpty()) {
-                    "Backup file header or data is incomplete or corrupted."
-                }
-                val key = deriveAesKey(passphrase, salt)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+                decryptWithPassphraseCandidates(salt, iv, cipherBytes, passphrase)
             }
             if (attempt.isSuccess) return attempt.getOrThrow()
             lastError = attempt.exceptionOrNull()
-            // Wrong passphrase won't be fixed by retrying with space-to-plus if strict decode already passed
-            if (lastError is javax.crypto.AEADBadTagException && !replaceSpace && !parts[3].contains(' ')) {
+            if (lastError is javax.crypto.AEADBadTagException && (!anyPartContainsSpace || replaceSpace)) {
                 break
             }
         }

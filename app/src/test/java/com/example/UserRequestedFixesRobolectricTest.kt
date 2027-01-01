@@ -285,4 +285,113 @@ class UserRequestedFixesRobolectricTest {
         assertEquals(90L, saved?.paidPlanDurationDays)
         assertEquals(false, saved?.paidPlansComingSoon)
     }
+
+    @Test
+    fun `backup export import round trip preserves UTF8 Urdu data and distinguishes wrong password from Base64 corruption`() {
+        val sampleJson = """{"backupScope":"UNIFIED_AADI_ERP","schemaVersion":3,"note":"بچت اور کاروبار — Test 2026!","accounts":[],"transactions":[]}"""
+        val pass = "MySecret#2026!"
+        val encrypted = SecurityManager.encryptWithPassphrase(sampleJson, pass)
+        val parts = encrypted.split(":")
+
+        // 1. Export -> write UTF-8 file -> read back -> decrypt (exact round trip)
+        val tmpFile = java.io.File.createTempFile("batvio_roundtrip_", ".ffbak")
+        try {
+            tmpFile.outputStream().buffered().use { out ->
+                out.write(encrypted.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val readBack = tmpFile.inputStream().buffered().use { String(it.readBytes(), Charsets.UTF_8) }
+            assertEquals(sampleJson, SecurityManager.decryptWithPassphrase(readBack, pass))
+            // Keyboard trailing space fallback still succeeds when exact match fails
+            assertEquals(sampleJson, SecurityManager.decryptWithPassphrase(readBack, " $pass "))
+
+            // 2. Wrong password ALWAYS reports passphrase error, never Base64 error
+            try {
+                SecurityManager.decryptWithPassphrase(readBack, "CompletelyWrong99")
+                fail("Expected IllegalArgumentException for wrong passphrase")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("passphrase", ignoreCase = true))
+                assertFalse(e.message.orEmpty().contains("base64", ignoreCase = true))
+            }
+
+            // 3. Double-Base64 wrapped FFBAK1 payload unwraps cleanly
+            val doubleWrapped = android.util.Base64.encodeToString(
+                encrypted.toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP,
+            )
+            assertEquals(encrypted, SecurityManager.unwrapEncodedBackupPayload(doubleWrapped))
+            assertEquals(sampleJson, SecurityManager.decryptWithPassphrase(doubleWrapped, pass))
+            try {
+                SecurityManager.decryptWithPassphrase(doubleWrapped, "WrongPassForWrapped")
+                fail("Expected passphrase error for double-wrapped backup")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("passphrase", ignoreCase = true))
+            }
+
+            // 4. Space-mangled salt/iv/cipher with WRONG password still reports passphrase error
+            val spaceMangled = parts.mapIndexed { idx, p -> if (idx == 0) p else p.replace('+', ' ') }.joinToString(":")
+            try {
+                SecurityManager.decryptWithPassphrase(spaceMangled, "WrongPass")
+                fail("Expected passphrase error for space-mangled backup")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("passphrase", ignoreCase = true))
+            }
+
+            // 5. Invalid Base64 characters (e.g., symbol/binary corruption) report invalid Base64 data
+            val invalidChars = "FFBAK1:${parts[1]}:${parts[2]}:ABCD!!!@@@EFGH"
+            try {
+                SecurityManager.decryptWithPassphrase(invalidChars, pass)
+                fail("Expected invalid Base64 error")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("invalid Base64", ignoreCase = true))
+            }
+
+            // 6. Internal '=' padding corruption reports invalid Base64 data
+            val internalPad = "FFBAK1:${parts[1]}:${parts[2]}:AB=CD=EF"
+            try {
+                SecurityManager.decryptWithPassphrase(internalPad, pass)
+                fail("Expected invalid Base64 error for internal padding")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("invalid Base64", ignoreCase = true))
+            }
+
+            // 7. Extra colon/header mismatch reports invalid encrypted backup format
+            try {
+                SecurityManager.decryptWithPassphrase("$encrypted:extra", pass)
+                fail("Expected format error for extra colon")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("Invalid encrypted backup format", ignoreCase = true))
+            }
+
+            // 8. Truncating write ("wt") over an older larger backup leaves zero trailing bytes
+            val largerOldPayload = encrypted + "EXTRA_OLD_TRAILING_BYTES_12345"
+            tmpFile.writeText(largerOldPayload, Charsets.UTF_8)
+            val shorterNew = SecurityManager.encryptWithPassphrase("""{"backupScope":"PERSONAL","schemaVersion":2,"accounts":[],"transactions":[]}""", pass)
+            java.io.FileOutputStream(tmpFile, /* append = */ false).buffered().use { out ->
+                out.write(shorterNew.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val overwritten = tmpFile.readText(Charsets.UTF_8)
+            assertEquals(shorterNew, overwritten)
+            assertEquals(
+                """{"backupScope":"PERSONAL","schemaVersion":2,"accounts":[],"transactions":[]}""",
+                SecurityManager.decryptWithPassphrase(overwritten, pass),
+            )
+
+            // 9. Modified valid-Base64 ciphertext byte triggers GCM auth failure (not Base64 error)
+            val cipherChars = parts[3].toCharArray()
+            cipherChars[0] = if (cipherChars[0] == 'A') 'B' else 'A'
+            val tampered = "FFBAK1:${parts[1]}:${parts[2]}:${String(cipherChars)}"
+            try {
+                SecurityManager.decryptWithPassphrase(tampered, pass)
+                fail("Expected passphrase/modified error for tampered ciphertext")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("modified", ignoreCase = true) || e.message.orEmpty().contains("passphrase", ignoreCase = true))
+                assertFalse(e.message.orEmpty().contains("base64", ignoreCase = true))
+            }
+        } finally {
+            tmpFile.delete()
+        }
+    }
 }
+

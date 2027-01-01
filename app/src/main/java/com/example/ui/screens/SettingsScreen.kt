@@ -37,6 +37,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -44,12 +46,16 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.AutoDelete
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -93,7 +99,9 @@ import com.example.ui.theme.BatvioAppIcon
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeMode
 import com.example.updater.UpdateAvailability
+import com.example.util.AppSoundEffect
 import com.example.util.DateFormatUtil
+import com.example.util.LocalAppSound
 import com.example.util.SupportedCurrency
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -133,11 +141,18 @@ fun SettingsScreen(
     pendingAdminRequests: Int = 0,
     onOpenMembership: () -> Unit = {},
     onOpenAdminPanel: () -> Unit = {},
+    onImportRecoveredJson: ((String) -> Unit)? = null,
+    onShowMessage: ((String) -> Unit)? = null,
+    onOpenTrashFolder: (() -> Unit)? = null,
+    trashCount: Int = 0,
+    onSoundEnabledChange: ((Boolean) -> Unit)? = null,
+    onSelectedSoundChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val fin = LocalFinanceColors.current
+    val sound = LocalAppSound.current
     val context = LocalContext.current
     val isUrdu = state.prefs.language.isUrdu
 
@@ -145,26 +160,27 @@ fun SettingsScreen(
     var showAutoRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var editedName by remember(state.prefs.userName) { mutableStateOf(state.prefs.userName) }
-    var showEncryptedExportDialog by remember { mutableStateOf(false) }
-    var exportPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var importPassphrase by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var showReplaceConfirmDialog by remember { mutableStateOf(false) }
     var pendingReplacePassphrase by remember { mutableStateOf("") }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
+    var showBackupRecoveryDialog by remember { mutableStateOf(false) }
     var hasNotifPerm by remember { mutableStateOf(LocalNotificationHelper.hasPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasNotifPerm = granted
     }
 
-    val exportEncLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val pass = exportPassphrase
-        exportPassphrase = ""
-        uri?.let { onExportUri(it, "ENCRYPTED", pass) }
+    val exportDirectJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let {
+            sound.playSuccess()
+            onExportUri(it, "JSON", "")
+        }
     }
 
     val importUnifiedLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { picked ->
+            sound.playTap()
             if (onPrepareAutoImportUri != null) {
                 onPrepareAutoImportUri(picked)
             } else {
@@ -651,13 +667,230 @@ fun SettingsScreen(
                 }
             }
 
-            // Local Backup & Restore — Unified Single Export & Single Import Button
+            // Sound & Button Effects Card with Selectable Sound List & Live Preview
+            if (onSoundEnabledChange != null || onSelectedSoundChange != null) {
+                item {
+                    val activeEffect = AppSoundEffect.fromId(state.prefs.selectedSoundId)
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        modifier = Modifier.testTag("settings_sound_card"),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.prefs.soundEnabled && activeEffect != AppSoundEffect.OFF) {
+                                                Icons.AutoMirrored.Filled.VolumeUp
+                                            } else {
+                                                Icons.AutoMirrored.Filled.VolumeOff
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = if (isUrdu) "بٹن ساؤنڈ اور ایفیکٹس" else "Sound & Button Effects",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = if (isUrdu) {
+                                                "اپنی پسند کی آواز منتخب کریں اور سنیں"
+                                            } else {
+                                                "Pick a tap & action sound from the list"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = state.prefs.soundEnabled && activeEffect != AppSoundEffect.OFF,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled && activeEffect == AppSoundEffect.OFF) {
+                                            onSelectedSoundChange?.invoke(AppSoundEffect.SOFT_POP.id)
+                                            sound.preview(AppSoundEffect.SOFT_POP)
+                                        } else {
+                                            onSoundEnabledChange?.invoke(enabled)
+                                            if (enabled) sound.preview(activeEffect)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("settings_sound_enabled_switch"),
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AppSoundEffect.selectablePresets.forEach { preset ->
+                                    val isSelected = activeEffect == preset
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        border = if (isSelected) {
+                                            BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            onSelectedSoundChange?.invoke(preset.id)
+                                            sound.preview(preset)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("settings_sound_item_${preset.id}"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = when {
+                                                    isSelected -> Icons.Outlined.CheckCircle
+                                                    preset == AppSoundEffect.OFF -> Icons.AutoMirrored.Filled.VolumeOff
+                                                    else -> Icons.Filled.MusicNote
+                                                },
+                                                contentDescription = null,
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (isUrdu) preset.labelUr else preset.labelEn,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = if (isUrdu) preset.descUr else preset.descEn,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (preset != AppSoundEffect.OFF) {
+                                                IconButton(
+                                                    onClick = { sound.preview(preset) },
+                                                    modifier = Modifier.testTag("settings_sound_preview_${preset.id}"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PlayArrow,
+                                                        contentDescription = if (isUrdu) "آواز چلائیں" else "Preview sound",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Trash Folder Card — Recover or Permanently Delete Items
+            if (onOpenTrashFolder != null) {
+                item {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        onClick = {
+                            sound.playTap()
+                            onOpenTrashFolder()
+                        },
+                        modifier = Modifier.testTag("settings_trash_folder_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.errorContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoDelete,
+                                    contentDescription = if (isUrdu) "ٹریش فولڈر" else "Trash Folder",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isUrdu) "ٹریش فولڈر (بحالی اور مستقل حذف)" else "Trash Folder",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (isUrdu) {
+                                        "حذف شدہ ٹرانزیکشنز، ممبرز اور بزنس ریکارڈز وجہ کے ساتھ"
+                                    } else {
+                                        "Recover or permanently delete removed items with reasons"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (trashCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.error,
+                                ) {
+                                    Text(
+                                        text = trashCount.toString(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onError,
+                                        modifier = Modifier
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            .testTag("settings_trash_count_badge"),
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Local Backup & Restore — Direct One-Tap Export & Import (NO Passphrase Required!)
             item {
                 GlassCard(cornerRadius = 22.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = strings.redesign.backupEncryptedOption,
+                            text = if (isUrdu) {
+                                "اب ڈیٹا ایکسپورٹ اور امپورٹ کے لیے کوئی کوڈ یا پاس ورڈ لگانے کی ضرورت نہیں۔ صرف ایک کلک پر محفوظ کریں یا واپس لائیں۔ (پرانی انکرپٹڈ .ffbak فائلیں بھی سپورٹڈ ہیں)"
+                            } else {
+                                "No passphrase or code required — export and import your full Personal & Business backup in one tap. Legacy encrypted .ffbak files remain supported."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -666,24 +899,49 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { showEncryptedExportDialog = true },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_export_button")
+                                onClick = {
+                                    sound.playTap()
+                                    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US)
+                                        .format(java.util.Date())
+                                    exportDirectJsonLauncher.launch("batvio_backup_$stamp.json")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("settings_export_button")
                             ) {
                                 Icon(Icons.Filled.CloudUpload, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.redesign.exportData, maxLines = 1)
+                                Text(strings.redesign.exportData, maxLines = 1, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
+                                    sound.playTap()
                                     importUnifiedLauncher.launch(
-                                        arrayOf("application/json", "text/csv", "text/comma-separated-values", "*/*")
+                                        arrayOf("application/json", "text/csv", "text/comma-separated-values", "application/octet-stream", "*/*")
                                     )
                                 },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_import_button")
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("settings_import_button")
                             ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.redesign.importData, maxLines = 1)
+                                Text(strings.redesign.importData, maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (onImportRecoveredJson != null) {
+                            TextButton(
+                                onClick = {
+                                    sound.playTap()
+                                    showBackupRecoveryDialog = true
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_recover_backup_button")
+                            ) {
+                                Text(
+                                    text = if (isUrdu) "پرانا انکرپٹڈ (.ffbak) بیک اپ ریکوری ٹول" else "Old Encrypted (.ffbak) Recovery Tool",
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -1085,70 +1343,13 @@ fun SettingsScreen(
         )
     }
 
-    if (showEncryptedExportDialog) {
-        Dialog(
-            onDismissRequest = {
-                exportPassphrase = ""
-                showEncryptedExportDialog = false
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, fin.glassBorder),
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-                    .widthIn(max = 460.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = strings.exportEncrypted,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = strings.redesign.backupEncryptedOption,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = exportPassphrase,
-                        onValueChange = { exportPassphrase = it },
-                        label = { Text(strings.passphraseLabel) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("export_passphrase_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = {
-                                exportPassphrase = ""
-                                showEncryptedExportDialog = false
-                            }
-                        ) { Text(strings.cancel) }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            enabled = exportPassphrase.isNotBlank(),
-                            onClick = {
-                                showEncryptedExportDialog = false
-                                exportEncLauncher.launch("aadi_erp_secure.ffbak")
-                            },
-                            modifier = Modifier.testTag("export_confirm_ffbak_button")
-                        ) { Text(strings.save) }
-                    }
-                }
-            }
+
+
+    androidx.compose.runtime.LaunchedEffect(state.pendingImport == null) {
+        if (state.pendingImport == null) {
+            importPassphrase = ""
+            pendingReplacePassphrase = ""
+            showReplaceConfirmDialog = false
         }
     }
 
@@ -1174,9 +1375,7 @@ fun SettingsScreen(
                 Button(
                     enabled = !pending.isEncrypted || importPassphrase.isNotBlank(),
                     onClick = {
-                        val pass = importPassphrase
-                        importPassphrase = ""
-                        onConfirmImport(false, pass)
+                        onConfirmImport(false, importPassphrase)
                     }
                 ) { Text(strings.mergeSkipDuplicates) }
             },
@@ -1220,7 +1419,6 @@ fun SettingsScreen(
                     onClick = {
                         val pass = pendingReplacePassphrase
                         pendingReplacePassphrase = ""
-                        importPassphrase = ""
                         showReplaceConfirmDialog = false
                         onConfirmImport(true, pass)
                     }
@@ -1234,6 +1432,15 @@ fun SettingsScreen(
                     }
                 ) { Text(strings.cancel) }
             }
+        )
+    }
+
+    if (showBackupRecoveryDialog && onImportRecoveredJson != null) {
+        BackupRecoveryDialog(
+            isUrdu = isUrdu,
+            onImportRecoveredJson = onImportRecoveredJson,
+            onMessage = { msg -> onShowMessage?.invoke(msg) },
+            onDismiss = { showBackupRecoveryDialog = false },
         )
     }
 }

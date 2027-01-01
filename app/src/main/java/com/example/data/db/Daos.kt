@@ -55,6 +55,12 @@ interface FamilyMemberDao {
     @Query("UPDATE family_members SET isDeleted = 1, deletedAt = :deletedAt, deletionReason = :reason WHERE id = :id")
     suspend fun softDelete(id: Long, deletedAt: Long, reason: String)
 
+    @Query("UPDATE family_members SET isDeleted = 0, deletedAt = NULL, deletionReason = NULL WHERE id = :id")
+    suspend fun restore(id: Long)
+
+    @Query("DELETE FROM family_members WHERE id = :id")
+    suspend fun purge(id: Long)
+
     @Delete
     suspend fun delete(member: FamilyMemberEntity)
 }

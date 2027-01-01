@@ -111,7 +111,8 @@ class UnifiedAppBackupManager(
         jsonString: String,
         replaceExisting: Boolean,
     ): UnifiedBackupSummary {
-        val root = JSONObject(jsonString)
+        val cleanedJson = SecurityManager.stripBomAndInvisible(jsonString).trim()
+        val root = JSONObject(cleanedJson)
         val scope = root.optString("backupScope", "")
 
         return when {

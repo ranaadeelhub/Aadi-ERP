@@ -97,6 +97,7 @@ import com.example.ui.components.AmountText
 import com.example.ui.components.FamilyMemberAvatar
 import com.example.ui.components.FamilyRelationType
 import com.example.ui.components.FamilyRelationshipPicker
+import com.example.ui.components.MandatoryDeleteReasonDialog
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.DateFormatUtil
@@ -979,25 +980,18 @@ private fun LoansSection(
     }
 
     deleteTarget?.let { loan ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("${pStr.deleteLoan}: ${loan.personName}") },
-            text = { Text(pStr.deleteLoanConfirm) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteLoan(loan.id)
-                        deleteTarget = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("loan_confirm_delete_button")
-                ) {
-                    Text(pStr.deleteLoan, color = Color.White)
-                }
+        MandatoryDeleteReasonDialog(
+            title = "${pStr.deleteLoan}: ${loan.personName}",
+            itemSummary = "${loan.personName} • ${MoneyFormat.format(loan.principalMinor, currency)}",
+            isUrdu = isUrdu,
+            minLength = 4,
+            confirmLabel = pStr.deleteLoan,
+            confirmButtonTag = "loan_confirm_delete_button",
+            onConfirm = { _ ->
+                onDeleteLoan(loan.id)
+                deleteTarget = null
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text(strings.cancel) }
-            }
+            onDismiss = { deleteTarget = null },
         )
     }
 }
@@ -1020,6 +1014,7 @@ private fun BillsSection(
     var showAddOrEdit by remember { mutableStateOf(false) }
     var editingBill by remember { mutableStateOf<BillEntity?>(null) }
     var payingBill by remember { mutableStateOf<BillEntity?>(null) }
+    var deletingBill by remember { mutableStateOf<BillEntity?>(null) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(strings.billsTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -1071,7 +1066,7 @@ private fun BillsSection(
                         Icon(Icons.Filled.Edit, contentDescription = pStr.editBill, tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
-                        onClick = { onDeleteBill(bill.id) },
+                        onClick = { deletingBill = bill },
                         modifier = Modifier.testTag("bill_delete_${bill.id}")
                     ) {
                         Icon(Icons.Filled.Delete, contentDescription = strings.deleteTransaction)
@@ -1187,6 +1182,21 @@ private fun BillsSection(
             onDismiss = { payingBill = null }
         )
     }
+
+    deletingBill?.let { bill ->
+        MandatoryDeleteReasonDialog(
+            title = if (isUrdu) "بل حذف کریں" else "Delete Bill",
+            itemSummary = "${bill.title} • ${MoneyFormat.format(bill.amountMinor, currency)}",
+            isUrdu = isUrdu,
+            minLength = 4,
+            confirmButtonTag = "bill_confirm_delete_button",
+            onConfirm = { _ ->
+                onDeleteBill(bill.id)
+                deletingBill = null
+            },
+            onDismiss = { deletingBill = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -1207,6 +1217,7 @@ private fun InstallmentsSection(
     var showAddOrEdit by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<InstallmentEntity?>(null) }
     var payingItem by remember { mutableStateOf<InstallmentEntity?>(null) }
+    var deletingItem by remember { mutableStateOf<InstallmentEntity?>(null) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(strings.installmentsTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -1247,7 +1258,7 @@ private fun InstallmentsSection(
                             Icon(Icons.Filled.Edit, contentDescription = pStr.editInstallment, tint = MaterialTheme.colorScheme.primary)
                         }
                         IconButton(
-                            onClick = { onDeleteInstallment(item.id) },
+                            onClick = { deletingItem = item },
                             modifier = Modifier.testTag("installment_delete_${item.id}")
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = pStr.deleteInstallment, tint = MaterialTheme.colorScheme.error)
@@ -1398,6 +1409,21 @@ private fun InstallmentsSection(
             onDismiss = { payingItem = null }
         )
     }
+
+    deletingItem?.let { item ->
+        MandatoryDeleteReasonDialog(
+            title = pStr.deleteInstallment,
+            itemSummary = "${item.title} • ${MoneyFormat.format(item.monthlyInstallmentMinor, currency)}",
+            isUrdu = isUrdu,
+            minLength = 4,
+            confirmButtonTag = "installment_confirm_delete_button",
+            onConfirm = { _ ->
+                onDeleteInstallment(item.id)
+                deletingItem = null
+            },
+            onDismiss = { deletingItem = null },
+        )
+    }
 }
 
 @Composable
@@ -1413,10 +1439,12 @@ private fun CommitteesSection(
     val strings = LocalAppStrings.current
     val pStr = strings.personalUpgrade
     val currency = state.prefs.currencyCode
+    val isUrdu = state.prefs.language.isUrdu
     val activeAccounts = state.accounts.filter { !it.isArchived }
     var showAddOrEdit by remember { mutableStateOf(false) }
     var editingCommittee by remember { mutableStateOf<CommitteeEntity?>(null) }
     var payActionTarget by remember { mutableStateOf<Pair<CommitteeEntity, Boolean>?>(null) } // Boolean = isPayout
+    var deletingCommittee by remember { mutableStateOf<CommitteeEntity?>(null) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(strings.committeesTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -1455,7 +1483,7 @@ private fun CommitteesSection(
                             Icon(Icons.Filled.Edit, contentDescription = pStr.editCommittee, tint = MaterialTheme.colorScheme.primary)
                         }
                         IconButton(
-                            onClick = { onDeleteCommittee(c.id) },
+                            onClick = { deletingCommittee = c },
                             modifier = Modifier.testTag("committee_delete_${c.id}")
                         ) {
                             Icon(Icons.Filled.Delete, contentDescription = pStr.deleteCommittee, tint = MaterialTheme.colorScheme.error)
@@ -1568,6 +1596,21 @@ private fun CommitteesSection(
             onDismiss = { payActionTarget = null }
         )
     }
+
+    deletingCommittee?.let { c ->
+        MandatoryDeleteReasonDialog(
+            title = pStr.deleteCommittee,
+            itemSummary = "${c.name} • ${MoneyFormat.format(c.totalAmountMinor, currency)}",
+            isUrdu = isUrdu,
+            minLength = 4,
+            confirmButtonTag = "committee_confirm_delete_button",
+            onConfirm = { _ ->
+                onDeleteCommittee(c.id)
+                deletingCommittee = null
+            },
+            onDismiss = { deletingCommittee = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -1589,6 +1632,7 @@ private fun RecurringSection(
     val activeAccounts = state.accounts.filter { !it.isArchived }
     var showAddOrEdit by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<RecurringRuleEntity?>(null) }
+    var deletingRule by remember { mutableStateOf<RecurringRuleEntity?>(null) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(strings.recurringTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -1635,7 +1679,7 @@ private fun RecurringSection(
                         Icon(Icons.Filled.Edit, contentDescription = pStr.editRecurring, tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
-                        onClick = { onDeleteRecurring(r.id) },
+                        onClick = { deletingRule = r },
                         modifier = Modifier.testTag("recurring_delete_${r.id}")
                     ) {
                         Icon(Icons.Filled.Delete, contentDescription = strings.deleteTransaction)
@@ -1772,6 +1816,21 @@ private fun RecurringSection(
                 DatePicker(state = pickerState)
             }
         }
+    }
+
+    deletingRule?.let { r ->
+        MandatoryDeleteReasonDialog(
+            title = if (isUrdu) "بار بار انٹری حذف کریں" else "Delete Recurring Rule",
+            itemSummary = "${r.title} • ${MoneyFormat.format(r.amountMinor, currency)}",
+            isUrdu = isUrdu,
+            minLength = 4,
+            confirmButtonTag = "recurring_confirm_delete_button",
+            onConfirm = { _ ->
+                onDeleteRecurring(r.id)
+                deletingRule = null
+            },
+            onDismiss = { deletingRule = null },
+        )
     }
 }
 

@@ -191,6 +191,36 @@ class FinanceRepository(private val db: AppDatabase) {
         softDeleteFamilyMember(member.id, "Archived by user")
     }
 
+    suspend fun restoreFamilyMember(member: FamilyMemberEntity) {
+        memberDao.restore(member.id)
+    }
+
+    suspend fun purgeFamilyMember(member: FamilyMemberEntity) {
+        memberDao.purge(member.id)
+    }
+
+    suspend fun emptyPersonalTrash() {
+        db.withTransaction {
+            val deletedTxs = txDao.getAllOnce().filter { it.isDeleted }
+            deletedTxs.forEach { tx ->
+                txDao.insertAudit(
+                    TransactionAuditEntity(
+                        transactionId = tx.id,
+                        action = "PURGE",
+                        summary = "Emptied from Trash • ${tx.type.name}: ${tx.note}",
+                        previousAmountMinor = tx.amountMinor,
+                        newAmountMinor = null,
+                    )
+                )
+                txDao.purge(tx.id)
+            }
+            val deletedMembers = memberDao.getAllOnce().filter { it.isDeleted }
+            deletedMembers.forEach { member ->
+                memberDao.purge(member.id)
+            }
+        }
+    }
+
     // Categories
     suspend fun createCustomCategory(
         name: String,

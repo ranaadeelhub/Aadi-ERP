@@ -161,9 +161,14 @@ fun BusinessShell(
                 runCatching {
                     val json = viewModel.exportBusinessBackupJson()
                     withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                        val cr = context.contentResolver
+                        val stream = runCatching { cr.openOutputStream(uri, "wt") }.getOrNull()
+                            ?: cr.openOutputStream(uri)
+                            ?: error("Could not open backup destination")
+                        stream.buffered().use { out ->
                             out.write(json.toByteArray(Charsets.UTF_8))
-                        } ?: error("Could not open backup destination")
+                            out.flush()
+                        }
                     }
                 }.onSuccess {
                     snackbarHostState.showSnackbar("Business backup exported successfully.")

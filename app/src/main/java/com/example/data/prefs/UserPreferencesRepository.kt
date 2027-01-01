@@ -54,6 +54,8 @@ data class UserPreferences(
     val selectedAppIconId: String = "classic_b",
     val ledgerDesign: LedgerDesignConfig = LedgerDesignConfig(),
     val profileAppearances: Map<String, ProfileAppearanceConfig> = emptyMap(),
+    val soundEnabled: Boolean = true,
+    val selectedSoundId: String = "soft_pop",
 ) {
     val activeCustomTheme: CustomThemeConfig?
         get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
@@ -115,6 +117,8 @@ class UserPreferencesRepository(private val context: Context) {
         val SELECTED_APP_ICON_ID = stringPreferencesKey("selected_app_icon_id")
         val LEDGER_DESIGN_JSON = stringPreferencesKey("ledger_design_json")
         val PROFILE_APPEARANCES_JSON = stringPreferencesKey("profile_appearances_json")
+        val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+        val SELECTED_SOUND_ID = stringPreferencesKey("selected_sound_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -152,6 +156,8 @@ class UserPreferencesRepository(private val context: Context) {
             selectedAppIconId = prefs[Keys.SELECTED_APP_ICON_ID] ?: "classic_b",
             ledgerDesign = LedgerDesignConfig.fromJson(prefs[Keys.LEDGER_DESIGN_JSON]),
             profileAppearances = ProfileAppearanceConfig.deserializeMap(prefs[Keys.PROFILE_APPEARANCES_JSON]),
+            soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
+            selectedSoundId = prefs[Keys.SELECTED_SOUND_ID] ?: "soft_pop",
         )
     }
 
@@ -291,6 +297,17 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSelectedAppIcon(iconId: String) {
         context.dataStore.edit { it[Keys.SELECTED_APP_ICON_ID] = iconId }
+    }
+
+    suspend fun setSoundEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setSelectedSoundId(soundId: String) {
+        context.dataStore.edit {
+            it[Keys.SELECTED_SOUND_ID] = soundId
+            it[Keys.SOUND_ENABLED] = soundId != "off"
+        }
     }
 
     suspend fun setLedgerDesign(config: LedgerDesignConfig) {

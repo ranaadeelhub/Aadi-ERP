@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -171,11 +173,8 @@ class FinanceUiRedesignRobolectricTest {
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_export_button"))
         composeRule.onAllNodesWithTag("settings_export_button").assertCountEquals(1)
         composeRule.onAllNodesWithTag("settings_import_button").assertCountEquals(1)
-
-        composeRule.onNodeWithTag("settings_export_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("export_passphrase_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_confirm_ffbak_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("export_passphrase_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("export_confirm_ffbak_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("export_format_json").assertCountEquals(0)
         composeRule.onAllNodesWithTag("export_format_csv").assertCountEquals(0)
     }
@@ -219,12 +218,15 @@ class FinanceUiRedesignRobolectricTest {
         assertEquals(112L, savedCatId)
         assertEquals("Food", savedNote)
 
-        // Now verify delete inside existing ledger entry
+        // Now verify delete inside existing ledger entry requires a mandatory reason
         editingState = sampleTx
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tx_entry_header_delete_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tx_delete_confirm_button").performClick()
+        composeRule.onNodeWithTag("tx_delete_confirm_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("tx_delete_reason_input").performTextInput("Wrong entry amount")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tx_delete_confirm_button").assertIsEnabled().performClick()
         assertNotNull(deletedTx)
         assertEquals(sampleTx.id, deletedTx?.id)
     }

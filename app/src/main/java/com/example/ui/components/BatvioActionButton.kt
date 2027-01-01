@@ -38,10 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalFinanceColors
+import com.example.util.LocalAppSound
 
 /**
  * Unified interaction states for primary and secondary action buttons across BATVIO.
@@ -67,11 +70,16 @@ fun BatvioActionButton(
     errorText: String? = null,
 ) {
     val fin = LocalFinanceColors.current
+    val sound = LocalAppSound.current
+    val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
         label = "btn_press_scale",
     )
     val isBusy = actionState == BatvioActionState.PROCESSING
@@ -82,7 +90,7 @@ fun BatvioActionButton(
     }
     val containerColor by animateColorAsState(
         targetValue = targetContainer,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 200),
         label = "btn_container_color",
     )
     val targetContent = when (actionState) {
@@ -92,10 +100,21 @@ fun BatvioActionButton(
     }
 
     Button(
-        onClick = { if (!isBusy) onClick() },
+        onClick = {
+            if (!isBusy) {
+                sound.playTap()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+        },
         enabled = enabled && !isBusy,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 2.dp,
+            pressedElevation = 0.dp,
+            disabledElevation = 0.dp,
+        ),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = targetContent,
@@ -201,11 +220,16 @@ fun BatvioOutlinedActionButton(
     errorText: String? = null,
 ) {
     val fin = LocalFinanceColors.current
+    val sound = LocalAppSound.current
+    val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
         label = "outlined_btn_press_scale",
     )
     val isBusy = actionState == BatvioActionState.PROCESSING
@@ -216,12 +240,18 @@ fun BatvioOutlinedActionButton(
     }
     val tintColor by animateColorAsState(
         targetValue = targetTint,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 200),
         label = "outlined_btn_tint",
     )
 
     OutlinedButton(
-        onClick = { if (!isBusy) onClick() },
+        onClick = {
+            if (!isBusy) {
+                sound.playTap()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+        },
         enabled = enabled && !isBusy,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),

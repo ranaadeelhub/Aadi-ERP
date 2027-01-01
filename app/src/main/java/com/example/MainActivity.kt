@@ -104,6 +104,9 @@ import com.example.data.prefs.AppSection
 import com.example.ui.theme.ProfileAppearanceKeys
 import com.example.i18n.EnglishStrings
 import com.example.i18n.LocalAppStrings
+import com.example.util.AndroidAppSoundController
+import com.example.util.AppSoundEffect
+import com.example.util.LocalAppSound
 import com.example.i18n.UrduStrings
 import com.example.membership.MembershipEntitlements
 import com.example.membership.MembershipViewModel
@@ -136,6 +139,7 @@ import com.example.ui.screens.SmartAssistantScreen
 import com.example.ui.screens.TransactionEntrySheet
 import com.example.ui.screens.TransactionReceiptSheet
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.TrashFolderScreen
 import com.example.ui.theme.FamilyFinanceTheme
 import com.example.ui.theme.LocalFinanceColors
 import com.example.updater.UpdateNotificationHelper
@@ -218,9 +222,19 @@ fun FamilyFinanceApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val appContext = LocalContext.current
+    val appSoundController = remember(appContext, state.prefs.soundEnabled, state.prefs.selectedSoundId) {
+        AndroidAppSoundController(
+            context = appContext,
+            enabled = state.prefs.soundEnabled,
+            selectedSound = AppSoundEffect.fromId(state.prefs.selectedSoundId),
+        )
+    }
+
     CompositionLocalProvider(
         LocalAppStrings provides strings,
-        LocalLayoutDirection provides layoutDir
+        LocalLayoutDirection provides layoutDir,
+        LocalAppSound provides appSoundController,
     ) {
         FamilyFinanceTheme(
             themeMode = activeAppearance.themeMode,
@@ -301,6 +315,7 @@ fun FamilyFinanceApp(
                                 state = state,
                                 viewModel = viewModel,
                                 membershipViewModel = membershipViewModel,
+                                businessViewModel = businessViewModel,
                                 businessProfiles = bizState.profiles,
                                 onSwitchToBusiness = { bizId ->
                                     businessViewModel.switchBusinessProfile(bizId)
@@ -383,6 +398,7 @@ private fun MainShell(
     state: FinanceUiState,
     viewModel: FinanceViewModel,
     membershipViewModel: MembershipViewModel,
+    businessViewModel: BusinessViewModel,
     businessProfiles: List<BusinessProfileEntity> = emptyList(),
     onSwitchToBusiness: (Long) -> Unit = {},
     onCreateBusinessProfile: (String) -> Unit = {},
@@ -390,6 +406,7 @@ private fun MainShell(
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val context = LocalContext.current
+    val bizState by businessViewModel.uiState.collectAsStateWithLifecycle()
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val isAssistantProcessing by viewModel.isAssistantProcessing.collectAsStateWithLifecycle()
     val useCloudAi by viewModel.useCloudAi.collectAsStateWithLifecycle()
@@ -404,6 +421,7 @@ private fun MainShell(
     var showMembershipScreen by remember { mutableStateOf(false) }
     var showUpgradeScreen by remember { mutableStateOf(false) }
     var showAdminScreen by remember { mutableStateOf(false) }
+    var showTrashScreen by remember { mutableStateOf(false) }
     var initialReportsTab by remember { mutableStateOf(ReportsTab.OVERVIEW) }
     var showEntrySheet by remember { mutableStateOf(false) }
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -423,9 +441,12 @@ private fun MainShell(
     }
 
     val isSubScreenOpen = showTransactionsScreen || showAppearanceScreen || showAssistantScreen ||
-        activeCategoryLedger != null || showMembershipScreen || showUpgradeScreen || showAdminScreen
+        activeCategoryLedger != null || showMembershipScreen || showUpgradeScreen || showAdminScreen ||
+        showTrashScreen
 
-    if (showUpgradeScreen) {
+    if (showTrashScreen) {
+        BackHandler { showTrashScreen = false }
+    } else if (showUpgradeScreen) {
         BackHandler { showUpgradeScreen = false }
     } else if (showAdminScreen) {
         BackHandler { showAdminScreen = false }
@@ -615,6 +636,26 @@ private fun MainShell(
                             onDismissBanner = membershipViewModel::clearBanner,
                             onDismissError = membershipViewModel::clearError,
                             onBack = { showMembershipScreen = false },
+                        )
+                    } else if (showTrashScreen) {
+                        TrashFolderScreen(
+                            state = state,
+                            bizState = bizState,
+                            onRestoreTransaction = viewModel::restoreTransaction,
+                            onPurgeTransaction = viewModel::purgeTransaction,
+                            onRestoreMember = viewModel::restoreFamilyMember,
+                            onPurgeMember = viewModel::purgeFamilyMember,
+                            onRestoreBizSale = businessViewModel::restoreDeletedSale,
+                            onPurgeBizSale = businessViewModel::purgeVoidedSale,
+                            onRestoreBizPurchase = businessViewModel::restoreDeletedPurchase,
+                            onPurgeBizPurchase = businessViewModel::purgeVoidedPurchase,
+                            onRestoreBizLedger = businessViewModel::restoreVoidedLedgerEntry,
+                            onPurgeBizLedger = businessViewModel::purgeVoidedLedgerEntry,
+                            onEmptyAllTrash = {
+                                viewModel.emptyPersonalTrash()
+                                businessViewModel.emptyBusinessTrash()
+                            },
+                            onBack = { showTrashScreen = false },
                         )
                     } else if (showAppearanceScreen) {
                         val personalAppearance = state.prefs.appearanceFor(ProfileAppearanceKeys.PERSONAL)
@@ -824,6 +865,27 @@ private fun MainShell(
                                 pendingAdminRequests = membershipState.analytics.pendingRequests,
                                 onOpenMembership = { showMembershipScreen = true },
                                 onOpenAdminPanel = { showAdminScreen = true },
+                                onImportRecoveredJson = viewModel::importRecoveredJson,
+                                onShowMessage = viewModel::showMessage,
+                                onOpenTrashFolder = { showTrashScreen = true },
+                                trashCount = remember(
+                                    state.deletedTransactions,
+                                    state.deletedMembers,
+                                    bizState.voidedSales,
+                                    bizState.voidedPurchases,
+                                    bizState.voidedLedgerEntries,
+                                ) {
+                                    val saleIds = bizState.voidedSales.map { it.id }.toSet()
+                                    val purIds = bizState.voidedPurchases.map { it.id }.toSet()
+                                    val standaloneBiz = bizState.voidedLedgerEntries.count { e ->
+                                        !(e.linkedSaleId != null && e.linkedSaleId in saleIds) &&
+                                            !(e.linkedPurchaseId != null && e.linkedPurchaseId in purIds)
+                                    }
+                                    state.deletedTransactions.size + state.deletedMembers.size +
+                                        bizState.voidedSales.size + bizState.voidedPurchases.size + standaloneBiz
+                                },
+                                onSoundEnabledChange = viewModel::setSoundEnabled,
+                                onSelectedSoundChange = viewModel::setSelectedSoundId,
                             )
                         }
                     }
@@ -906,6 +968,9 @@ private fun MainShell(
             },
             initialCategoryId = initialCategoryIdForEntry,
             onDelete = viewModel::deleteTransaction,
+            onDeleteWithReason = { tx, reason ->
+                viewModel.deleteTransactionWithReason(tx, reason)
+            },
             transactions = state.transactions,
             splitsByTxId = state.splitsByTxId,
             onUpdateCustomCategory = viewModel::updateCustomCategory,

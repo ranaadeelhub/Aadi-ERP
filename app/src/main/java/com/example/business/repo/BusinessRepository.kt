@@ -1864,6 +1864,101 @@ class BusinessRepository(private val db: BusinessDatabase) {
         )
     }
 
+    suspend fun purgeVoidedSale(saleId: Long) = db.withTransaction {
+        val existing = db.saleDao().getById(saleId) ?: return@withTransaction
+        require(existing.isVoided) { "Only voided/trashed sales can be permanently deleted." }
+        db.partyPaymentDao().deleteCustomerPaymentsBySale(saleId)
+        db.saleDao().deleteReturnsBySale(saleId)
+        db.saleDao().deleteItemsBySale(saleId)
+        db.ledgerDao().deleteVoidedBySaleId(saleId)
+        db.saleDao().deleteVoidedById(saleId)
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                businessId = existing.businessId,
+                entityType = "SALE",
+                entityId = saleId,
+                action = "PURGE",
+                summary = "Permanently deleted sale ${existing.invoiceNumber}",
+                reason = "Deleted from Trash Folder",
+                previousAmountMinor = existing.totalAmountMinor,
+                newAmountMinor = 0L,
+            )
+        )
+    }
+
+    suspend fun purgeVoidedPurchase(purchaseId: Long) = db.withTransaction {
+        val existing = db.purchaseDao().getById(purchaseId) ?: return@withTransaction
+        require(existing.isVoided) { "Only voided/trashed purchases can be permanently deleted." }
+        db.partyPaymentDao().deleteSupplierPaymentsByPurchase(purchaseId)
+        db.purchaseDao().deleteItemsByPurchase(purchaseId)
+        db.ledgerDao().deleteVoidedByPurchaseId(purchaseId)
+        db.purchaseDao().deleteVoidedById(purchaseId)
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                businessId = existing.businessId,
+                entityType = "PURCHASE",
+                entityId = purchaseId,
+                action = "PURGE",
+                summary = "Permanently deleted purchase ${existing.invoiceNumber}",
+                reason = "Deleted from Trash Folder",
+                previousAmountMinor = existing.totalAmountMinor,
+                newAmountMinor = 0L,
+            )
+        )
+    }
+
+    suspend fun purgeVoidedLedgerEntry(entryId: Long) = db.withTransaction {
+        val existing = db.ledgerDao().getById(entryId) ?: return@withTransaction
+        require(existing.isVoided) { "Only voided/trashed entries can be permanently deleted." }
+        if (existing.type == BusinessLedgerType.PURCHASE_INVOICE && existing.linkedPurchaseId != null) {
+            purgeVoidedPurchase(existing.linkedPurchaseId)
+            return@withTransaction
+        }
+        if (existing.type == BusinessLedgerType.SALE_INVOICE && existing.linkedSaleId != null) {
+            purgeVoidedSale(existing.linkedSaleId)
+            return@withTransaction
+        }
+        db.partyPaymentDao().deleteCustomerPaymentsByLedgerEntry(entryId)
+        db.partyPaymentDao().deleteSupplierPaymentsByLedgerEntry(entryId)
+        db.ledgerDao().deleteVoidedById(entryId)
+        db.ledgerDao().insertAudit(
+            BusinessAuditLogEntity(
+                businessId = existing.businessId,
+                entityType = existing.type.name,
+                entityId = entryId,
+                action = "PURGE",
+                summary = "Permanently deleted ${existing.type.labelEn} #$entryId",
+                reason = "Deleted from Trash Folder",
+                previousAmountMinor = existing.amountMinor,
+                newAmountMinor = 0L,
+            )
+        )
+    }
+
+    suspend fun emptyBusinessTrash(businessId: Long) = db.withTransaction {
+        val voidedSales = db.saleDao().getAllOnce(businessId).filter { it.isVoided }
+        voidedSales.forEach { sale ->
+            db.partyPaymentDao().deleteCustomerPaymentsBySale(sale.id)
+            db.saleDao().deleteReturnsBySale(sale.id)
+            db.saleDao().deleteItemsBySale(sale.id)
+            db.ledgerDao().deleteVoidedBySaleId(sale.id)
+            db.saleDao().deleteVoidedById(sale.id)
+        }
+        val voidedPurchases = db.purchaseDao().getAllOnce(businessId).filter { it.isVoided }
+        voidedPurchases.forEach { pur ->
+            db.partyPaymentDao().deleteSupplierPaymentsByPurchase(pur.id)
+            db.purchaseDao().deleteItemsByPurchase(pur.id)
+            db.ledgerDao().deleteVoidedByPurchaseId(pur.id)
+            db.purchaseDao().deleteVoidedById(pur.id)
+        }
+        val voidedEntries = db.ledgerDao().getAllOnce(businessId).filter { it.isVoided }
+        voidedEntries.forEach { entry ->
+            db.partyPaymentDao().deleteCustomerPaymentsByLedgerEntry(entry.id)
+            db.partyPaymentDao().deleteSupplierPaymentsByLedgerEntry(entry.id)
+            db.ledgerDao().deleteVoidedById(entry.id)
+        }
+    }
+
     private suspend fun recalculateSalePaidStatus(saleId: Long) {
         val sale = db.saleDao().getById(saleId) ?: return
         val paid = db.ledgerDao().getAllOnce(sale.businessId)
