@@ -153,7 +153,10 @@ object SecurityManager {
      * genuinely corrupted non-Base64 characters.
      */
     fun decodeBase64Flexible(raw: String, replaceSpaceWithPlus: Boolean = false): ByteArray {
-        var s = stripBomAndInvisible(raw).trim()
+        var s = stripBomAndInvisible(raw)
+        // When recovering space-for-'+' mangling, preserve leading/trailing ASCII spaces
+        // so '+' characters at the start or end of salt/IV/ciphertext are not lost.
+        s = if (replaceSpaceWithPlus) s.trim('\r', '\n', '\t') else s.trim()
         // Remove wrapping quotes or trailing punctuation added by messaging/mail apps
         s = s.trim('"', '\'', ';', ',', '.')
         // Replace literal escaped newline/tab sequences if present
@@ -255,10 +258,17 @@ object SecurityManager {
         require(parts.size == 4 && parts[0].equals("FFBAK1", ignoreCase = true)) {
             "Invalid encrypted backup format. Please select a valid .ffbak backup file."
         }
-        val anyPartContainsSpace = parts[1].contains(' ') || parts[2].contains(' ') || parts[3].contains(' ')
+        // Keep un-trimmed parts so leading/trailing spaces produced by '+' -> ' ' mangling can be recovered.
+        val rawCandidate = stripBomAndInvisible(payload).trim('\r', '\n', '\t', '"', '\'')
+        val rawParts = rawCandidate.split(":")
+        val hasRawParts = rawParts.size == 4 && rawParts[0].trim().equals("FFBAK1", ignoreCase = true)
+        val anyPartContainsSpace =
+            parts[1].contains(' ') || parts[2].contains(' ') || parts[3].contains(' ') ||
+                (hasRawParts && (rawParts[1].contains(' ') || rawParts[2].contains(' ') || rawParts[3].contains(' ')))
 
         // 1. Strict decode first (exact match for BATVIO Base64.NO_WRAP exports).
         var lastError: Throwable? = null
+        var authFailure: javax.crypto.AEADBadTagException? = null
         val strictAttempt = runCatching {
             val salt = decodeBase64Strict(parts[1])
             val iv = decodeBase64Strict(parts[2])
@@ -267,28 +277,38 @@ object SecurityManager {
         }
         if (strictAttempt.isSuccess) return strictAttempt.getOrThrow()
         lastError = strictAttempt.exceptionOrNull()
-        if (lastError is javax.crypto.AEADBadTagException && !anyPartContainsSpace) {
-            throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", lastError)
+        if (lastError is javax.crypto.AEADBadTagException) {
+            authFailure = lastError
+            if (!anyPartContainsSpace) {
+                throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", lastError)
+            }
         }
 
         // 2. Flexible compatibility recovery for older/transport-modified backups.
-        val strategies = if (anyPartContainsSpace) listOf(false, true) else listOf(false)
-        for (replaceSpace in strategies) {
+        val attempts = buildList {
+            add(parts to false)
+            if (anyPartContainsSpace) {
+                add((if (hasRawParts) rawParts else parts) to true)
+            }
+        }
+        for ((candidateParts, replaceSpace) in attempts) {
             val attempt = runCatching {
-                val salt = decodeBase64Flexible(parts[1], replaceSpaceWithPlus = replaceSpace)
-                val iv = decodeBase64Flexible(parts[2], replaceSpaceWithPlus = replaceSpace)
-                val cipherBytes = decodeBase64Flexible(parts[3], replaceSpaceWithPlus = replaceSpace)
+                val salt = decodeBase64Flexible(candidateParts[1], replaceSpaceWithPlus = replaceSpace)
+                val iv = decodeBase64Flexible(candidateParts[2], replaceSpaceWithPlus = replaceSpace)
+                val cipherBytes = decodeBase64Flexible(candidateParts[3], replaceSpaceWithPlus = replaceSpace)
                 decryptWithPassphraseCandidates(salt, iv, cipherBytes, passphrase)
             }
             if (attempt.isSuccess) return attempt.getOrThrow()
-            lastError = attempt.exceptionOrNull()
-            if (lastError is javax.crypto.AEADBadTagException && (!anyPartContainsSpace || replaceSpace)) {
-                break
+            val err = attempt.exceptionOrNull()
+            if (err is javax.crypto.AEADBadTagException) {
+                authFailure = err
             }
+            lastError = err
+        }
+        authFailure?.let {
+            throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", it)
         }
         when (val err = lastError) {
-            is javax.crypto.AEADBadTagException ->
-                throw IllegalArgumentException("Incorrect backup passphrase or modified backup file.", err)
             is IllegalArgumentException -> throw err
             else -> throw IllegalArgumentException(
                 err?.message?.takeIf { it.isNotBlank() } ?: "Could not decrypt backup file.",

@@ -73,6 +73,32 @@ class UserRequestedFixesRobolectricTest {
         }.joinToString(":")
         assertEquals(sampleJson, SecurityManager.decryptWithPassphrase(spaceMangled, pass))
 
+        // 5b. Trailing whitespace with wrong passphrase still reports passphrase error, not invalid Base64
+        try {
+            SecurityManager.decryptWithPassphrase("$encrypted  ", "WrongPass")
+            fail("Expected IllegalArgumentException for wrong passphrase with trailing spaces")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("passphrase", ignoreCase = true))
+        }
+
+        // 5c. Deterministic leading/trailing '+' -> ' ' mangling on salt/IV/cipher recovers cleanly
+        var testedEdgePlus = false
+        for (attempt in 0 until 200) {
+            val candidateEnc = SecurityManager.encryptWithPassphrase(sampleJson, pass)
+            val cParts = candidateEnc.split(":")
+            if (cParts[1].startsWith('+') || cParts[2].startsWith('+') || cParts[2].endsWith('+') ||
+                cParts[3].startsWith('+') || cParts[3].endsWith('+')
+            ) {
+                val edgeMangled = cParts.mapIndexed { idx, p ->
+                    if (idx == 0) p else p.replace('+', ' ')
+                }.joinToString(":")
+                assertEquals(sampleJson, SecurityManager.decryptWithPassphrase(edgeMangled, pass))
+                testedEdgePlus = true
+                break
+            }
+        }
+        assertTrue("Expected to find at least one payload with leading/trailing '+'", testedEdgePlus)
+
         // 6. Wrong passphrase gives a clear message instead of raw crypto error
         try {
             SecurityManager.decryptWithPassphrase(encrypted, "WrongPass")
