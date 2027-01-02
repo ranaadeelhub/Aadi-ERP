@@ -1005,6 +1005,9 @@ class MembershipRepository(
             actionLabel.contains("REVOKE", true) || newStatus == MembershipStatus.FREE -> SubscriptionSource.ADMIN_REVOKED
             else -> targetUser.sourceEnum
         },
+        suspendReason: String? = null,
+        scheduledSuspendAtMillis: Long? = null,
+        clearScheduledSuspend: Boolean = false,
     ): Result<Unit> {
         val path = "users/${targetUser.uid}"
         return try {
@@ -1029,6 +1032,14 @@ class MembershipRepository(
                 update["expiryAt"] = Timestamp(Date(expiryMillis))
             } else {
                 update["expiryAt"] = FieldValue.delete()
+            }
+            when {
+                suspended && suspendReason != null -> update["suspendReason"] = suspendReason.trim().take(300)
+                !suspended -> update["suspendReason"] = ""
+            }
+            when {
+                clearScheduledSuspend -> update["scheduledSuspendAt"] = FieldValue.delete()
+                scheduledSuspendAtMillis != null -> update["scheduledSuspendAt"] = Timestamp(Date(scheduledSuspendAtMillis))
             }
             batch.update(userRef, update)
 

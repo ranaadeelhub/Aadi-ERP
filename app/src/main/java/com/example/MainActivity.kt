@@ -6,9 +6,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -121,6 +127,7 @@ import com.example.ui.BudgetAlertLevel
 import com.example.ui.FinanceUiState
 import com.example.ui.FinanceViewModel
 import com.example.ui.components.AadiGlassBackground
+import com.example.ui.components.CategoryManagerDialog
 import com.example.ui.components.GlassCard
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AppUpdateSheet
@@ -232,10 +239,18 @@ fun FamilyFinanceApp(
         )
     }
 
+    val interactionStyle = remember(state.prefs.animationStyleId, state.prefs.buttonDesignStyleId) {
+        com.example.ui.theme.InteractionStyleState(
+            animationStyle = com.example.ui.theme.ButtonAnimationStyle.fromId(state.prefs.animationStyleId),
+            buttonDesignStyle = com.example.ui.theme.ButtonDesignStyle.fromId(state.prefs.buttonDesignStyleId),
+        )
+    }
+
     CompositionLocalProvider(
         LocalAppStrings provides strings,
         LocalLayoutDirection provides layoutDir,
         LocalAppSound provides appSoundController,
+        com.example.ui.theme.LocalInteractionStyle provides interactionStyle,
     ) {
         FamilyFinanceTheme(
             themeMode = activeAppearance.themeMode,
@@ -421,6 +436,7 @@ private fun MainShell(
     var showAppearanceScreen by remember { mutableStateOf(false) }
     var openAppearanceOnLedger by remember { mutableStateOf(false) }
     var activeCategoryLedger by remember { mutableStateOf<CategoryEntity?>(null) }
+    var showCategoryManagerFromLedger by remember { mutableStateOf(false) }
     var showAssistantScreen by remember { mutableStateOf(false) }
     var showMembershipScreen by remember { mutableStateOf(false) }
     var showUpgradeScreen by remember { mutableStateOf(false) }
@@ -615,11 +631,13 @@ private fun MainShell(
                             onSetExpiryDate = membershipViewModel::adminSetExpiryDate,
                             onSetFree = membershipViewModel::adminSetFree,
                             onSetSuspended = membershipViewModel::adminSetSuspended,
+                            onCustomizeAccess = membershipViewModel::adminCustomizeUserAccess,
                             onLoadUserActivity = membershipViewModel::loadUserActivity,
                             onClearUserActivity = membershipViewModel::clearSelectedUserActivity,
                             onLoadUserHistory = membershipViewModel::loadUserHistory,
                             onClearUserHistory = membershipViewModel::clearSelectedUserHistory,
                             onRefreshAdmin = { membershipViewModel.verifyAdminAccessAndRefresh(showBanner = true) },
+                            onEnforceDueSuspensions = membershipViewModel::adminEnforceDueSuspensions,
                             onSavePlan = membershipViewModel::savePlan,
                             onSeedPlans = membershipViewModel::seedDefaultPlans,
                             onSavePaymentSettings = membershipViewModel::savePaymentSettings,
@@ -704,6 +722,7 @@ private fun MainShell(
                                 openAppearanceOnLedger = true
                                 showAppearanceScreen = true
                             },
+                            onManageCategories = { showCategoryManagerFromLedger = true },
                             onBack = { activeCategoryLedger = null }
                         )
                     } else if (showAssistantScreen) {
@@ -756,7 +775,32 @@ private fun MainShell(
                             onMessage = viewModel::showMessage
                         )
                     } else {
-                        when (currentTab) {
+                        val tabAnimStyle = com.example.ui.theme.ButtonAnimationStyle.fromId(state.prefs.animationStyleId)
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                when (tabAnimStyle) {
+                                    com.example.ui.theme.ButtonAnimationStyle.NONE ->
+                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                    com.example.ui.theme.ButtonAnimationStyle.SMOOTH_SLIDE -> {
+                                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                        (slideInHorizontally(tween(240)) { it / 6 * dir } + fadeIn(tween(220))) togetherWith
+                                            (slideOutHorizontally(tween(180)) { -it / 8 * dir } + fadeOut(tween(160)))
+                                    }
+                                    com.example.ui.theme.ButtonAnimationStyle.SPRING_BOUNCE ->
+                                        (scaleIn(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.96f) + fadeIn(tween(180))) togetherWith
+                                            fadeOut(tween(120))
+                                    com.example.ui.theme.ButtonAnimationStyle.PULSE_GLOW ->
+                                        (scaleIn(tween(220), initialScale = 0.97f) + fadeIn(tween(220))) togetherWith
+                                            (scaleOut(tween(140), targetScale = 1.02f) + fadeOut(tween(140)))
+                                    com.example.ui.theme.ButtonAnimationStyle.RIPPLE_POP ->
+                                        (scaleIn(spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium), initialScale = 0.94f) + fadeIn(tween(150))) togetherWith
+                                            fadeOut(tween(100))
+                                }
+                            },
+                            label = "main_tab_transition",
+                        ) { tab ->
+                        when (tab) {
                             AppTab.HOME -> HomeDashboardScreen(
                                 state = state,
                                 onQuickAction = { type ->
@@ -853,6 +897,7 @@ private fun MainShell(
                                 },
                                 onOpenReceipt = { tx -> showReceiptForTx = tx },
                                 onOpenMoveMoney = { showMoneyMoveOutSheet = true },
+                                onSetLowBalanceLimit = viewModel::setAccountLowBalanceLimit,
                                 onBack = null,
                                 onMessage = viewModel::showMessage
                             )
@@ -920,7 +965,16 @@ private fun MainShell(
                                 onSelectedSoundChange = viewModel::setSelectedSoundId,
                                 onDashboardColorAccentChange = viewModel::setDashboardColorAccent,
                                 onResetDashboardColorAccent = viewModel::resetDashboardColorAccent,
+                                onBalanceAlertsEnabledChange = viewModel::setBalanceAlertsEnabled,
+                                onBudgetAlertsEnabledChange = viewModel::setBudgetAlertsEnabled,
+                                onAnimationStyleChange = viewModel::setAnimationStyleId,
+                                onButtonDesignStyleChange = viewModel::setButtonDesignStyleId,
+                                onEditCategoryWithReason = viewModel::editCategoryWithReason,
+                                onHideCategoryWithReason = viewModel::hideCategoryWithReason,
+                                onRestoreHiddenCategory = viewModel::restoreHiddenCategory,
+                                onRevertCategoryAudit = viewModel::revertCategoryAudit,
                             )
+                        }
                         }
                     }
                     }
@@ -988,7 +1042,7 @@ private fun MainShell(
             existingSplits = tx?.let { state.splitsByTxId[it.id] }.orEmpty(),
             existingReceiptUri = tx?.let { state.attachmentsByTxId[it.id]?.firstOrNull()?.uri },
             accounts = state.accounts,
-            categories = state.categories,
+            categories = state.activeCategories.ifEmpty { state.categories },
             members = state.members,
             currencyCode = state.prefs.currencyCode,
             isUrdu = state.prefs.language.isUrdu,
@@ -1039,7 +1093,14 @@ private fun MainShell(
             transactions = state.transactions,
             splitsByTxId = state.splitsByTxId,
             onUpdateCustomCategory = viewModel::updateCustomCategory,
-            onDeleteCustomCategory = viewModel::deleteCustomCategory
+            onDeleteCustomCategory = viewModel::deleteCustomCategory,
+            allCategoriesForManager = state.categories,
+            hiddenCategoryIds = state.hiddenCategoryIds,
+            categoryAuditHistory = state.categoryAuditHistory,
+            onEditCategoryWithReason = viewModel::editCategoryWithReason,
+            onHideCategoryWithReason = viewModel::hideCategoryWithReason,
+            onRestoreHiddenCategory = viewModel::restoreHiddenCategory,
+            onRevertCategoryAudit = viewModel::revertCategoryAudit,
         )
     }
 
@@ -1110,6 +1171,32 @@ private fun MainShell(
                     showReceiptForTx = null
                 }
             }
+        )
+    }
+
+    if (showCategoryManagerFromLedger) {
+        val currentLedgerCat = activeCategoryLedger
+        CategoryManagerDialog(
+            allCategories = state.categories,
+            hiddenCategoryIds = state.hiddenCategoryIds,
+            auditHistory = state.categoryAuditHistory,
+            isUrdu = state.prefs.language.isUrdu,
+            initialFilterType = currentLedgerCat?.type ?: CategoryType.EXPENSE,
+            onEditCategory = { cat, newName, newNameUrdu, reason, onDone ->
+                viewModel.editCategoryWithReason(cat, newName, newNameUrdu, reason) { ok ->
+                    if (ok && currentLedgerCat?.id == cat.id) {
+                        activeCategoryLedger = cat.copy(
+                            name = newName.trim(),
+                            nameUrdu = newNameUrdu.trim(),
+                        )
+                    }
+                    onDone(ok)
+                }
+            },
+            onHideCategory = viewModel::hideCategoryWithReason,
+            onRestoreCategory = viewModel::restoreHiddenCategory,
+            onRevertAudit = viewModel::revertCategoryAudit,
+            onDismiss = { showCategoryManagerFromLedger = false },
         )
     }
 

@@ -270,6 +270,7 @@ class MembershipViewModel(
                                 planName = profile.planName,
                                 lifetime = profile.lifetime,
                                 suspended = profile.suspended,
+                                scheduledSuspendAtMillis = profile.scheduledSuspendAt?.toDate()?.time ?: 0L,
                                 trialUsed = profile.trialUsed,
                                 trialStartAtMillis = profile.trialStartAt?.toDate()?.time ?: state.cachedSnapshot.trialStartAtMillis,
                                 trialExpiryAtMillis = profile.trialExpiryAt?.toDate()?.time ?: state.cachedSnapshot.trialExpiryAtMillis,
@@ -997,24 +998,40 @@ class MembershipViewModel(
             _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
             return
         }
+        val restored = MembershipAccessHelpers.resolveMembershipAfterUnsuspend(user, System.currentTimeMillis())
+        val targetStatus = if (suspend) MembershipStatus.SUSPENDED else restored.status
+        val targetPlanId = if (suspend) user.planId else restored.planId
+        val targetPlanName = if (suspend) user.planName else restored.planName
+        val targetLifetime = if (suspend) user.lifetime else restored.lifetime
+        val targetExpiryMillis = if (suspend) user.expiryAt?.toDate()?.time else restored.expiryMillis
+        val cleanReason = reason.trim().ifBlank {
+            if (suspend) "Suspended by Admin." else "Suspension lifted by Admin."
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             repo.adminUpdateUserMembership(
                 targetUser = user,
                 actionLabel = if (suspend) "SUSPEND_ACCOUNT" else "UNSUSPEND_ACCOUNT",
-                newStatus = if (suspend) MembershipStatus.SUSPENDED else MembershipStatus.FREE,
-                planId = if (suspend) user.planId else "",
-                planName = if (suspend) user.planName else "",
-                lifetime = if (suspend) user.lifetime else false,
+                newStatus = targetStatus,
+                planId = targetPlanId,
+                planName = targetPlanName,
+                lifetime = targetLifetime,
                 suspended = suspend,
-                expiryMillis = if (suspend) user.expiryAt?.toDate()?.time else null,
-                note = reason.ifBlank { if (suspend) "Suspended by Admin." else "Suspension lifted by Admin." },
+                expiryMillis = targetExpiryMillis,
+                note = cleanReason,
+                source = if (suspend) user.sourceEnum else restored.source,
+                suspendReason = if (suspend) cleanReason else "",
+                clearScheduledSuspend = !suspend,
             ).fold(
                 onSuccess = {
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            bannerMessage = if (suspend) "${user.batvioUserId} suspended." else "${user.batvioUserId} restored.",
+                            bannerMessage = if (suspend) {
+                                "${user.batvioUserId} suspended."
+                            } else {
+                                "${user.batvioUserId} reactivated (${targetStatus.label})."
+                            },
                         )
                     }
                 },
@@ -1022,6 +1039,196 @@ class MembershipViewModel(
                     _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
                 }
             )
+        }
+    }
+
+    fun adminEnforceDueSuspensions() {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val dueUsers = _uiState.value.allUsers.filter { MembershipEntitlements.isScheduledSuspendDue(it, now) }
+        if (dueUsers.isEmpty()) {
+            _uiState.update { it.copy(bannerMessage = "No due scheduled suspensions found.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            var enforced = 0
+            var failed = 0
+            for (user in dueUsers) {
+                val note = user.suspendReason.trim().ifBlank { "Scheduled suspension date reached (auto-enforced)." }
+                val res = repo.adminUpdateUserMembership(
+                    targetUser = user,
+                    actionLabel = "AUTO_SUSPEND_SCHEDULED",
+                    newStatus = MembershipStatus.SUSPENDED,
+                    planId = user.planId,
+                    planName = user.planName,
+                    lifetime = user.lifetime,
+                    suspended = true,
+                    expiryMillis = user.expiryAt?.toDate()?.time,
+                    note = note,
+                    source = user.sourceEnum,
+                    suspendReason = note,
+                    clearScheduledSuspend = true,
+                )
+                if (res.isSuccess) enforced++ else failed++
+            }
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    bannerMessage = if (failed == 0) {
+                        "Enforced $enforced due scheduled suspension(s)."
+                    } else {
+                        "Enforced $enforced suspension(s), $failed failed."
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Full admin customization for any user (after Lifetime, Monthly, Yearly, Trial, or Free).
+     * Allows changing plan type, exact expiry date, scheduled suspend date, immediate suspend/reactivate,
+     * and preserving plan details across suspensions.
+     */
+    fun adminCustomizeUserAccess(
+        user: MembershipUser,
+        newStatus: MembershipStatus,
+        planId: String,
+        planName: String,
+        lifetime: Boolean,
+        expiryMillis: Long?,
+        suspended: Boolean,
+        scheduledSuspendAtMillis: Long?,
+        clearScheduledSuspend: Boolean,
+        reason: String,
+        source: SubscriptionSource = SubscriptionSource.ADMIN_ACTIVATED,
+    ) {
+        val repo = repository ?: run {
+            _uiState.update { it.copy(errorMessage = CLOUD_UNAVAILABLE_MESSAGE) }
+            return
+        }
+        val cleanReason = reason.trim().ifBlank { "Admin updated access to $planName." }
+        val resolvedStatus = when {
+            suspended -> MembershipStatus.SUSPENDED
+            !lifetime && newStatus == MembershipStatus.PREMIUM && expiryMillis != null && expiryMillis <= System.currentTimeMillis() -> MembershipStatus.EXPIRED
+            else -> newStatus
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repo.adminUpdateUserMembership(
+                targetUser = user,
+                actionLabel = "CUSTOMIZE_ACCESS",
+                newStatus = resolvedStatus,
+                planId = planId,
+                planName = planName,
+                lifetime = lifetime,
+                suspended = suspended,
+                expiryMillis = if (lifetime) null else expiryMillis,
+                note = cleanReason,
+                source = source,
+                suspendReason = if (suspended || scheduledSuspendAtMillis != null) cleanReason else "",
+                scheduledSuspendAtMillis = scheduledSuspendAtMillis,
+                clearScheduledSuspend = clearScheduledSuspend,
+            ).fold(
+                onSuccess = {
+                    val scheduleMsg = if (scheduledSuspendAtMillis != null) " • Scheduled suspend saved" else ""
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            bannerMessage = "Updated ${user.batvioUserId}: $planName (${resolvedStatus.label})$scheduleMsg",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = friendlyMembershipError(err)) }
+                }
+            )
+        }
+    }
+
+    object MembershipAccessHelpers {
+        data class RestoredAccessState(
+            val status: MembershipStatus,
+            val planId: String,
+            val planName: String,
+            val lifetime: Boolean,
+            val expiryMillis: Long?,
+            val source: SubscriptionSource,
+        )
+
+        /**
+         * Resolves the user's true plan when lifting a suspension so Lifetime, Monthly, Yearly,
+         * and active Trial users are NOT accidentally wiped back to FREE.
+         */
+        fun resolveMembershipAfterUnsuspend(
+            user: MembershipUser,
+            nowMillis: Long,
+        ): RestoredAccessState {
+            val premiumExpiry = user.expiryAt?.toDate()?.time
+            val trialExpiry = user.trialExpiryAt?.toDate()?.time
+            val hasPaidPlanHistory = user.lifetime ||
+                (premiumExpiry != null && premiumExpiry > 0L) ||
+                user.planId.equals("monthly", ignoreCase = true) ||
+                user.planId.equals("yearly", ignoreCase = true) ||
+                user.planId.equals("lifetime", ignoreCase = true) ||
+                user.planId.startsWith("comp", ignoreCase = true) ||
+                user.planId.equals("custom", ignoreCase = true) ||
+                user.planName.contains("Premium", ignoreCase = true) ||
+                user.planName.contains("Lifetime", ignoreCase = true)
+
+            return when {
+                user.lifetime -> RestoredAccessState(
+                    status = MembershipStatus.PREMIUM,
+                    planId = user.planId.ifBlank { "lifetime" },
+                    planName = user.planName.ifBlank { "Lifetime Premium" },
+                    lifetime = true,
+                    expiryMillis = null,
+                    source = if (user.sourceEnum == SubscriptionSource.FREE) SubscriptionSource.ADMIN_ACTIVATED else user.sourceEnum,
+                )
+                premiumExpiry != null && premiumExpiry > nowMillis -> RestoredAccessState(
+                    status = MembershipStatus.PREMIUM,
+                    planId = user.planId.ifBlank { "custom" },
+                    planName = user.planName.ifBlank { "Custom Premium" },
+                    lifetime = false,
+                    expiryMillis = premiumExpiry,
+                    source = if (user.sourceEnum == SubscriptionSource.FREE) SubscriptionSource.ADMIN_ACTIVATED else user.sourceEnum,
+                )
+                hasPaidPlanHistory && premiumExpiry != null && premiumExpiry <= nowMillis -> RestoredAccessState(
+                    status = MembershipStatus.EXPIRED,
+                    planId = user.planId,
+                    planName = user.planName,
+                    lifetime = false,
+                    expiryMillis = premiumExpiry,
+                    source = user.sourceEnum,
+                )
+                trialExpiry != null && trialExpiry > nowMillis -> RestoredAccessState(
+                    status = MembershipStatus.TRIAL,
+                    planId = "",
+                    planName = user.planName.ifBlank { "Free Trial" },
+                    lifetime = false,
+                    expiryMillis = null,
+                    source = SubscriptionSource.TRIAL,
+                )
+                trialExpiry != null && trialExpiry <= nowMillis -> RestoredAccessState(
+                    status = MembershipStatus.EXPIRED,
+                    planId = "",
+                    planName = user.planName.ifBlank { "Free Trial" },
+                    lifetime = false,
+                    expiryMillis = null,
+                    source = SubscriptionSource.TRIAL,
+                )
+                else -> RestoredAccessState(
+                    status = MembershipStatus.FREE,
+                    planId = "",
+                    planName = "",
+                    lifetime = false,
+                    expiryMillis = null,
+                    source = SubscriptionSource.FREE,
+                )
+            }
         }
     }
 

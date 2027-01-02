@@ -252,6 +252,13 @@ class FinanceRepository(private val db: AppDatabase) {
         categoryDao.update(category.copy(name = trimmed, nameUrdu = trimmed))
     }
 
+    suspend fun updateAnyCategory(category: CategoryEntity, newName: String, newNameUrdu: String) {
+        val trimmed = newName.trim()
+        require(trimmed.isNotBlank()) { "Category name cannot be blank" }
+        val trimmedUrdu = newNameUrdu.trim().ifBlank { trimmed }
+        categoryDao.update(category.copy(name = trimmed, nameUrdu = trimmedUrdu))
+    }
+
     suspend fun deleteCustomCategory(categoryId: Long) {
         categoryDao.deleteCustom(categoryId)
     }

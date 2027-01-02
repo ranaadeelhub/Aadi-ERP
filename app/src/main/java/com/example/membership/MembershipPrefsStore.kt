@@ -29,6 +29,7 @@ class MembershipPrefsStore(private val context: Context) {
         val PLAN_NAME = stringPreferencesKey("plan_name")
         val LIFETIME = booleanPreferencesKey("lifetime")
         val SUSPENDED = booleanPreferencesKey("suspended")
+        val SCHEDULED_SUSPEND_AT = longPreferencesKey("scheduled_suspend_at_millis")
         val TRIAL_USED = booleanPreferencesKey("trial_used")
         val TRIAL_START_AT = longPreferencesKey("trial_start_at_millis")
         val TRIAL_EXPIRY_AT = longPreferencesKey("trial_expiry_at_millis")
@@ -54,6 +55,7 @@ class MembershipPrefsStore(private val context: Context) {
             planName = prefs[Keys.PLAN_NAME].orEmpty(),
             lifetime = prefs[Keys.LIFETIME] ?: false,
             suspended = prefs[Keys.SUSPENDED] ?: false,
+            scheduledSuspendAtMillis = prefs[Keys.SCHEDULED_SUSPEND_AT] ?: 0L,
             trialUsed = prefs[Keys.TRIAL_USED] ?: false,
             trialStartAtMillis = prefs[Keys.TRIAL_START_AT] ?: 0L,
             trialExpiryAtMillis = prefs[Keys.TRIAL_EXPIRY_AT] ?: 0L,
@@ -84,6 +86,7 @@ class MembershipPrefsStore(private val context: Context) {
             prefs[Keys.PLAN_NAME] = user.planName
             prefs[Keys.LIFETIME] = user.lifetime
             prefs[Keys.SUSPENDED] = user.suspended
+            prefs[Keys.SCHEDULED_SUSPEND_AT] = user.scheduledSuspendAt?.toDate()?.time ?: 0L
             prefs[Keys.TRIAL_USED] = user.trialUsed
             prefs[Keys.TRIAL_START_AT] = user.trialStartAt?.toDate()?.time ?: 0L
             prefs[Keys.TRIAL_EXPIRY_AT] = user.trialExpiryAt?.toDate()?.time ?: 0L

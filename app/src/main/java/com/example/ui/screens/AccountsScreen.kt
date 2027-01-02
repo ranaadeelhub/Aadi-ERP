@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +41,8 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -58,6 +64,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -108,6 +115,7 @@ fun AccountsScreen(
     onEditTransaction: (TransactionEntity) -> Unit,
     onOpenReceipt: (TransactionEntity) -> Unit,
     onOpenMoveMoney: () -> Unit,
+    onSetLowBalanceLimit: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     onBack: (() -> Unit)? = null,
     onMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -118,6 +126,7 @@ fun AccountsScreen(
     val finColors = LocalFinanceColors.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
+    var alertEditingAccount by remember { mutableStateOf<AccountEntity?>(null) }
 
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -305,10 +314,12 @@ fun AccountsScreen(
                         balanceMinor = bal,
                         inflowMinor = summary?.totalInflowMinor ?: 0L,
                         outflowMinor = summary?.totalOutflowMinor ?: 0L,
+                        lowBalanceLimit = state.prefs.accountLowBalanceLimits[acc.id],
                         currency = currency,
                         isUrdu = isUrdu,
                         onOpenHistory = { selectedAccountId = acc.id },
                         onEdit = { editingAccount = acc; showAccountDialog = true },
+                        onEditAlert = { alertEditingAccount = acc },
                         onToggleArchive = { onToggleArchive(acc) },
                         expenseColor = finColors.expense
                     )
@@ -332,10 +343,12 @@ fun AccountsScreen(
                         balanceMinor = bal,
                         inflowMinor = summary?.totalInflowMinor ?: 0L,
                         outflowMinor = summary?.totalOutflowMinor ?: 0L,
+                        lowBalanceLimit = state.prefs.accountLowBalanceLimits[acc.id],
                         currency = currency,
                         isUrdu = isUrdu,
                         onOpenHistory = { selectedAccountId = acc.id },
                         onEdit = { editingAccount = acc; showAccountDialog = true },
+                        onEditAlert = { alertEditingAccount = acc },
                         onToggleArchive = { onToggleArchive(acc) },
                         expenseColor = finColors.expense
                     )
@@ -827,6 +840,184 @@ fun AccountsScreen(
             ) { DatePicker(state = dpState) }
         }
     }
+    alertEditingAccount?.let { targetAcc ->
+        val existingLimit = state.prefs.accountLowBalanceLimits[targetAcc.id]
+        AccountLowBalanceAlertDialog(
+            account = targetAcc,
+            currentBalanceMinor = state.accountBalances[targetAcc.id] ?: targetAcc.openingBalanceMinor,
+            existingLimit = existingLimit,
+            currency = currency,
+            isUrdu = isUrdu,
+            onSave = { thresholdMinor, enabled ->
+                onSetLowBalanceLimit(targetAcc.id, thresholdMinor, enabled)
+                alertEditingAccount = null
+            },
+            onDismiss = { alertEditingAccount = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccountLowBalanceAlertDialog(
+    account: AccountEntity,
+    currentBalanceMinor: Long,
+    existingLimit: com.example.data.prefs.AccountLowBalanceLimit?,
+    currency: String,
+    isUrdu: Boolean,
+    onSave: (Long, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var hasNotifPermission by remember(account.id) {
+        mutableStateOf(com.example.notifications.LocalNotificationHelper.hasPermission(context))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotifPermission = granted || com.example.notifications.LocalNotificationHelper.hasPermission(context)
+    }
+    val needsRuntimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
+
+    var enabled by remember(account.id) { mutableStateOf(existingLimit?.enabled ?: true) }
+    var thresholdText by remember(account.id) {
+        mutableStateOf(
+            if (existingLimit != null && existingLimit.thresholdMinor > 0L) {
+                MoneyFormat.minorToEditString(existingLimit.thresholdMinor)
+            } else {
+                "5000"
+            },
+        )
+    }
+    val amber = Color(0xFFD97706)
+    val emerald = Color(0xFF059669)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isUrdu) "کم بیلنس الرٹ: ${account.name}" else "Low Balance Alert: ${account.name}",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (isUrdu) {
+                        "موجودہ بیلنس: ${MoneyFormat.format(currentBalanceMinor, currency)}\nجب بیلنس صفر ہو یا آپ کی منتخب کردہ حد تک پہنچے تو آپ کے موبائل پر نوٹیفکیشن آئے گا۔"
+                    } else {
+                        "Current balance: ${MoneyFormat.format(currentBalanceMinor, currency)}\nYou will receive a phone notification when balance hits 0 or drops to/below your limit."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (needsRuntimePermission) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("low_balance_permission_banner"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = if (isUrdu) {
+                                    "موبائل پر الرٹس حاصل کرنے کے لیے نوٹیفکیشن کی اجازت درکار ہے۔"
+                                } else {
+                                    "Notification permission is required to deliver balance alerts to your phone."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF92400E),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Button(
+                                onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = amber,
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("low_balance_allow_notifications_button"),
+                            ) {
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isUrdu) "نوٹیفکیشن کی اجازت دیں" else "Allow Notifications",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (isUrdu) "موبائل الرٹ فعال کریں" else "Enable Phone Alert",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                        modifier = Modifier.testTag("low_balance_alert_switch"),
+                    )
+                }
+                OutlinedTextField(
+                    value = thresholdText,
+                    onValueChange = { raw -> thresholdText = raw.filter { it.isDigit() || it == '.' } },
+                    label = { Text(if (isUrdu) "الرٹ حد ($currency)" else "Alert Threshold ($currency)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().testTag("low_balance_threshold_input"),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("1000", "5000", "10000", "25000").forEach { preset ->
+                        FilterChip(
+                            selected = thresholdText == preset,
+                            onClick = {
+                                enabled = true
+                                thresholdText = preset
+                            },
+                            label = { Text(preset) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val minor = MoneyFormat.parseToMinor(thresholdText) ?: 0L
+                    onSave(minor, enabled && minor > 0L)
+                },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = if (enabled) amber else emerald,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("low_balance_alert_save_button"),
+            ) {
+                Text(if (isUrdu) "محفوظ کریں" else "Save Alert", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isUrdu) "منسوخ" else "Cancel")
+            }
+        },
+    )
 }
 
 @Composable
@@ -835,10 +1026,12 @@ private fun AccountCard(
     balanceMinor: Long,
     inflowMinor: Long,
     outflowMinor: Long,
+    lowBalanceLimit: com.example.data.prefs.AccountLowBalanceLimit?,
     currency: String,
     isUrdu: Boolean,
     onOpenHistory: () -> Unit,
     onEdit: () -> Unit,
+    onEditAlert: () -> Unit,
     onToggleArchive: () -> Unit,
     expenseColor: Color,
 ) {
@@ -850,104 +1043,156 @@ private fun AccountCard(
         AccountType.CASH -> Icons.Filled.Payments
         else -> Icons.Filled.AccountBalanceWallet
     }
+    val hasActiveLimit = lowBalanceLimit != null && lowBalanceLimit.enabled && lowBalanceLimit.thresholdMinor > 0L
+    val isEmpty = balanceMinor <= 0L
+    val isLow = !isEmpty && hasActiveLimit && balanceMinor <= lowBalanceLimit.thresholdMinor
+    val alertAccent = when {
+        isEmpty -> Color(0xFFDC2626)
+        isLow -> Color(0xFFD97706)
+        hasActiveLimit -> Color(0xFF059669)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
     GlassCard(
         cornerRadius = 20.dp,
         onClick = onOpenHistory,
         modifier = Modifier.testTag("account_card_${account.id}")
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(fin.softBlue),
-                contentAlignment = Alignment.Center
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = account.name,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Surface(
-                        color = fin.softBlue,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = "#${account.id}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    if (account.scope == AccountScope.BUSINESS) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(fin.softBlue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = account.name,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = fin.softBlue,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = strings.businessScope,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "#${account.id}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
+                        if (account.scope == AccountScope.BUSINESS) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.businessScope,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = buildString {
+                            append(if (isUrdu) account.type.labelUr else account.type.labelEn)
+                            if (account.bankName.isNotBlank()) append(" • ${account.bankName}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${strings.openingBalance}: ${MoneyFormat.format(account.openingBalanceMinor, currency)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "+${MoneyFormat.format(inflowMinor, currency)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = fin.income
+                        )
+                        Text(
+                            text = "-${MoneyFormat.format(outflowMinor, currency)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = expenseColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    AmountText(
+                        amountMinor = balanceMinor,
+                        currencyCode = currency,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (balanceMinor <= 0) expenseColor else MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("edit_account_${account.id}")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = strings.editAccount, tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onToggleArchive) {
+                    Icon(
+                        imageVector = if (account.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
+                        contentDescription = if (account.isArchived) strings.unarchiveAccount else strings.archiveAccount,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Custom Low-Balance Notification Limit button row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = onEditAlert,
+                    shape = RoundedCornerShape(12.dp),
+                    color = alertAccent.copy(alpha = if (isEmpty || isLow) 0.16f else 0.10f),
+                    border = BorderStroke(1.dp, alertAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account_alert_btn_${account.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (hasActiveLimit || isEmpty) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                            contentDescription = if (isUrdu) "کم بیلنس الرٹ" else "Low balance alert",
+                            tint = alertAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = when {
+                                isEmpty -> if (isUrdu) "خالی الرٹ!" else "Empty! Alert"
+                                isLow -> if (isUrdu) "کم بیلنس (${MoneyFormat.format(lowBalanceLimit.thresholdMinor, currency)})" else "Low! Limit: ${MoneyFormat.format(lowBalanceLimit.thresholdMinor, currency)}"
+                                hasActiveLimit -> if (isUrdu) "الرٹ حد: ${MoneyFormat.format(lowBalanceLimit.thresholdMinor, currency)}" else "Alert ≤ ${MoneyFormat.format(lowBalanceLimit.thresholdMinor, currency)}"
+                                else -> if (isUrdu) "کم بیلنس الرٹ لگائیں" else "Set Low Balance Alert"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = alertAccent,
+                        )
                     }
                 }
-                Text(
-                    text = buildString {
-                        append(if (isUrdu) account.type.labelUr else account.type.labelEn)
-                        if (account.bankName.isNotBlank()) append(" • ${account.bankName}")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "${strings.openingBalance}: ${MoneyFormat.format(account.openingBalanceMinor, currency)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "+${MoneyFormat.format(inflowMinor, currency)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                        color = fin.income
-                    )
-                    Text(
-                        text = "-${MoneyFormat.format(outflowMinor, currency)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                        color = expenseColor
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                AmountText(
-                    amountMinor = balanceMinor,
-                    currencyCode = currency,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (balanceMinor < 0) expenseColor else MaterialTheme.colorScheme.primary
-                )
-            }
-            IconButton(
-                onClick = onEdit,
-                modifier = Modifier.testTag("edit_account_${account.id}")
-            ) {
-                Icon(Icons.Filled.Edit, contentDescription = strings.editAccount, tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = onToggleArchive) {
-                Icon(
-                    imageVector = if (account.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
-                    contentDescription = if (account.isArchived) strings.unarchiveAccount else strings.archiveAccount,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
 }
+

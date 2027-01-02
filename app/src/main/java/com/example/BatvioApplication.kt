@@ -9,7 +9,7 @@ class BatvioApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         BatvioCrashLogger.install(this)
-        LocalNotificationHelper.ensureChannel(this)
+        LocalNotificationHelper.ensureAllChannels(this)
         UpdateNotificationHelper.ensureChannels(this)
     }
 }

@@ -43,7 +43,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.ButtonAnimationStyle
+import com.example.ui.theme.ButtonDesignStyle
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalInteractionStyle
 import com.example.util.LocalAppSound
 
 /**
@@ -70,33 +73,62 @@ fun BatvioActionButton(
     errorText: String? = null,
 ) {
     val fin = LocalFinanceColors.current
+    val style = LocalInteractionStyle.current
     val sound = LocalAppSound.current
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedScale = when (style.animationStyle) {
+        ButtonAnimationStyle.SPRING_BOUNCE -> 0.90f
+        ButtonAnimationStyle.SMOOTH_SLIDE -> 0.96f
+        ButtonAnimationStyle.PULSE_GLOW -> 0.94f
+        ButtonAnimationStyle.RIPPLE_POP -> 0.88f
+        ButtonAnimationStyle.NONE -> 1.0f
+    }
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.94f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) pressedScale else 1f,
+        animationSpec = when (style.animationStyle) {
+            ButtonAnimationStyle.SPRING_BOUNCE -> spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium)
+            ButtonAnimationStyle.SMOOTH_SLIDE -> tween(260)
+            ButtonAnimationStyle.PULSE_GLOW -> spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+            ButtonAnimationStyle.RIPPLE_POP -> spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh)
+            ButtonAnimationStyle.NONE -> tween(0)
+        },
         label = "btn_press_scale",
     )
     val isBusy = actionState == BatvioActionState.PROCESSING
-    val targetContainer = when (actionState) {
+    val baseContainer = when (actionState) {
         BatvioActionState.IDLE, BatvioActionState.PROCESSING -> MaterialTheme.colorScheme.primary
         BatvioActionState.SUCCESS -> fin.income
         BatvioActionState.ERROR -> MaterialTheme.colorScheme.error
+    }
+    val targetContainer = when (style.buttonDesignStyle) {
+        ButtonDesignStyle.SOFT_GLASS -> baseContainer.copy(alpha = 0.16f)
+        ButtonDesignStyle.NEON_GLOW -> baseContainer.copy(alpha = 0.95f)
+        ButtonDesignStyle.HIGH_CONTRAST_SOLID, ButtonDesignStyle.VIBRANT_GRADIENT -> baseContainer
     }
     val containerColor by animateColorAsState(
         targetValue = targetContainer,
         animationSpec = tween(durationMillis = 200),
         label = "btn_container_color",
     )
-    val targetContent = when (actionState) {
-        BatvioActionState.ERROR -> MaterialTheme.colorScheme.onError
-        BatvioActionState.SUCCESS -> Color.White
+    val targetContent = when {
+        style.buttonDesignStyle == ButtonDesignStyle.SOFT_GLASS -> baseContainer
+        actionState == BatvioActionState.ERROR -> MaterialTheme.colorScheme.onError
+        actionState == BatvioActionState.SUCCESS -> Color.White
         else -> MaterialTheme.colorScheme.onPrimary
+    }
+    val buttonBorder = when (style.buttonDesignStyle) {
+        ButtonDesignStyle.NEON_GLOW -> BorderStroke(1.8.dp, Color.White.copy(alpha = 0.72f))
+        ButtonDesignStyle.SOFT_GLASS -> BorderStroke(1.2.dp, baseContainer.copy(alpha = 0.55f))
+        ButtonDesignStyle.HIGH_CONTRAST_SOLID -> BorderStroke(1.dp, baseContainer)
+        ButtonDesignStyle.VIBRANT_GRADIENT -> null
+    }
+    val defaultElev = when {
+        style.animationStyle == ButtonAnimationStyle.NONE -> 0.dp
+        style.buttonDesignStyle == ButtonDesignStyle.NEON_GLOW -> 8.dp
+        style.buttonDesignStyle == ButtonDesignStyle.SOFT_GLASS -> 0.dp
+        else -> 3.dp
     }
 
     Button(
@@ -110,8 +142,9 @@ fun BatvioActionButton(
         enabled = enabled && !isBusy,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
+        border = if (enabled) buttonBorder else null,
         elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 2.dp,
+            defaultElevation = defaultElev,
             pressedElevation = 0.dp,
             disabledElevation = 0.dp,
         ),
@@ -220,16 +253,27 @@ fun BatvioOutlinedActionButton(
     errorText: String? = null,
 ) {
     val fin = LocalFinanceColors.current
+    val style = LocalInteractionStyle.current
     val sound = LocalAppSound.current
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedScale = when (style.animationStyle) {
+        ButtonAnimationStyle.SPRING_BOUNCE -> 0.90f
+        ButtonAnimationStyle.SMOOTH_SLIDE -> 0.96f
+        ButtonAnimationStyle.PULSE_GLOW -> 0.94f
+        ButtonAnimationStyle.RIPPLE_POP -> 0.88f
+        ButtonAnimationStyle.NONE -> 1.0f
+    }
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) 0.94f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        targetValue = if (isPressed && enabled && actionState != BatvioActionState.PROCESSING) pressedScale else 1f,
+        animationSpec = when (style.animationStyle) {
+            ButtonAnimationStyle.SPRING_BOUNCE -> spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium)
+            ButtonAnimationStyle.SMOOTH_SLIDE -> tween(260)
+            ButtonAnimationStyle.PULSE_GLOW -> spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+            ButtonAnimationStyle.RIPPLE_POP -> spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh)
+            ButtonAnimationStyle.NONE -> tween(0)
+        },
         label = "outlined_btn_press_scale",
     )
     val isBusy = actionState == BatvioActionState.PROCESSING
@@ -243,6 +287,15 @@ fun BatvioOutlinedActionButton(
         animationSpec = tween(durationMillis = 200),
         label = "outlined_btn_tint",
     )
+    val strokeWidth = when (style.buttonDesignStyle) {
+        ButtonDesignStyle.NEON_GLOW, ButtonDesignStyle.HIGH_CONTRAST_SOLID -> 1.8.dp
+        ButtonDesignStyle.SOFT_GLASS, ButtonDesignStyle.VIBRANT_GRADIENT -> 1.dp
+    }
+    val outlineContainer = when (style.buttonDesignStyle) {
+        ButtonDesignStyle.SOFT_GLASS -> tintColor.copy(alpha = 0.08f)
+        ButtonDesignStyle.NEON_GLOW -> tintColor.copy(alpha = 0.06f)
+        else -> Color.Transparent
+    }
 
     OutlinedButton(
         onClick = {
@@ -255,8 +308,11 @@ fun BatvioOutlinedActionButton(
         enabled = enabled && !isBusy,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, if (enabled) tintColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = tintColor),
+        border = BorderStroke(strokeWidth, if (enabled) tintColor.copy(alpha = if (style.buttonDesignStyle == ButtonDesignStyle.HIGH_CONTRAST_SOLID) 0.9f else 0.55f) else MaterialTheme.colorScheme.outlineVariant),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = outlineContainer,
+            contentColor = tintColor,
+        ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier = modifier
             .heightIn(min = 48.dp)

@@ -25,19 +25,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,8 +54,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.example.membership.AccountActivityEntry
 import com.example.membership.AdminAccessStatus
 import com.example.membership.AppSettingsConfig
+import com.example.membership.MembershipEntitlements
 import com.example.membership.MembershipHistoryEntry
 import com.example.membership.MembershipPlan
 import com.example.membership.MembershipStatus
@@ -119,11 +132,25 @@ fun AdminPanelScreen(
     onSetExpiryDate: (MembershipUser, Long, String) -> Unit = { _, _, _ -> },
     onSetFree: (MembershipUser, String) -> Unit,
     onSetSuspended: (MembershipUser, Boolean, String) -> Unit,
+    onCustomizeAccess: (
+        user: MembershipUser,
+        newStatus: MembershipStatus,
+        planId: String,
+        planName: String,
+        lifetime: Boolean,
+        expiryMillis: Long?,
+        suspended: Boolean,
+        scheduledSuspendAtMillis: Long?,
+        clearScheduledSuspend: Boolean,
+        reason: String,
+        source: SubscriptionSource,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onLoadUserActivity: (String) -> Unit = {},
     onClearUserActivity: () -> Unit = {},
     onLoadUserHistory: (String) -> Unit = {},
     onClearUserHistory: () -> Unit = {},
     onRefreshAdmin: () -> Unit = {},
+    onEnforceDueSuspensions: () -> Unit = {},
     onSavePlan: (MembershipPlan) -> Unit,
     onSeedPlans: () -> Unit,
     onSavePaymentSettings: (PaymentSettings) -> Unit,
@@ -317,28 +344,33 @@ fun AdminPanelScreen(
     }
 
     val now = System.currentTimeMillis()
+    val dueSuspendCount = remember(state.allUsers, now) {
+        state.allUsers.count { MembershipEntitlements.isScheduledSuspendDue(it, now) }
+    }
     val filteredUsers = remember(state.allUsers, activeSection, searchQuery) {
         val base = when (activeSection) {
             AdminSection.TRIAL_USERS -> state.allUsers.filter {
                 val tExp = it.trialExpiryAt?.toDate()?.time ?: 0L
-                !it.suspended && it.statusEnum == MembershipStatus.TRIAL && (tExp == 0L || tExp > now)
+                !MembershipEntitlements.isEffectivelySuspended(it, now) && it.statusEnum == MembershipStatus.TRIAL && (tExp == 0L || tExp > now)
             }
             AdminSection.FREE_USERS -> state.allUsers.filter {
-                !it.suspended && it.statusEnum in setOf(MembershipStatus.FREE, MembershipStatus.PENDING, MembershipStatus.REJECTED)
+                !MembershipEntitlements.isEffectivelySuspended(it, now) && it.statusEnum in setOf(MembershipStatus.FREE, MembershipStatus.PENDING, MembershipStatus.REJECTED)
             }
             AdminSection.PREMIUM_USERS -> state.allUsers.filter {
                 val exp = it.expiryAt?.toDate()?.time ?: 0L
-                !it.suspended && it.statusEnum == MembershipStatus.PREMIUM && (it.lifetime || exp == 0L || exp > now)
+                !MembershipEntitlements.isEffectivelySuspended(it, now) && it.statusEnum == MembershipStatus.PREMIUM && (it.lifetime || exp == 0L || exp > now)
             }
             AdminSection.EXPIRED -> state.allUsers.filter {
                 val exp = it.expiryAt?.toDate()?.time ?: 0L
                 val tExp = it.trialExpiryAt?.toDate()?.time ?: 0L
-                it.statusEnum == MembershipStatus.EXPIRED ||
-                    (it.statusEnum == MembershipStatus.PREMIUM && !it.lifetime && exp in 1..now) ||
-                    (it.statusEnum == MembershipStatus.TRIAL && tExp in 1..now)
+                !MembershipEntitlements.isEffectivelySuspended(it, now) && (
+                    it.statusEnum == MembershipStatus.EXPIRED ||
+                        (it.statusEnum == MembershipStatus.PREMIUM && !it.lifetime && exp in 1..now) ||
+                        (it.statusEnum == MembershipStatus.TRIAL && tExp in 1..now)
+                    )
             }
             AdminSection.SUSPENDED -> state.allUsers.filter {
-                it.suspended || it.statusEnum == MembershipStatus.SUSPENDED
+                MembershipEntitlements.isEffectivelySuspended(it, now)
             }
             else -> state.allUsers
         }
@@ -492,6 +524,30 @@ fun AdminPanelScreen(
                 AdminSection.PREMIUM_USERS,
                 AdminSection.EXPIRED,
                 AdminSection.SUSPENDED -> {
+                    if (dueSuspendCount > 0) {
+                        item {
+                            Button(
+                                onClick = onEnforceDueSuspensions,
+                                enabled = !state.isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFDC2626),
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("admin_enforce_due_suspensions_button"),
+                            ) {
+                                Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    text = "Enforce Due Suspensions ($dueSuspendCount)",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
                     item {
                         OutlinedTextField(
                             value = searchQuery,
@@ -549,11 +605,58 @@ fun AdminPanelScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Text(
-                                        text = "Events — Finance: ${user.financeEntryCount} • Biz: ${user.businessEntryCount} • AI: ${user.assistantUsageCount}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                    user.scheduledSuspendAt?.toDate()?.time?.let { schedMs ->
+                                        val isDue = MembershipEntitlements.isScheduledSuspendDue(user, now)
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isDue) Color(0xFFDC2626).copy(alpha = 0.16f) else Color(0xFFD97706).copy(alpha = 0.14f),
+                                        ) {
+                                            Text(
+                                                text = if (isDue) {
+                                                    "Auto-Suspended (Due): ${formatMembershipDateShort(schedMs)}"
+                                                } else {
+                                                    "Scheduled suspend: ${formatMembershipDateShort(schedMs)}"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDue) Color(0xFFB91C1C) else Color(0xFFB45309),
+                                                modifier = Modifier
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    .testTag(if (isDue) "admin_user_auto_suspended_badge_${user.batvioUserId}" else "admin_user_scheduled_badge_${user.batvioUserId}"),
+                                            )
+                                        }
+                                    }
+                                    if (user.suspended && user.suspendReason.isNotBlank()) {
+                                        Text(
+                                            text = "Suspend reason: ${user.suspendReason}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = fin.expense,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Finance: ${user.financeEntryCount} • Biz: ${user.businessEntryCount} • AI: ${user.assistantUsageCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFF4F46E5),
+                                        ) {
+                                            Text(
+                                                text = "Edit Access",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -725,6 +828,10 @@ fun AdminPanelScreen(
                 onSetSuspended(user, suspend, reason)
                 selectedUserId = null
             },
+            onCustomizeAccess = { newStatus, planId, planName, lifetime, expiryMillis, suspended, schedSuspendMs, clearSched, reason, source ->
+                onCustomizeAccess(user, newStatus, planId, planName, lifetime, expiryMillis, suspended, schedSuspendMs, clearSched, reason, source)
+                selectedUserId = null
+            },
             onDismiss = { selectedUserId = null },
         )
     }
@@ -736,6 +843,7 @@ private fun remainingDaysFromMillis(expiryMillis: Long, nowMillis: Long): Long? 
     return if (diff <= 0L) 0L else ceil(diff.toDouble() / (24.0 * 60.0 * 60.0 * 1000.0)).toLong()
 }
 
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AdminUserDetailDialog(
     user: MembershipUser,
@@ -748,16 +856,65 @@ private fun AdminUserDetailDialog(
     onSetExpiryDate: (Long, String) -> Unit,
     onSetFree: (String) -> Unit,
     onToggleSuspend: (Boolean, String) -> Unit,
+    onCustomizeAccess: (
+        newStatus: MembershipStatus,
+        planId: String,
+        planName: String,
+        lifetime: Boolean,
+        expiryMillis: Long?,
+        suspended: Boolean,
+        scheduledSuspendAtMillis: Long?,
+        clearScheduledSuspend: Boolean,
+        reason: String,
+        source: SubscriptionSource,
+    ) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val fin = LocalFinanceColors.current
-    var customDays by remember { mutableStateOf("30") }
-    var expiryOffsetDays by remember { mutableStateOf("30") }
+    val emerald = Color(0xFF059669)
+    val indigo = Color(0xFF4F46E5)
+    val amber = Color(0xFFD97706)
+    val crimson = Color(0xFFDC2626)
+    val violet = Color(0xFF7C3AED)
+    val teal = Color(0xFF0D9488)
+
+    val initialMode = remember(user.uid, user.membershipStatus, user.lifetime, user.planId) {
+        when {
+            user.lifetime -> "LIFETIME"
+            user.statusEnum == MembershipStatus.TRIAL -> "TRIAL"
+            user.planId.equals("yearly", ignoreCase = true) -> "YEARLY"
+            user.planId.equals("monthly", ignoreCase = true) -> "MONTHLY"
+            user.statusEnum == MembershipStatus.PREMIUM || user.statusEnum == MembershipStatus.EXPIRED -> "CUSTOM"
+            else -> "FREE"
+        }
+    }
+
+    var selectedMode by remember(user.uid) { mutableStateOf(initialMode) }
+    var customDays by remember(user.uid) { mutableStateOf("30") }
+    var selectedExpiryMillis by remember(user.uid) {
+        mutableStateOf(
+            when {
+                user.expiryAt != null -> user.expiryAt.toDate().time
+                user.trialExpiryAt != null -> user.trialExpiryAt.toDate().time
+                else -> System.currentTimeMillis() + 30L * 24L * 60L * 60L * 1000L
+            },
+        )
+    }
+    var scheduledSuspendMillis by remember(user.uid) {
+        mutableStateOf(user.scheduledSuspendAt?.toDate()?.time)
+    }
+    var clearScheduledFlag by remember(user.uid) { mutableStateOf(false) }
+    var suspendImmediately by remember(user.uid) { mutableStateOf(user.suspended) }
+    var customReason by remember(user.uid) { mutableStateOf(user.suspendReason) }
+
+    var showExpiryPicker by remember { mutableStateOf(false) }
+    var showSuspendDatePicker by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<PendingAdminAction?>(null) }
     var actionReason by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
     val now = System.currentTimeMillis()
     val trialLeft = remainingDaysFromMillis(user.trialExpiryAt?.toDate()?.time ?: 0L, now)
+    val dayMs = 24L * 60L * 60L * 1000L
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -770,16 +927,16 @@ private fun AdminUserDetailDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 500.dp)
                     .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     MembershipStatusBadge(user.statusEnum, lifetime = user.lifetime)
                     Text(user.sourceEnum.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text("UID: ${user.uid}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                Text("Plan: ${user.planName.ifBlank { "Free" }}", style = MaterialTheme.typography.bodySmall)
+                Text("Plan: ${user.planName.ifBlank { "Free" }}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                 Text("Registered: ${formatMembershipDate(user.registrationDate?.toDate()?.time ?: 0L)}", style = MaterialTheme.typography.labelSmall)
                 Text("Last Login/Active: ${formatMembershipDate(user.lastActiveAt?.toDate()?.time ?: 0L)}", style = MaterialTheme.typography.labelSmall)
                 user.trialStartAt?.let {
@@ -791,6 +948,35 @@ private fun AdminUserDetailDialog(
                 if (!user.lifetime && user.expiryAt != null) {
                     Text("Premium Expires: ${formatMembershipDateShort(user.expiryAt.toDate().time)}", style = MaterialTheme.typography.labelSmall)
                 }
+                user.scheduledSuspendAt?.let {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Filled.Schedule, contentDescription = null, tint = amber, modifier = Modifier.size(16.dp))
+                            Text(
+                                "Scheduled Suspend: ${formatMembershipDateShort(it.toDate().time)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = amber,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+                if (user.suspendReason.isNotBlank()) {
+                    Text(
+                        "Suspend Note: ${user.suspendReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = crimson,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
                 Text("Payments Submitted: ${userRequests.size}", style = MaterialTheme.typography.labelSmall)
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
@@ -799,88 +985,295 @@ private fun AdminUserDetailDialog(
                     "Finance Entries: ${user.financeEntryCount} • Business Entries: ${user.businessEntryCount}\nBusiness Profiles: ${user.businessProfileCount} • Assistant Events: ${user.assistantUsageCount}",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                user.lastActivityDate?.let {
-                    Text("Last Activity Event: ${formatMembershipDate(it.toDate().time)}", style = MaterialTheme.typography.labelSmall)
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text("Full Access & Schedule Customizer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = indigo)
+                Text(
+                    "Edit Lifetime, Monthly, Yearly, Custom Days, Trial, Free, exact expiry date, or schedule suspension on any date.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                val modeOptions = listOf(
+                    "LIFETIME" to Triple("Lifetime", violet, Icons.Filled.WorkspacePremium),
+                    "MONTHLY" to Triple("Monthly", indigo, Icons.Filled.CalendarToday),
+                    "YEARLY" to Triple("Yearly", teal, Icons.Filled.CalendarToday),
+                    "CUSTOM" to Triple("Custom", emerald, Icons.Filled.Edit),
+                    "TRIAL" to Triple("Trial", amber, Icons.Filled.Schedule),
+                    "FREE" to Triple("Free", Color(0xFF64748B), Icons.Filled.Block),
+                )
+
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    modeOptions.forEach { (modeKey, meta) ->
+                        val (label, chipColor, chipIcon) = meta
+                        val isSelected = selectedMode == modeKey
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedMode = modeKey
+                                when (modeKey) {
+                                    "MONTHLY" -> {
+                                        customDays = "30"
+                                        selectedExpiryMillis = now + 30L * dayMs
+                                    }
+                                    "YEARLY" -> {
+                                        customDays = "365"
+                                        selectedExpiryMillis = now + 365L * dayMs
+                                    }
+                                    "TRIAL" -> {
+                                        customDays = "14"
+                                        selectedExpiryMillis = now + 14L * dayMs
+                                    }
+                                }
+                            },
+                            label = {
+                                Text(
+                                    label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(chipIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = chipColor,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("admin_mode_chip_${modeKey.lowercase()}"),
+                        )
+                    }
+                }
+
+                if (selectedMode != "LIFETIME" && selectedMode != "FREE") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = indigo.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, indigo.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Expiry Date: ${formatMembershipDateShort(selectedExpiryMillis)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = indigo,
+                            )
+                            Button(
+                                onClick = { showExpiryPicker = true },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_pick_expiry_button"),
+                            ) {
+                                Icon(Icons.Filled.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("Pick Exact Expiry Date", fontWeight = FontWeight.Bold)
+                            }
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf(7L, 15L, 30L, 90L, 365L).forEach { days ->
+                                    Button(
+                                        onClick = {
+                                            customDays = days.toString()
+                                            selectedExpiryMillis = now + days * dayMs
+                                        },
+                                        enabled = !isBusy,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (days == 365L) teal else indigo,
+                                            contentColor = Color.White,
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("+${days}d", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = customDays,
+                                    onValueChange = {
+                                        val digits = it.filter(Char::isDigit).take(4)
+                                        customDays = digits
+                                        digits.toLongOrNull()?.takeIf { d -> d > 0L }?.let { d ->
+                                            selectedExpiryMillis = now + d * dayMs
+                                        }
+                                    },
+                                    label = { Text("Days from today") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Scheduled Suspension & Immediate Suspend Switch
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = crimson.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, crimson.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Immediate Suspend", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = crimson)
+                                Text(
+                                    if (suspendImmediately) "User will be suspended now" else "Account stays active",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = suspendImmediately,
+                                onCheckedChange = { suspendImmediately = it },
+                                modifier = Modifier.testTag("admin_suspend_switch"),
+                            )
+                        }
+
+                        HorizontalDivider(color = crimson.copy(alpha = 0.16f))
+
+                        Text(
+                            text = if (scheduledSuspendMillis != null && !clearScheduledFlag) {
+                                "Scheduled Suspend Date: ${formatMembershipDateShort(scheduledSuspendMillis!!)}"
+                            } else {
+                                "Scheduled Suspend Date: Not scheduled"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = amber,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { showSuspendDatePicker = true },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_schedule_suspend_button"),
+                            ) {
+                                Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Schedule Suspend", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            if (scheduledSuspendMillis != null && !clearScheduledFlag) {
+                                Button(
+                                    onClick = {
+                                        scheduledSuspendMillis = null
+                                        clearScheduledFlag = true
+                                    },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Clear", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = customReason,
+                            onValueChange = { customReason = it.take(300) },
+                            label = { Text("Reason / Audit Note") },
+                            placeholder = { Text("e.g., Paid monthly plan, or suspend on 15th") },
+                            modifier = Modifier.fillMaxWidth().testTag("admin_custom_reason_input"),
+                            minLines = 1,
+                            maxLines = 2,
+                        )
+                    }
+                }
+
+                val needsSuspendReason = suspendImmediately || (scheduledSuspendMillis != null && !clearScheduledFlag)
+                val reasonTooShort = needsSuspendReason && customReason.trim().length < 3
+                if (reasonTooShort) {
+                    Text(
+                        text = "Enter at least 3 characters in Reason / Audit Note to suspend or schedule suspension.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = crimson,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                // Primary Save Custom Access Button
+                Button(
+                    onClick = {
+                        val status = when {
+                            suspendImmediately -> MembershipStatus.SUSPENDED
+                            selectedMode == "LIFETIME" -> MembershipStatus.PREMIUM
+                            selectedMode == "MONTHLY" || selectedMode == "YEARLY" || selectedMode == "CUSTOM" -> MembershipStatus.PREMIUM
+                            selectedMode == "TRIAL" -> MembershipStatus.TRIAL
+                            else -> MembershipStatus.FREE
+                        }
+                        val planId = when (selectedMode) {
+                            "LIFETIME" -> "lifetime"
+                            "MONTHLY" -> "monthly"
+                            "YEARLY" -> "yearly"
+                            "CUSTOM" -> "custom"
+                            "TRIAL" -> "trial"
+                            else -> "free"
+                        }
+                        val planName = when (selectedMode) {
+                            "LIFETIME" -> "Lifetime Premium"
+                            "MONTHLY" -> "Monthly Premium"
+                            "YEARLY" -> "Yearly Premium"
+                            "CUSTOM" -> "Custom Premium"
+                            "TRIAL" -> "14-Day Free Trial"
+                            else -> "Free"
+                        }
+                        val isLifetime = selectedMode == "LIFETIME"
+                        val exp = when (selectedMode) {
+                            "LIFETIME", "FREE" -> null
+                            else -> selectedExpiryMillis
+                        }
+                        val reasonText = customReason.trim().ifBlank { "Updated access to $planName" }
+                        onCustomizeAccess(
+                            status,
+                            planId,
+                            planName,
+                            isLifetime,
+                            exp,
+                            suspendImmediately,
+                            if (clearScheduledFlag) null else scheduledSuspendMillis,
+                            clearScheduledFlag,
+                            reasonText,
+                            SubscriptionSource.ADMIN_ACTIVATED,
+                        )
+                    },
+                    enabled = !isBusy && !reasonTooShort,
+                    colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("admin_save_custom_access_button"),
+                ) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Save Customized Access", fontWeight = FontWeight.ExtraBold)
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-                Text("Admin Subscription Controls", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = customDays,
-                        onValueChange = { customDays = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Days") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = {
-                            val d = (customDays.toLongOrNull() ?: 30L).coerceAtLeast(1L)
-                            pendingAction = PendingAdminAction(
-                                title = "Activate / Extend Premium (+$d d)",
-                                description = "Grants or extends Premium for ${user.batvioUserId} by $d days.",
-                                onConfirm = { reason ->
-                                    onGrantPremium("Custom Premium ($d d)", "custom", d, false, reason, SubscriptionSource.ADMIN_ACTIVATED)
-                                },
-                            )
-                        },
-                        enabled = !isBusy,
-                    ) { Text("Activate/Extend") }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = {
-                            pendingAction = PendingAdminAction(
-                                title = "Activate Monthly (+30d)",
-                                description = "Activate/extend Monthly Premium for ${user.batvioUserId}.",
-                                onConfirm = { reason ->
-                                    onGrantPremium("Monthly Premium", "monthly", 30L, false, reason, SubscriptionSource.ADMIN_ACTIVATED)
-                                },
-                            )
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("+30d") }
-                    OutlinedButton(
-                        onClick = {
-                            pendingAction = PendingAdminAction(
-                                title = "Activate Yearly (+365d)",
-                                description = "Activate/extend Yearly Premium for ${user.batvioUserId}.",
-                                onConfirm = { reason ->
-                                    onGrantPremium("Yearly Premium", "yearly", 365L, false, reason, SubscriptionSource.ADMIN_ACTIVATED)
-                                },
-                            )
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("+365d") }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = expiryOffsetDays,
-                        onValueChange = { expiryOffsetDays = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Set Expiry (days from today)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val d = (expiryOffsetDays.toLongOrNull() ?: 30L).coerceAtLeast(0L)
-                            val targetMillis = System.currentTimeMillis() + d * 24L * 60L * 60L * 1000L
-                            pendingAction = PendingAdminAction(
-                                title = "Change Expiration Date",
-                                description = "Set expiration date for ${user.batvioUserId} to $d days from now.",
-                                onConfirm = { reason -> onSetExpiryDate(targetMillis, reason) },
-                            )
-                        },
-                        enabled = !isBusy,
-                    ) { Text("Set Expiry") }
-                }
+                Text("Quick Actions", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
@@ -892,8 +1285,10 @@ private fun AdminUserDetailDialog(
                             )
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Comp +30d") }
+                        colors = ButtonDefaults.buttonColors(containerColor = indigo, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("Comp +30d", fontWeight = FontWeight.Bold) }
                     Button(
                         onClick = {
                             pendingAction = PendingAdminAction(
@@ -905,12 +1300,14 @@ private fun AdminUserDetailDialog(
                             )
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Lifetime") }
+                        colors = ButtonDefaults.buttonColors(containerColor = violet, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("Lifetime", fontWeight = FontWeight.Bold) }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
+                    Button(
                         onClick = {
                             pendingAction = PendingAdminAction(
                                 title = "Revoke Premium",
@@ -920,26 +1317,32 @@ private fun AdminUserDetailDialog(
                             )
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Revoke") }
-                    OutlinedButton(
+                        colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("Set Free", fontWeight = FontWeight.Bold) }
+                    Button(
                         onClick = {
                             val suspending = !user.suspended
                             pendingAction = PendingAdminAction(
                                 title = if (suspending) "Suspend Account" else "Reactivate Account",
                                 description = if (suspending) {
-                                    "Suspend ${user.batvioUserId}? Their local financial data will NOT be deleted."
+                                    "Suspend ${user.batvioUserId}? Their local financial data will NOT be deleted, and their previous plan will be preserved for reactivation."
                                 } else {
-                                    "Reactivate ${user.batvioUserId}?"
+                                    "Reactivate ${user.batvioUserId}? Their previous Lifetime/Monthly/Trial plan and expiry will be restored."
                                 },
                                 isDestructive = suspending,
                                 onConfirm = { reason -> onToggleSuspend(suspending, reason) },
                             )
                         },
                         enabled = !isBusy,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = fin.expense),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (user.suspended) "Reactivate" else "Suspend") }
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (user.suspended) emerald else crimson,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_quick_suspend_toggle"),
+                    ) { Text(if (user.suspended) "Reactivate" else "Suspend", fontWeight = FontWeight.Bold) }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
@@ -984,6 +1387,53 @@ private fun AdminUserDetailDialog(
         },
     )
 
+    if (showExpiryPicker) {
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = selectedExpiryMillis)
+        DatePickerDialog(
+            onDismissRequest = { showExpiryPicker = false },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { selectedExpiryMillis = it }
+                        showExpiryPicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = indigo, contentColor = Color.White),
+                ) { Text("Set Date") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExpiryPicker = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = pickerState, title = { Text("Select Expiry Date", modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Bold) })
+        }
+    }
+
+    if (showSuspendDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = scheduledSuspendMillis ?: (now + 7L * dayMs),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showSuspendDatePicker = false },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let {
+                            scheduledSuspendMillis = it
+                            clearScheduledFlag = false
+                        }
+                        showSuspendDatePicker = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color.White),
+                ) { Text("Schedule") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSuspendDatePicker = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = pickerState, title = { Text("Schedule Suspend Date", modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Bold) })
+        }
+    }
+
     pendingAction?.let { action ->
         AlertDialog(
             onDismissRequest = {
@@ -1004,6 +1454,7 @@ private fun AdminUserDetailDialog(
                 }
             },
             confirmButton = {
+                val requiresReason = action.isDestructive && actionReason.trim().length < 3
                 Button(
                     onClick = {
                         val r = actionReason.trim().ifBlank { action.title }
@@ -1011,7 +1462,12 @@ private fun AdminUserDetailDialog(
                         actionReason = ""
                         action.onConfirm(r)
                     },
-                    colors = if (action.isDestructive) ButtonDefaults.buttonColors(containerColor = fin.expense) else ButtonDefaults.buttonColors(),
+                    enabled = !requiresReason,
+                    colors = if (action.isDestructive) {
+                        ButtonDefaults.buttonColors(containerColor = fin.expense, contentColor = Color.White)
+                    } else {
+                        ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White)
+                    },
                     modifier = Modifier.testTag("admin_action_confirm_button"),
                 ) { Text("Confirm") }
             },
@@ -1026,3 +1482,4 @@ private fun AdminUserDetailDialog(
         )
     }
 }
+

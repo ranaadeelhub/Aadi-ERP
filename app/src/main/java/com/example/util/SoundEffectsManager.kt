@@ -88,6 +88,10 @@ enum class AppSoundEvent {
     RESTORE,
     SUCCESS,
     ERROR,
+    MONEY_IN,
+    MONEY_OUT,
+    TRANSFER,
+    SWITCH_TAB,
 }
 
 interface AppSoundController {
@@ -101,6 +105,10 @@ interface AppSoundController {
     fun playRestore() = play(AppSoundEvent.RESTORE)
     fun playSuccess() = play(AppSoundEvent.SUCCESS)
     fun playError() = play(AppSoundEvent.ERROR)
+    fun playMoneyIn() = play(AppSoundEvent.MONEY_IN)
+    fun playMoneyOut() = play(AppSoundEvent.MONEY_OUT)
+    fun playTransfer() = play(AppSoundEvent.TRANSFER)
+    fun playSwitch() = play(AppSoundEvent.SWITCH_TAB)
 }
 
 object NoOpAppSoundController : AppSoundController {
@@ -165,6 +173,35 @@ object SoundEffectsEngine {
                 durationMs = 135,
                 volume = 0.30,
                 decayRate = 8.0,
+            )
+            AppSoundEvent.MONEY_IN -> {
+                val base = baseFrequency(effect)
+                synthesizeArpeggio(
+                    freq1 = base * 1.12,
+                    freq2 = base * 1.68,
+                    noteMs = 52,
+                    volume = 0.34,
+                )
+            }
+            AppSoundEvent.MONEY_OUT -> synthesizeTwoTone(
+                startHz = baseFrequency(effect) * 1.05,
+                endHz = baseFrequency(effect) * 0.68,
+                durationMs = 115,
+                volume = 0.32,
+                decayRate = 10.0,
+            )
+            AppSoundEvent.TRANSFER -> {
+                val base = baseFrequency(effect)
+                val part1 = synthesizeSweep(base * 0.85, base * 1.25, 58, 0.28, 10.0)
+                val part2 = synthesizeSweep(base * 1.25, base * 1.05, 58, 0.28, 10.0)
+                part1 + part2
+            }
+            AppSoundEvent.SWITCH_TAB -> synthesizeSweep(
+                startHz = baseFrequency(effect) * 0.90,
+                endHz = baseFrequency(effect) * 1.18,
+                durationMs = 46,
+                volume = 0.26,
+                decayRate = 20.0,
             )
             AppSoundEvent.SAVE, AppSoundEvent.SUCCESS, AppSoundEvent.RESTORE -> {
                 val base = baseFrequency(effect)

@@ -60,7 +60,8 @@ object MembershipEntitlements {
     ): EffectiveMembershipResult {
         val (trustedNow, tamperDetected) = evaluateTrustedTime(snapshot, wallNowMillis, elapsedNowMillis)
 
-        if (snapshot.suspended || snapshot.membershipStatus == MembershipStatus.SUSPENDED) {
+        val isScheduledSuspendDue = snapshot.scheduledSuspendAtMillis in 1L..trustedNow
+        if (snapshot.suspended || snapshot.membershipStatus == MembershipStatus.SUSPENDED || isScheduledSuspendDue) {
             return EffectiveMembershipResult(
                 status = MembershipStatus.SUSPENDED,
                 hasPremiumAccess = false,
@@ -69,7 +70,11 @@ object MembershipEntitlements {
                 remainingDays = null,
                 needsOnlineVerification = false,
                 clockTamperDetected = tamperDetected,
-                offlineNotice = if (!isOnline) "Offline mode: showing last verified status." else null,
+                offlineNotice = when {
+                    !isOnline && isScheduledSuspendDue -> "Scheduled suspension date reached. All local records remain safe."
+                    !isOnline -> "Offline mode: showing last verified status."
+                    else -> null
+                },
             )
         }
 
@@ -255,6 +260,17 @@ object MembershipEntitlements {
         return lastPopupDay != todayDayKey
     }
 
+    fun isScheduledSuspendDue(user: MembershipUser, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val schedMs = user.scheduledSuspendAt?.toDate()?.time ?: 0L
+        return !user.suspended && user.statusEnum != MembershipStatus.SUSPENDED && schedMs in 1L..nowMillis
+    }
+
+    fun isEffectivelySuspended(user: MembershipUser, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return user.suspended ||
+            user.statusEnum == MembershipStatus.SUSPENDED ||
+            isScheduledSuspendDue(user, nowMillis)
+    }
+
     fun computeAnalytics(
         users: List<MembershipUser>,
         requests: List<PaymentRequest>,
@@ -298,7 +314,7 @@ object MembershipEntitlements {
             val expiryMs = user.expiryAt?.toDate()?.time ?: 0L
             val trialExpiryMs = user.trialExpiryAt?.toDate()?.time ?: 0L
             when {
-                user.suspended || user.statusEnum == MembershipStatus.SUSPENDED -> suspendedCount++
+                isEffectivelySuspended(user, nowMillis) -> suspendedCount++
                 user.statusEnum == MembershipStatus.PREMIUM && !user.lifetime && expiryMs in 1..nowMillis -> {
                     expiredCount++
                     expiredPremiumCount++

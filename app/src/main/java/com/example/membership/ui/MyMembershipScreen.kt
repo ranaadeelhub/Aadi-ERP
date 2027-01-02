@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -456,36 +458,59 @@ fun MyMembershipScreen(
 
                             Spacer(modifier = Modifier.height(2.dp))
 
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Button(
                                     onClick = onOpenUpgrade,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (effectiveStatus == MembershipStatus.PREMIUM && state.entitlement.isLifetime) {
+                                            Color(0xFF4F46E5)
+                                        } else {
+                                            Color(0xFF059669)
+                                        },
+                                        contentColor = Color.White,
+                                    ),
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
                                         .testTag("upgrade_premium_button"),
                                 ) {
-                                    Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.size(8.dp))
                                     Text(
                                         text = when {
-                                            effectiveStatus == MembershipStatus.PREMIUM && state.entitlement.isLifetime -> "View Plans"
-                                            effectiveStatus == MembershipStatus.PREMIUM -> "Renew Plan"
-                                            effectiveStatus == MembershipStatus.EXPIRED -> "Renew Premium"
-                                            else -> "Upgrade"
-                                        }
+                                            effectiveStatus == MembershipStatus.PREMIUM && state.entitlement.isLifetime -> "View Plans & Requests"
+                                            effectiveStatus == MembershipStatus.PREMIUM -> "Renew / Change Paid Plan"
+                                            effectiveStatus == MembershipStatus.EXPIRED -> "Buy / Request Paid Plan"
+                                            else -> "Buy / Request Paid Plan"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
-                                OutlinedButton(
+                                Text(
+                                    text = "Submit your plan request here — it goes directly to the Admin Panel for quick approval.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Button(
                                     onClick = { showContactDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF4F46E5).copy(alpha = 0.14f),
+                                        contentColor = Color(0xFF4F46E5),
+                                    ),
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .testTag("contact_admin_button"),
                                 ) {
                                     Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Contact Admin")
+                                    Text("Contact Admin", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

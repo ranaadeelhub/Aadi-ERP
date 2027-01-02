@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,12 +100,14 @@ fun MoneyMoveOutSheet(
 ) {
     val strings = LocalAppStrings.current
     val finColors = LocalFinanceColors.current
+    val sound = com.example.util.LocalAppSound.current
     val isUrdu = state.prefs.language.isUrdu
     val currency = state.prefs.currencyCode
     val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.isArchived } }
 
     var step by remember { mutableStateOf(MoveOutStep.FORM) }
     var sourceAccountId by remember { mutableLongStateOf(activeAccounts.firstOrNull()?.id ?: 0L) }
+    var focusedMoveAccountId by remember { mutableStateOf<Long?>(null) }
     var destAccountId by remember {
         mutableLongStateOf(activeAccounts.firstOrNull { it.id != sourceAccountId }?.id ?: 0L)
     }
@@ -184,7 +191,9 @@ fun MoneyMoveOutSheet(
                                 selected = sourceAccountId == acc.id,
                                 isUrdu = isUrdu,
                                 onClick = {
+                                    sound.playSwitch()
                                     sourceAccountId = acc.id
+                                    focusedMoveAccountId = acc.id
                                     if (destAccountId == acc.id) {
                                         destAccountId = activeAccounts.firstOrNull { it.id != acc.id }?.id ?: 0L
                                     }
@@ -234,12 +243,73 @@ fun MoneyMoveOutSheet(
                                 isUrdu = isUrdu,
                                 enabled = acc.id != sourceAccountId,
                                 onClick = {
+                                    sound.playSwitch()
                                     destAccountId = acc.id
+                                    focusedMoveAccountId = acc.id
                                     errorMessage = null
                                 },
                                 balanceTag = "move_out_dst_balance_${acc.id}",
                                 modifier = Modifier.testTag("move_out_dst_${acc.id}")
                             )
+                        }
+                    }
+
+                    val moveMonthKey = remember { DateFormatUtil.monthKey() }
+                    val focusedMoveAcc = activeAccounts.firstOrNull { it.id == focusedMoveAccountId }
+                    AnimatedVisibility(
+                        visible = focusedMoveAcc != null,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        if (focusedMoveAcc != null) {
+                            val monthTransfers = remember(state.transactions, focusedMoveAcc.id, moveMonthKey) {
+                                state.transactions.filter {
+                                    !it.isDeleted &&
+                                        it.type == TransactionType.TRANSFER &&
+                                        DateFormatUtil.monthKey(it.timestamp) == moveMonthKey &&
+                                        (it.toAccountId == focusedMoveAcc.id || it.accountId == focusedMoveAcc.id)
+                                }
+                            }
+                            val monthIn = monthTransfers.filter { it.toAccountId == focusedMoveAcc.id }.sumOf { it.amountMinor }
+                            val monthOut = monthTransfers.filter { it.accountId == focusedMoveAcc.id }.sumOf { it.amountMinor + it.transferFeeMinor }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF4F46E5).copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("move_out_focused_month_stats"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "${focusedMoveAcc.name} • ${if (isUrdu) "اس ماہ ٹرانسفر" else "This Month Transfers"}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF4F46E5),
+                                        )
+                                        Text(
+                                            text = "${monthTransfers.size} ${if (isUrdu) "اندراجات" else "entries"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "+${MoneyFormat.format(monthIn, currency)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF059669),
+                                        )
+                                        Text(
+                                            text = "-${MoneyFormat.format(monthOut, currency)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                            color = Color(0xFFDC2626),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -535,6 +605,7 @@ fun MoneyMoveOutSheet(
                         }
                         Button(
                             onClick = {
+                                sound.playTransfer()
                                 onExecuteTransfer(
                                     sourceAccountId,
                                     destAccountId,
@@ -552,9 +623,13 @@ fun MoneyMoveOutSheet(
                                     }
                                 )
                             },
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF4F46E5),
+                                contentColor = Color.White,
+                            ),
                             modifier = Modifier.weight(1f).testTag("move_out_confirm_button")
                         ) {
-                            Text(strings.confirmAndMoveMoney)
+                            Text(strings.confirmAndMoveMoney, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

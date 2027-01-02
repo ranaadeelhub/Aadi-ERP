@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Description
@@ -106,6 +107,7 @@ fun CategoryLedgerScreen(
     onAddInCategory: (CategoryEntity) -> Unit,
     onOpenLedgerDesign: () -> Unit,
     onBack: () -> Unit,
+    onManageCategories: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onBack() }
@@ -215,15 +217,29 @@ fun CategoryLedgerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(
-                            onClick = onOpenLedgerDesign,
-                            modifier = Modifier.testTag("category_ledger_design_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Palette,
-                                contentDescription = if (isUrdu) "لیجر ڈیزائن" else "Ledger Design",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onManageCategories != null) {
+                                IconButton(
+                                    onClick = onManageCategories,
+                                    modifier = Modifier.testTag("category_ledger_manage_categories_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = if (isUrdu) "کیٹیگریز کا انتظام" else "Manage Categories",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onOpenLedgerDesign,
+                                modifier = Modifier.testTag("category_ledger_design_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Palette,
+                                    contentDescription = if (isUrdu) "لیجر ڈیزائن" else "Ledger Design",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }

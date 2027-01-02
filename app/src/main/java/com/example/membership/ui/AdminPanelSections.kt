@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -357,41 +358,71 @@ fun AdminPaymentRequestCard(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (request.hasScreenshot) {
-                    OutlinedButton(onClick = onViewScreenshot, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = onViewScreenshot,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0D9488),
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
                         Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.size(4.dp))
-                        Text("Screenshot")
+                        Text("Screenshot", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
-                OutlinedButton(onClick = onViewUser, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onViewUser,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF4F46E5),
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
                     Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.size(4.dp))
-                    Text("Profile")
+                    Text("Edit User", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
 
             if (request.statusEnum == PaymentRequestStatus.PENDING) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BatvioActionButton(
-                        text = "Approve",
-                        processingText = "Approving…",
-                        actionState = if (isBusy) BatvioActionState.PROCESSING else BatvioActionState.IDLE,
-                        leadingIcon = Icons.Filled.Check,
-                        enabled = !isBusy,
+                    Button(
                         onClick = onApprove,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("approve_req_${request.docId}"),
-                    )
-                    BatvioOutlinedActionButton(
-                        text = "Reject",
                         enabled = !isBusy,
-                        leadingIcon = Icons.Filled.Close,
-                        onClick = { showRejectDialog = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF059669),
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("approve_req_${request.docId}"),
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(if (isBusy) "Approving…" else "Approve", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { showRejectDialog = true },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
                             .testTag("reject_req_${request.docId}"),
-                    )
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Reject", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
         }

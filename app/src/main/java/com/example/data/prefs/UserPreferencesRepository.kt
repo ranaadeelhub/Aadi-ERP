@@ -58,6 +58,14 @@ data class UserPreferences(
     val selectedSoundId: String = "soft_pop",
     val dashboardColorAccent: com.example.ui.theme.DashboardColorAccent = com.example.ui.theme.DashboardColorAccent.DEFAULT,
     val dashboardCustomHex: String = "#2468F5",
+    val accountLowBalanceLimits: Map<Long, AccountLowBalanceLimit> = emptyMap(),
+    val alertDedupeKeys: Set<String> = emptySet(),
+    val balanceAlertsEnabled: Boolean = true,
+    val budgetAlertsEnabled: Boolean = true,
+    val animationStyleId: String = "spring_bounce",
+    val buttonDesignStyleId: String = "vibrant_gradient",
+    val categoryAuditHistory: List<CategoryAuditRecord> = emptyList(),
+    val hiddenCategoryIds: Set<Long> = emptySet(),
 ) {
     val activeCustomTheme: CustomThemeConfig?
         get() = customThemes.firstOrNull { it.id == activeCustomThemeId } ?: customThemes.firstOrNull()
@@ -123,6 +131,14 @@ class UserPreferencesRepository(private val context: Context) {
         val SELECTED_SOUND_ID = stringPreferencesKey("selected_sound_id")
         val DASHBOARD_COLOR_ACCENT = stringPreferencesKey("dashboard_color_accent")
         val DASHBOARD_CUSTOM_HEX = stringPreferencesKey("dashboard_custom_hex")
+        val ACCOUNT_LOW_BALANCE_LIMITS_JSON = stringPreferencesKey("account_low_balance_limits_json")
+        val ALERT_DEDUPE_KEYS_JSON = stringPreferencesKey("alert_dedupe_keys_json")
+        val BALANCE_ALERTS_ENABLED = booleanPreferencesKey("balance_alerts_enabled")
+        val BUDGET_ALERTS_ENABLED = booleanPreferencesKey("budget_alerts_enabled")
+        val ANIMATION_STYLE_ID = stringPreferencesKey("animation_style_id")
+        val BUTTON_DESIGN_STYLE_ID = stringPreferencesKey("button_design_style_id")
+        val CATEGORY_AUDIT_HISTORY_JSON = stringPreferencesKey("category_audit_history_json")
+        val HIDDEN_CATEGORY_IDS_JSON = stringPreferencesKey("hidden_category_ids_json")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -164,6 +180,14 @@ class UserPreferencesRepository(private val context: Context) {
             selectedSoundId = prefs[Keys.SELECTED_SOUND_ID] ?: "soft_pop",
             dashboardColorAccent = com.example.ui.theme.DashboardColorAccent.fromId(prefs[Keys.DASHBOARD_COLOR_ACCENT]),
             dashboardCustomHex = com.example.ui.theme.ThemeColorUtils.normalizeHex(prefs[Keys.DASHBOARD_CUSTOM_HEX], "#2468F5"),
+            accountLowBalanceLimits = AccountLowBalanceLimit.deserializeMap(prefs[Keys.ACCOUNT_LOW_BALANCE_LIMITS_JSON]),
+            alertDedupeKeys = PrefCollectionCodec.deserializeStringSet(prefs[Keys.ALERT_DEDUPE_KEYS_JSON]),
+            balanceAlertsEnabled = prefs[Keys.BALANCE_ALERTS_ENABLED] ?: true,
+            budgetAlertsEnabled = prefs[Keys.BUDGET_ALERTS_ENABLED] ?: true,
+            animationStyleId = prefs[Keys.ANIMATION_STYLE_ID] ?: "spring_bounce",
+            buttonDesignStyleId = prefs[Keys.BUTTON_DESIGN_STYLE_ID] ?: "vibrant_gradient",
+            categoryAuditHistory = CategoryAuditRecord.deserializeList(prefs[Keys.CATEGORY_AUDIT_HISTORY_JSON]),
+            hiddenCategoryIds = PrefCollectionCodec.deserializeLongSet(prefs[Keys.HIDDEN_CATEGORY_IDS_JSON]),
         )
     }
 
@@ -472,5 +496,63 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.DASHBOARD_CUSTOM_HEX] = "#2468F5"
         }
     }
+
+    suspend fun setAccountLowBalanceLimit(accountId: Long, thresholdMinor: Long, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = AccountLowBalanceLimit.deserializeMap(prefs[Keys.ACCOUNT_LOW_BALANCE_LIMITS_JSON]).toMutableMap()
+            if (thresholdMinor <= 0L && !enabled) {
+                current.remove(accountId)
+            } else {
+                current[accountId] = AccountLowBalanceLimit(
+                    accountId = accountId,
+                    thresholdMinor = thresholdMinor.coerceAtLeast(0L),
+                    enabled = enabled,
+                )
+            }
+            prefs[Keys.ACCOUNT_LOW_BALANCE_LIMITS_JSON] = AccountLowBalanceLimit.serializeMap(current)
+            // Clear existing low-balance dedupe key for this account so new limit evaluates cleanly
+            val dedupe = PrefCollectionCodec.deserializeStringSet(prefs[Keys.ALERT_DEDUPE_KEYS_JSON])
+                .filterNot { it.startsWith("acc_low_${accountId}_") }
+                .toSet()
+            prefs[Keys.ALERT_DEDUPE_KEYS_JSON] = PrefCollectionCodec.serializeStringSet(dedupe)
+        }
+    }
+
+    suspend fun setAlertDedupeKeys(keys: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ALERT_DEDUPE_KEYS_JSON] = PrefCollectionCodec.serializeStringSet(keys)
+        }
+    }
+
+    suspend fun setBalanceAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BALANCE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setBudgetAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BUDGET_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setAnimationStyleId(styleId: String) {
+        context.dataStore.edit { it[Keys.ANIMATION_STYLE_ID] = styleId }
+    }
+
+    suspend fun setButtonDesignStyleId(styleId: String) {
+        context.dataStore.edit { it[Keys.BUTTON_DESIGN_STYLE_ID] = styleId }
+    }
+
+    suspend fun appendCategoryAuditRecord(record: CategoryAuditRecord) {
+        context.dataStore.edit { prefs ->
+            val current = CategoryAuditRecord.deserializeList(prefs[Keys.CATEGORY_AUDIT_HISTORY_JSON]).toMutableList()
+            current.add(0, record)
+            prefs[Keys.CATEGORY_AUDIT_HISTORY_JSON] = CategoryAuditRecord.serializeList(current)
+        }
+    }
+
+    suspend fun setHiddenCategoryIds(ids: Set<Long>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HIDDEN_CATEGORY_IDS_JSON] = PrefCollectionCodec.serializeLongSet(ids)
+        }
+    }
 }
+
 

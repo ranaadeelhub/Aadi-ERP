@@ -76,7 +76,10 @@ fun UpgradePremiumScreen(
     val scope = rememberCoroutineScope()
     val fin = LocalFinanceColors.current
 
-    val activePlans = remember(state.plans) { state.plans.filter { it.active } }
+    val publishedPlans = remember(state.plans) { state.plans.filter { it.active } }
+    val activePlans = remember(publishedPlans) {
+        publishedPlans.ifEmpty { com.example.membership.defaultPlanTemplates() }
+    }
     var selectedPlanId by remember(activePlans) { mutableStateOf(activePlans.firstOrNull()?.planId.orEmpty()) }
     var selectedMethod by remember { mutableStateOf(PaymentMethod.JAZZCASH) }
     var txRef by remember { mutableStateOf("") }
@@ -123,7 +126,7 @@ fun UpgradePremiumScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                     Text(
-                        text = "Upgrade to Premium",
+                        text = "Buy / Request Paid Plan",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -134,7 +137,7 @@ fun UpgradePremiumScreen(
                 item(key = "trial_expired_banner") {
                     BatvioStatusBanner(
                         title = "Your 14-Day Free Trial Has Ended",
-                        message = "Choose a plan below to continue using Premium features. All your existing local finance records remain completely safe.",
+                        message = "Choose a plan below to send a request to Admin. All your existing local finance records remain completely safe.",
                         icon = Icons.Filled.ErrorOutline,
                         tint = fin.expense,
                         containerColor = fin.expenseContainer,
@@ -142,20 +145,19 @@ fun UpgradePremiumScreen(
                 }
             }
 
-            if (activePlans.isEmpty()) {
+            if (publishedPlans.isEmpty()) {
                 item {
-                    GlassCard(cornerRadius = 22.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Plans Coming Soon", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "The Admin has not published active membership plans yet. Please check back soon or contact Admin from My Membership.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    GlassCard(cornerRadius = 18.dp, secondary = true) {
+                        Text(
+                            text = "You can still request a Monthly, Yearly, or Lifetime plan below. Your request will go straight to the Admin Panel for review & activation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-            } else {
+            }
+
+            run {
                 item {
                     Text("1. Choose a Plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }

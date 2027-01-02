@@ -38,9 +38,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -103,12 +105,19 @@ import com.example.membership.MembershipStatus
 import com.example.membership.ui.MembershipStatusBadge
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.FinanceUiState
+import com.example.data.db.CategoryEntity
+import com.example.data.prefs.CategoryAuditRecord
+import com.example.ui.components.CategoryManagerDialog
 import com.example.ui.components.CollapsibleSettingsCard
 import com.example.ui.components.DashboardColorCustomizerPanel
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
 import com.example.ui.theme.BatvioAppIcon
+import com.example.ui.theme.ButtonAnimationStyle
+import com.example.ui.theme.ButtonDesignStyle
 import com.example.ui.theme.DashboardColorAccent
+import com.example.ui.theme.EntryTypeTripleRow
+import com.example.ui.theme.InteractionStyleState
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.ThemeMode
 import com.example.updater.UpdateAvailability
@@ -168,6 +177,14 @@ fun SettingsScreen(
     onSelectedSoundChange: ((String) -> Unit)? = null,
     onDashboardColorAccentChange: ((DashboardColorAccent, String?) -> Unit)? = null,
     onResetDashboardColorAccent: (() -> Unit)? = null,
+    onBalanceAlertsEnabledChange: ((Boolean) -> Unit)? = null,
+    onBudgetAlertsEnabledChange: ((Boolean) -> Unit)? = null,
+    onAnimationStyleChange: ((String) -> Unit)? = null,
+    onButtonDesignStyleChange: ((String) -> Unit)? = null,
+    onEditCategoryWithReason: ((CategoryEntity, String, String, String, (Boolean) -> Unit) -> Unit)? = null,
+    onHideCategoryWithReason: ((CategoryEntity, String, (Boolean) -> Unit) -> Unit)? = null,
+    onRestoreHiddenCategory: ((CategoryEntity) -> Unit)? = null,
+    onRevertCategoryAudit: ((CategoryAuditRecord) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalAppStrings.current
@@ -193,6 +210,8 @@ fun SettingsScreen(
     var pendingReplacePassphrase by remember { mutableStateOf("") }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
     var showBackupRecoveryDialog by remember { mutableStateOf(false) }
+    var showCategoryManagerDialog by remember { mutableStateOf(false) }
+    var previewSelectedIdx by remember { mutableStateOf(0) }
     var hasNotifPerm by remember { mutableStateOf(LocalNotificationHelper.hasPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -299,6 +318,54 @@ fun SettingsScreen(
                             checked = state.prefs.autoUpdateCheckEnabled,
                             onCheckedChange = onAutoUpdateCheckChange,
                             modifier = Modifier.testTag("settings_auto_update_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "اکاؤنٹ بیلنس الرٹس (فون نوٹیفکیشن)" else "Account Balance Alerts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (isUrdu) "اکاؤنٹ خالی یا کم بیلنس حد پر موبائل نوٹیفکیشن" else "Phone alerts on empty account or custom low-balance limit",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.prefs.balanceAlertsEnabled,
+                            onCheckedChange = { onBalanceAlertsEnabledChange?.invoke(it) },
+                            modifier = Modifier.testTag("settings_balance_alerts_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isUrdu) "بجٹ حد الرٹس (فون نوٹیفکیشن)" else "Budget Limit Alerts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (isUrdu) "بجٹ 80%، 90% یا 100% پر موبائل نوٹیفکیشن" else "Phone alerts when budgets reach 80%, 90% or 100%+",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.prefs.budgetAlertsEnabled,
+                            onCheckedChange = { onBudgetAlertsEnabledChange?.invoke(it) },
+                            modifier = Modifier.testTag("settings_budget_alerts_switch"),
                         )
                     }
 
@@ -558,6 +625,105 @@ fun SettingsScreen(
                             )
                         },
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val currentAnim = ButtonAnimationStyle.fromId(state.prefs.animationStyleId)
+                    val currentDesign = ButtonDesignStyle.fromId(state.prefs.buttonDesignStyleId)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_motion_customizer_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.Animation, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text(
+                                        text = if (isUrdu) "اینیمیشن اور بٹن اسٹائل" else "Animation & Button Style",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = if (isUrdu) "لائیو پری ویو بٹنوں پر ٹیپ کر کے آواز اور حرکت دیکھیں" else "Tap the live preview buttons below to test motion & tunes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (isUrdu) "اینیمیشن کا انداز" else "Motion Style",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ButtonAnimationStyle.entries.forEach { preset ->
+                                    GlassPillChip(
+                                        label = if (isUrdu) preset.labelUr else preset.labelEn,
+                                        selected = currentAnim == preset,
+                                        onClick = {
+                                            sound.playSwitch()
+                                            onAnimationStyleChange?.invoke(preset.id)
+                                        },
+                                        modifier = Modifier.testTag("settings_anim_chip_${preset.id}"),
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (isUrdu) "بٹن کلر ڈیزائن" else "Button Color Design",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ButtonDesignStyle.entries.forEach { design ->
+                                    GlassPillChip(
+                                        label = if (isUrdu) design.labelUr else design.labelEn,
+                                        selected = currentDesign == design,
+                                        onClick = {
+                                            sound.playSwitch()
+                                            onButtonDesignStyleChange?.invoke(design.id)
+                                        },
+                                        modifier = Modifier.testTag("settings_design_chip_${design.id}"),
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (isUrdu) "لائیو پیش نظارہ (ٹیپ کریں)" else "Live Interactive Preview",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            EntryTypeTripleRow(
+                                selectedIndex = previewSelectedIdx,
+                                labels = if (isUrdu) {
+                                    Triple("آمدنی", "خرچ", "ٹرانسفر")
+                                } else {
+                                    Triple("Money In", "Money Out", "Transfer")
+                                },
+                                onSelect = { previewSelectedIdx = it },
+                                styleOverride = InteractionStyleState(
+                                    animationStyle = currentAnim,
+                                    buttonDesignStyle = currentDesign,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -622,6 +788,40 @@ fun SettingsScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Text(strings.redesign.manageAccounts, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    if (onEditCategoryWithReason != null && onHideCategoryWithReason != null) {
+                        GlassCard(
+                            cornerRadius = 16.dp,
+                            onClick = {
+                                sound.playTap()
+                                showCategoryManagerDialog = true
+                            },
+                            modifier = Modifier.testTag("settings_manage_categories_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Icon(Icons.Filled.Category, contentDescription = null, tint = Color(0xFF4F46E5))
+                                    Column {
+                                        Text(
+                                            text = if (isUrdu) "کیٹیگری مینیجر اور ریکوری" else "Manage Categories & Recovery",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = if (isUrdu) "تمام کیٹیگریز کی ترمیم، چھپانا اور بحالی" else "Edit, hide with reason, or restore any category",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -1437,4 +1637,19 @@ fun SettingsScreen(
             onDismiss = { showBackupRecoveryDialog = false },
         )
     }
+
+    if (showCategoryManagerDialog && onEditCategoryWithReason != null && onHideCategoryWithReason != null) {
+        CategoryManagerDialog(
+            allCategories = state.categories,
+            hiddenCategoryIds = state.hiddenCategoryIds,
+            auditHistory = state.categoryAuditHistory,
+            isUrdu = isUrdu,
+            onEditCategory = onEditCategoryWithReason,
+            onHideCategory = onHideCategoryWithReason,
+            onRestoreCategory = { onRestoreHiddenCategory?.invoke(it) },
+            onRevertAudit = { onRevertCategoryAudit?.invoke(it) },
+            onDismiss = { showCategoryManagerDialog = false },
+        )
+    }
 }
+

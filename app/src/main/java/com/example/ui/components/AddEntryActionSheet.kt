@@ -45,8 +45,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.util.LocalAppSound
+import com.example.ui.theme.ButtonAnimationStyle
+import com.example.ui.theme.ButtonDesignStyle
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalInteractionStyle
+import com.example.util.LocalAppSound
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,7 +118,7 @@ fun AddEntryActionContent(
             gradientColors = listOf(Color(0xFF047857), Color(0xFF10B981)),
             shadowColor = fin.income,
             onClick = {
-                sound.playTap()
+                sound.playMoneyIn()
                 onSelectMoneyIn()
             },
             modifier = Modifier.testTag("plus_action_money")
@@ -129,7 +132,7 @@ fun AddEntryActionContent(
             gradientColors = listOf(Color(0xFFDC2626), Color(0xFFF43F5E)),
             shadowColor = fin.expense,
             onClick = {
-                sound.playTap()
+                sound.playMoneyOut()
                 onSelectMoneyOut()
             },
             modifier = Modifier.testTag("plus_action_money_out")
@@ -143,7 +146,7 @@ fun AddEntryActionContent(
             gradientColors = listOf(Color(0xFF2563EB), Color(0xFF7C3AED)),
             shadowColor = Color(0xFF4F46E5),
             onClick = {
-                sound.playTap()
+                sound.playTransfer()
                 onSelectTransfer()
             },
             modifier = Modifier.testTag("plus_action_transfer")
@@ -163,24 +166,40 @@ private fun PlusGradientActionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val style = LocalInteractionStyle.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        targetValue = when (style.animationStyle) {
+            ButtonAnimationStyle.NONE -> 1f
+            ButtonAnimationStyle.RIPPLE_POP -> if (pressed) 0.92f else 1f
+            ButtonAnimationStyle.SPRING_BOUNCE -> if (pressed) 0.94f else 1f
+            ButtonAnimationStyle.PULSE_GLOW -> if (pressed) 0.96f else 1f
+            ButtonAnimationStyle.SMOOTH_SLIDE -> if (pressed) 0.98f else 1f
+        },
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
         label = "plus_card_scale"
     )
     val shape = RoundedCornerShape(22.dp)
+    val isSoftGlass = style.buttonDesignStyle == ButtonDesignStyle.SOFT_GLASS
+    val isNeon = style.buttonDesignStyle == ButtonDesignStyle.NEON_GLOW
+    val isSolid = style.buttonDesignStyle == ButtonDesignStyle.HIGH_CONTRAST_SOLID
+    val fgColor = if (isSoftGlass) gradientColors.first() else Color.White
+    val bgBrush = when {
+        isSoftGlass -> Brush.linearGradient(gradientColors.map { it.copy(alpha = 0.16f) })
+        isSolid -> Brush.linearGradient(listOf(gradientColors.first(), gradientColors.first()))
+        else -> Brush.linearGradient(gradientColors)
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .scale(scale)
             .shadow(
-                elevation = if (pressed) 4.dp else 10.dp,
+                elevation = if (pressed) 4.dp else if (isNeon) 16.dp else 10.dp,
                 shape = shape,
-                ambientColor = shadowColor.copy(alpha = 0.28f),
-                spotColor = shadowColor.copy(alpha = 0.28f),
+                ambientColor = shadowColor.copy(alpha = if (isNeon) 0.55f else 0.28f),
+                spotColor = shadowColor.copy(alpha = if (isNeon) 0.60f else 0.28f),
                 clip = false
             )
             .clip(shape)
@@ -191,12 +210,19 @@ private fun PlusGradientActionCard(
             ),
         shape = shape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+        border = BorderStroke(
+            width = if (isNeon || isSoftGlass) 2.dp else 1.dp,
+            color = when {
+                isNeon -> gradientColors.last()
+                isSoftGlass -> gradientColors.first().copy(alpha = 0.65f)
+                else -> Color.White.copy(alpha = 0.28f)
+            },
+        )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(gradientColors))
+                .background(bgBrush)
                 .padding(horizontal = 18.dp, vertical = 18.dp)
         ) {
             Row(
@@ -208,13 +234,13 @@ private fun PlusGradientActionCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f)),
+                        .background(if (isSoftGlass) gradientColors.first().copy(alpha = 0.18f) else Color.White.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = Color.White,
+                        tint = fgColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -227,12 +253,12 @@ private fun PlusGradientActionCard(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = fgColor
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.90f),
+                        color = fgColor.copy(alpha = 0.90f),
                         maxLines = 2
                     )
                 }
@@ -240,7 +266,7 @@ private fun PlusGradientActionCard(
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowForwardIos,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
+                    tint = fgColor.copy(alpha = 0.85f),
                     modifier = Modifier.size(16.dp)
                 )
             }

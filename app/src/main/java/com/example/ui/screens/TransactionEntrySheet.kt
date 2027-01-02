@@ -1,8 +1,19 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -83,10 +95,18 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.AadiGlassBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassPillChip
+import com.example.data.prefs.CategoryAuditRecord
+import com.example.ui.components.CategoryManagerDialog
 import com.example.ui.components.MandatoryDeleteReasonDialog
+import com.example.ui.theme.ButtonAnimationStyle
+import com.example.ui.theme.ButtonDesignStyle
+import com.example.ui.theme.EntryButtonPalette
+import com.example.ui.theme.EntryTypeTripleRow
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.LocalInteractionStyle
 import com.example.util.DateFormatUtil
+import com.example.util.LocalAppSound
 import com.example.util.MoneyFormat
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -125,10 +145,18 @@ fun TransactionEntrySheet(
     splitsByTxId: Map<Long, List<TransactionSplitEntity>> = emptyMap(),
     onUpdateCustomCategory: ((CategoryEntity, String) -> Unit)? = null,
     onDeleteCustomCategory: ((Long) -> Unit)? = null,
+    allCategoriesForManager: List<CategoryEntity> = emptyList(),
+    hiddenCategoryIds: Set<Long> = emptySet(),
+    categoryAuditHistory: List<CategoryAuditRecord> = emptyList(),
+    onEditCategoryWithReason: ((CategoryEntity, String, String, String, (Boolean) -> Unit) -> Unit)? = null,
+    onHideCategoryWithReason: ((CategoryEntity, String, (Boolean) -> Unit) -> Unit)? = null,
+    onRestoreHiddenCategory: ((CategoryEntity) -> Unit)? = null,
+    onRevertCategoryAudit: ((CategoryAuditRecord) -> Unit)? = null,
 ) {
     val strings = LocalAppStrings.current
     val glassStr = strings.redesign.glass
     val fin = LocalFinanceColors.current
+    val sound = LocalAppSound.current
     val activeAccounts = remember(accounts) { accounts.filter { !it.isArchived } }
     val isStandardType = remember(editingTransaction) {
         editingTransaction == null ||
@@ -172,6 +200,10 @@ fun TransactionEntrySheet(
                 ?: filteredCategories.firstOrNull()?.id
         )
     }
+    var focusedAccountStatsId by remember { mutableStateOf<Long?>(null) }
+    var focusedCategoryStatsId by remember(txType) { mutableStateOf<Long?>(null) }
+    var showCategoryStatsDetails by remember(focusedCategoryStatsId) { mutableStateOf(false) }
+    var showFullCategoryManager by remember { mutableStateOf(false) }
     var selectedMemberId by remember { mutableStateOf(editingTransaction?.memberId) }
     var note by remember { mutableStateOf(editingTransaction?.note ?: "") }
     var timestamp by remember { mutableLongStateOf(editingTransaction?.timestamp ?: System.currentTimeMillis()) }
@@ -262,23 +294,26 @@ fun TransactionEntrySheet(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (isStandardType) {
-                        val types = listOf(
-                            TransactionType.INCOME to strings.moneyIn,
-                            TransactionType.EXPENSE to strings.moneyOut,
-                            TransactionType.TRANSFER to strings.transfer
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            types.forEachIndexed { idx, (typeVal, label) ->
-                                SegmentedButton(
-                                    selected = txType == typeVal,
-                                    onClick = { txType = typeVal; errorMessage = null },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = types.size),
-                                    modifier = Modifier.testTag("tx_type_${typeVal.name}")
-                                ) {
-                                    Text(label, maxLines = 1)
-                                }
-                            }
+                        val selectedIdx = when (txType) {
+                            TransactionType.INCOME -> 0
+                            TransactionType.EXPENSE -> 1
+                            TransactionType.TRANSFER -> 2
+                            else -> 1
                         }
+                        EntryTypeTripleRow(
+                            selectedIndex = selectedIdx,
+                            labels = Triple(strings.moneyIn, strings.moneyOut, strings.transfer),
+                            onSelect = { idx ->
+                                val nextType = when (idx) {
+                                    0 -> TransactionType.INCOME
+                                    1 -> TransactionType.EXPENSE
+                                    else -> TransactionType.TRANSFER
+                                }
+                                txType = nextType
+                                errorMessage = null
+                            },
+                            testTags = Triple("tx_type_INCOME", "tx_type_EXPENSE", "tx_type_TRANSFER"),
+                        )
                     } else {
                         val (typeEn, typeUr) = FinanceAnalytics.transactionTypeLabels(txType)
                         Surface(
@@ -368,7 +403,9 @@ fun TransactionEntrySheet(
                                         selected = selectedAccountId == acc.id,
                                         isUrdu = isUrdu,
                                         onClick = {
+                                            sound.playSwitch()
                                             selectedAccountId = acc.id
+                                            focusedAccountStatsId = acc.id
                                             if (txType == TransactionType.TRANSFER && selectedToAccountId == acc.id) {
                                                 selectedToAccountId = activeAccounts.firstOrNull { it.id != acc.id }?.id ?: acc.id
                                             }
@@ -377,6 +414,91 @@ fun TransactionEntrySheet(
                                         balanceTag = "tx_account_balance_${acc.id}",
                                         modifier = Modifier.testTag("tx_account_card_${acc.id}")
                                     )
+                                }
+                            }
+                            val currentMonthKey = remember { DateFormatUtil.monthKey() }
+                            val focusedAccount = activeAccounts.firstOrNull { it.id == focusedAccountStatsId }
+                            AnimatedVisibility(
+                                visible = focusedAccount != null,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically(),
+                            ) {
+                                if (focusedAccount != null) {
+                                    val accMonthTxs = remember(transactions, focusedAccount.id, currentMonthKey) {
+                                        transactions.filter {
+                                            !it.isDeleted &&
+                                                DateFormatUtil.monthKey(it.timestamp) == currentMonthKey &&
+                                                (it.accountId == focusedAccount.id || it.toAccountId == focusedAccount.id)
+                                        }
+                                    }
+                                    val accMonthIn = remember(accMonthTxs, focusedAccount.id) {
+                                        accMonthTxs.sumOf {
+                                            when {
+                                                it.type == TransactionType.INCOME && it.accountId == focusedAccount.id -> it.amountMinor
+                                                it.type == TransactionType.TRANSFER && it.toAccountId == focusedAccount.id -> it.amountMinor
+                                                else -> 0L
+                                            }
+                                        }
+                                    }
+                                    val accMonthOut = remember(accMonthTxs, focusedAccount.id) {
+                                        accMonthTxs.sumOf {
+                                            when {
+                                                it.type == TransactionType.EXPENSE && it.accountId == focusedAccount.id -> it.amountMinor
+                                                it.type == TransactionType.TRANSFER && it.accountId == focusedAccount.id -> it.amountMinor + it.transferFeeMinor
+                                                else -> 0L
+                                            }
+                                        }
+                                    }
+                                    val focusedBal = accountBalances[focusedAccount.id] ?: focusedAccount.openingBalanceMinor
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = EntryButtonPalette.TransferStart.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.dp, EntryButtonPalette.TransferStart.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth().testTag("tx_focused_account_stats"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = if (isUrdu) "${focusedAccount.name} — اس ماہ" else "${focusedAccount.name} • This Month",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = EntryButtonPalette.TransferStart,
+                                                )
+                                                Text(
+                                                    text = "${accMonthTxs.size} ${if (isUrdu) "اندراجات" else "entries"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = "In: ${MoneyFormat.format(accMonthIn, currencyCode)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                                    color = EntryButtonPalette.MoneyInStart,
+                                                )
+                                                Text(
+                                                    text = "Out: ${MoneyFormat.format(accMonthOut, currencyCode)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                                    color = EntryButtonPalette.MoneyOutStart,
+                                                )
+                                                Text(
+                                                    text = "Bal: ${MoneyFormat.format(focusedBal, currencyCode)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                                                    color = if (focusedBal <= 0L) EntryButtonPalette.MoneyOutStart else MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if (parsedAmountMinor > 0L && selectedAccObj != null && txType != TransactionType.BALANCE_ADJUSTMENT) {
@@ -487,10 +609,13 @@ fun TransactionEntrySheet(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val hasFullManager = onEditCategoryWithReason != null && onHideCategoryWithReason != null
                                         val customCats = filteredCategories.filter { it.isCustom }
-                                        if (customCats.isNotEmpty() && (onUpdateCustomCategory != null || onDeleteCustomCategory != null)) {
+                                        if (hasFullManager || (customCats.isNotEmpty() && (onUpdateCustomCategory != null || onDeleteCustomCategory != null))) {
                                             IconButton(
-                                                onClick = { showManageCategoriesDialog = true },
+                                                onClick = {
+                                                    if (hasFullManager) showFullCategoryManager = true else showManageCategoriesDialog = true
+                                                },
                                                 modifier = Modifier.testTag("tx_manage_categories_button")
                                             ) {
                                                 Icon(
@@ -516,9 +641,105 @@ fun TransactionEntrySheet(
                                         GlassPillChip(
                                             label = if (isUrdu) cat.nameUrdu else cat.name,
                                             selected = selectedCategoryId == cat.id,
-                                            onClick = { selectedCategoryId = cat.id },
+                                            onClick = {
+                                                sound.playSwitch()
+                                                selectedCategoryId = cat.id
+                                                focusedCategoryStatsId = cat.id
+                                            },
                                             modifier = Modifier.testTag("tx_category_chip_${cat.id}")
                                         )
+                                    }
+                                }
+                                val currentMonthKey = remember { DateFormatUtil.monthKey() }
+                                val focusedCat = filteredCategories.firstOrNull { it.id == focusedCategoryStatsId }
+                                AnimatedVisibility(
+                                    visible = focusedCat != null,
+                                    enter = fadeIn() + expandVertically(),
+                                    exit = fadeOut() + shrinkVertically(),
+                                ) {
+                                    if (focusedCat != null) {
+                                        val catMonthTxs = remember(transactions, focusedCat.id, currentMonthKey, txType) {
+                                            transactions.filter {
+                                                !it.isDeleted &&
+                                                    it.type == txType &&
+                                                    it.categoryId == focusedCat.id &&
+                                                    DateFormatUtil.monthKey(it.timestamp) == currentMonthKey
+                                            }.sortedByDescending { it.timestamp }
+                                        }
+                                        val catMonthTotal = remember(catMonthTxs) { catMonthTxs.sumOf { it.amountMinor } }
+                                        val accent = if (txType == TransactionType.INCOME) EntryButtonPalette.MoneyInStart else EntryButtonPalette.MoneyOutStart
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = accent.copy(alpha = 0.09f),
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.40f)),
+                                            onClick = { if (catMonthTxs.isNotEmpty()) showCategoryStatsDetails = !showCategoryStatsDetails },
+                                            modifier = Modifier.fillMaxWidth().testTag("tx_focused_category_stats"),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "${if (isUrdu && focusedCat.nameUrdu.isNotBlank()) focusedCat.nameUrdu else focusedCat.name} • ${if (isUrdu) "اس ماہ" else "This Month"}",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = accent,
+                                                        )
+                                                        Text(
+                                                            text = if (catMonthTxs.isEmpty()) {
+                                                                if (isUrdu) "اس ماہ کوئی اندراج نہیں" else "No entries this month yet"
+                                                            } else {
+                                                                "${catMonthTxs.size} ${if (isUrdu) "اندراجات" else "entries"} • ${if (showCategoryStatsDetails) (if (isUrdu) "چھپانے کے لیے ٹیپ کریں" else "Tap to hide") else (if (isUrdu) "تفصیل کے لیے ٹیپ کریں" else "Tap for recent")}"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = MoneyFormat.format(catMonthTotal, currencyCode),
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            fontFamily = JetBrainsMonoFamily,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                        ),
+                                                        color = accent,
+                                                    )
+                                                }
+                                                AnimatedVisibility(visible = showCategoryStatsDetails && catMonthTxs.isNotEmpty()) {
+                                                    Column(
+                                                        modifier = Modifier.padding(top = 6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                    ) {
+                                                        catMonthTxs.take(5).forEach { entry ->
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                            ) {
+                                                                Text(
+                                                                    text = "• ${entry.note.ifBlank { focusedCat.name }} (${DateFormatUtil.formatDate(entry.timestamp, isUrdu)})",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    modifier = Modifier.weight(1f),
+                                                                    maxLines = 1,
+                                                                )
+                                                                Text(
+                                                                    text = MoneyFormat.format(entry.amountMinor, currencyCode),
+                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                        fontFamily = JetBrainsMonoFamily,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                    ),
+                                                                    color = accent,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -774,6 +995,53 @@ fun TransactionEntrySheet(
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 12.dp)
                     ) {
+                        val interactionStyle = LocalInteractionStyle.current
+                        val saveInteraction = remember { MutableInteractionSource() }
+                        val savePressed by saveInteraction.collectIsPressedAsState()
+                        val savePressedScale = when (interactionStyle.animationStyle) {
+                            ButtonAnimationStyle.SPRING_BOUNCE -> 0.90f
+                            ButtonAnimationStyle.SMOOTH_SLIDE -> 0.96f
+                            ButtonAnimationStyle.PULSE_GLOW -> 0.94f
+                            ButtonAnimationStyle.RIPPLE_POP -> 0.88f
+                            ButtonAnimationStyle.NONE -> 1.0f
+                        }
+                        val saveScale by animateFloatAsState(
+                            targetValue = if (savePressed) savePressedScale else 1f,
+                            animationSpec = when (interactionStyle.animationStyle) {
+                                ButtonAnimationStyle.SPRING_BOUNCE -> spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium)
+                                ButtonAnimationStyle.SMOOTH_SLIDE -> tween(260)
+                                ButtonAnimationStyle.PULSE_GLOW -> spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+                                ButtonAnimationStyle.RIPPLE_POP -> spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh)
+                                ButtonAnimationStyle.NONE -> tween(0)
+                            },
+                            label = "tx_save_scale",
+                        )
+                        val (saveStart, saveEnd) = when (txType) {
+                            TransactionType.INCOME -> EntryButtonPalette.MoneyInStart to EntryButtonPalette.MoneyInEnd
+                            TransactionType.EXPENSE -> EntryButtonPalette.MoneyOutStart to EntryButtonPalette.MoneyOutEnd
+                            TransactionType.TRANSFER -> EntryButtonPalette.TransferStart to EntryButtonPalette.TransferEnd
+                            else -> MaterialTheme.colorScheme.primary to fin.deepBlue
+                        }
+                        val saveBgModifier = when (interactionStyle.buttonDesignStyle) {
+                            ButtonDesignStyle.VIBRANT_GRADIENT -> Modifier.background(Brush.horizontalGradient(listOf(saveStart, saveEnd)))
+                            ButtonDesignStyle.HIGH_CONTRAST_SOLID -> Modifier.background(saveStart)
+                            ButtonDesignStyle.NEON_GLOW -> Modifier.background(Brush.horizontalGradient(listOf(saveStart, saveEnd)))
+                            ButtonDesignStyle.SOFT_GLASS -> Modifier.background(saveStart.copy(alpha = 0.16f))
+                        }
+                        val saveBorder = when (interactionStyle.buttonDesignStyle) {
+                            ButtonDesignStyle.NEON_GLOW -> BorderStroke(2.dp, Color.White.copy(alpha = 0.82f))
+                            ButtonDesignStyle.SOFT_GLASS -> BorderStroke(1.4.dp, saveStart.copy(alpha = 0.65f))
+                            ButtonDesignStyle.HIGH_CONTRAST_SOLID -> BorderStroke(1.dp, saveStart)
+                            ButtonDesignStyle.VIBRANT_GRADIENT -> null
+                        }
+                        val saveTextColor = if (interactionStyle.buttonDesignStyle == ButtonDesignStyle.SOFT_GLASS) saveStart else Color.White
+                        val saveElev = when {
+                            interactionStyle.animationStyle == ButtonAnimationStyle.NONE -> 0.dp
+                            interactionStyle.buttonDesignStyle == ButtonDesignStyle.NEON_GLOW -> 8.dp
+                            interactionStyle.buttonDesignStyle == ButtonDesignStyle.SOFT_GLASS -> 0.dp
+                            else -> 3.dp
+                        }
+
                         Button(
                             onClick = {
                                 val amountMinor = MoneyFormat.parseToMinor(amountText)
@@ -819,6 +1087,12 @@ fun TransactionEntrySheet(
                                     }
                                 }
 
+                                when (txType) {
+                                    TransactionType.INCOME -> sound.playMoneyIn()
+                                    TransactionType.EXPENSE -> sound.playMoneyOut()
+                                    TransactionType.TRANSFER -> sound.playTransfer()
+                                    else -> sound.playSave()
+                                }
                                 onSave(
                                     txType,
                                     amountMinor,
@@ -834,28 +1108,45 @@ fun TransactionEntrySheet(
                                 )
                                 onDismiss()
                             },
+                            interactionSource = saveInteraction,
                             shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                            border = saveBorder,
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = saveElev, pressedElevation = 0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = saveTextColor),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 54.dp)
+                                .scale(saveScale)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary, fin.deepBlue))
-                                )
+                                .then(saveBgModifier)
                                 .testTag("tx_save_button")
                         ) {
                             Text(
                                 text = strings.save,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = saveTextColor
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showFullCategoryManager && onEditCategoryWithReason != null && onHideCategoryWithReason != null) {
+        CategoryManagerDialog(
+            allCategories = allCategoriesForManager.ifEmpty { categories },
+            hiddenCategoryIds = hiddenCategoryIds,
+            auditHistory = categoryAuditHistory,
+            isUrdu = isUrdu,
+            initialFilterType = if (txType == TransactionType.INCOME) CategoryType.INCOME else CategoryType.EXPENSE,
+            onEditCategory = onEditCategoryWithReason,
+            onHideCategory = onHideCategoryWithReason,
+            onRestoreCategory = { onRestoreHiddenCategory?.invoke(it) },
+            onRevertAudit = { onRevertCategoryAudit?.invoke(it) },
+            onDismiss = { showFullCategoryManager = false },
+        )
     }
 
     if (showDeleteConfirm && editingTransaction != null && (onDeleteWithReason != null || onDelete != null)) {

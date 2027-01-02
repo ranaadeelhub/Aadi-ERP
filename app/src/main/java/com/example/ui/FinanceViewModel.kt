@@ -57,7 +57,9 @@ import com.example.data.repo.FinanceRepository
 import com.example.data.repo.MoneyMoveOutResult
 import com.example.data.repo.SplitInput
 import com.example.data.security.SecurityManager
+import com.example.data.prefs.CategoryAuditRecord
 import com.example.i18n.AppLanguage
+import com.example.notifications.FinanceAlertNotifier
 import com.example.notifications.LocalNotificationHelper
 import com.example.ui.theme.AppIconManager
 import com.example.ui.theme.AppThemePreset
@@ -128,6 +130,9 @@ data class FinanceUiState(
     val deletedMembers: List<FamilyMemberEntity> = emptyList(),
     val allMembersById: Map<Long, FamilyMemberEntity> = emptyMap(),
     val categories: List<CategoryEntity> = emptyList(),
+    val hiddenCategoryIds: Set<Long> = emptySet(),
+    val activeCategories: List<CategoryEntity> = emptyList(),
+    val categoryAuditHistory: List<CategoryAuditRecord> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
     val deletedTransactions: List<TransactionEntity> = emptyList(),
     val splitsByTxId: Map<Long, List<TransactionSplitEntity>> = emptyMap(),
@@ -401,6 +406,9 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             deletedMembers = deletedMembers,
             allMembersById = memberMap,
             categories = core.categories,
+            hiddenCategoryIds = core.prefs.hiddenCategoryIds,
+            activeCategories = core.categories.filterNot { it.id in core.prefs.hiddenCategoryIds },
+            categoryAuditHistory = core.prefs.categoryAuditHistory,
             transactions = core.transactions,
             deletedTransactions = core.deletedTransactions,
             splitsByTxId = core.splits.groupBy { it.transactionId },
@@ -442,6 +450,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 isUnlockedFlow.value = true
             }
             checkDueBillsNotification()
+            evaluateAndDispatchAlerts()
             launch(Dispatchers.IO) {
                 runCatching {
                     val saved = BatvioAssistantHistoryStore.load(getApplication(), BatvioAssistantHistoryStore.PERSONAL_KEY)
@@ -1042,6 +1051,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 db.transactionDao().getById(txId)
             }.onSuccess { tx ->
                 showMessage("Balance adjusted successfully")
+                evaluateAndDispatchAlerts()
                 onCreated(tx)
             }.onFailure { e ->
                 showMessage(e.message ?: "Could not adjust balance")
@@ -1072,6 +1082,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                 val tx = db.transactionDao().getById(res.transferTxId)
                 res to tx
             }.onSuccess { (res, tx) ->
+                evaluateAndDispatchAlerts()
                 onSuccess(res, tx)
             }.onFailure { e ->
                 onError(e.message ?: "Transfer failed")
@@ -1164,6 +1175,232 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setSelectedSoundId(soundId) }
     }
 
+    fun setAnimationStyleId(styleId: String) {
+        viewModelScope.launch { prefsRepo.setAnimationStyleId(styleId) }
+    }
+
+    fun setButtonDesignStyleId(styleId: String) {
+        viewModelScope.launch { prefsRepo.setButtonDesignStyleId(styleId) }
+    }
+
+    fun setBalanceAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setBalanceAlertsEnabled(enabled)
+            if (enabled) evaluateAndDispatchAlerts()
+        }
+    }
+
+    fun setBudgetAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setBudgetAlertsEnabled(enabled)
+            if (enabled) evaluateAndDispatchAlerts()
+        }
+    }
+
+    fun setAccountLowBalanceLimit(accountId: Long, thresholdMinor: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAccountLowBalanceLimit(accountId, thresholdMinor, enabled)
+            showMessage(if (enabled && thresholdMinor > 0L) "Low-balance alert saved" else "Low-balance alert turned off")
+            if (enabled && thresholdMinor > 0L) evaluateAndDispatchAlerts()
+        }
+    }
+
+    fun editCategoryWithReason(
+        category: CategoryEntity,
+        newName: String,
+        newNameUrdu: String,
+        reason: String,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val cleanReason = reason.trim()
+        val cleanName = newName.trim()
+        val cleanUrdu = newNameUrdu.trim().ifBlank { cleanName }
+        if (cleanName.isBlank()) {
+            showMessage("Category name cannot be blank")
+            onDone(false)
+            return
+        }
+        if (cleanReason.length < 3) {
+            showMessage("Please provide a reason (at least 3 characters)")
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repo.updateAnyCategory(category, cleanName, cleanUrdu)
+                prefsRepo.appendCategoryAuditRecord(
+                    CategoryAuditRecord(
+                        id = "cat_${System.currentTimeMillis()}_${category.id}",
+                        categoryId = category.id,
+                        action = "EDITED",
+                        previousName = category.name,
+                        previousNameUrdu = category.nameUrdu,
+                        newName = cleanName,
+                        newNameUrdu = cleanUrdu,
+                        reason = cleanReason,
+                        timestampMillis = System.currentTimeMillis(),
+                        isCustom = category.isCustom,
+                    ),
+                )
+            }.onSuccess {
+                showMessage("Category updated & saved to history")
+                onDone(true)
+            }.onFailure { err ->
+                showMessage(err.message ?: "Could not update category")
+                onDone(false)
+            }
+        }
+    }
+
+    fun hideCategoryWithReason(
+        category: CategoryEntity,
+        reason: String,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        val cleanReason = reason.trim()
+        if (cleanReason.length < 3) {
+            showMessage("Please provide a reason (at least 3 characters)")
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val currentPrefs = prefsRepo.preferencesFlow.first()
+                val nextHidden = currentPrefs.hiddenCategoryIds + category.id
+                prefsRepo.setHiddenCategoryIds(nextHidden)
+                prefsRepo.appendCategoryAuditRecord(
+                    CategoryAuditRecord(
+                        id = "cat_${System.currentTimeMillis()}_${category.id}",
+                        categoryId = category.id,
+                        action = "HIDDEN",
+                        previousName = category.name,
+                        previousNameUrdu = category.nameUrdu,
+                        newName = category.name,
+                        newNameUrdu = category.nameUrdu,
+                        reason = cleanReason,
+                        timestampMillis = System.currentTimeMillis(),
+                        isCustom = category.isCustom,
+                    ),
+                )
+            }.onSuccess {
+                showMessage("Category moved to Hidden / Recovery")
+                onDone(true)
+            }.onFailure { err ->
+                showMessage(err.message ?: "Could not hide category")
+                onDone(false)
+            }
+        }
+    }
+
+    fun restoreHiddenCategory(category: CategoryEntity) {
+        viewModelScope.launch {
+            runCatching {
+                val currentPrefs = prefsRepo.preferencesFlow.first()
+                prefsRepo.setHiddenCategoryIds(currentPrefs.hiddenCategoryIds - category.id)
+                prefsRepo.appendCategoryAuditRecord(
+                    CategoryAuditRecord(
+                        id = "cat_${System.currentTimeMillis()}_${category.id}",
+                        categoryId = category.id,
+                        action = "RESTORED",
+                        previousName = category.name,
+                        previousNameUrdu = category.nameUrdu,
+                        newName = category.name,
+                        newNameUrdu = category.nameUrdu,
+                        reason = "Recovered from Hidden / Recovery",
+                        timestampMillis = System.currentTimeMillis(),
+                        isCustom = category.isCustom,
+                    ),
+                )
+            }.onSuccess {
+                showMessage("Category restored")
+            }.onFailure { err ->
+                showMessage(err.message ?: "Could not restore category")
+            }
+        }
+    }
+
+    fun revertCategoryAudit(record: CategoryAuditRecord) {
+        viewModelScope.launch {
+            runCatching {
+                val allCats = db.categoryDao().getAllOnce()
+                val existing = allCats.firstOrNull { it.id == record.categoryId }
+                if (existing != null) {
+                    if (record.action == "HIDDEN") {
+                        val currentPrefs = prefsRepo.preferencesFlow.first()
+                        prefsRepo.setHiddenCategoryIds(currentPrefs.hiddenCategoryIds - existing.id)
+                    } else {
+                        repo.updateAnyCategory(existing, record.previousName, record.previousNameUrdu)
+                    }
+                    prefsRepo.appendCategoryAuditRecord(
+                        CategoryAuditRecord(
+                            id = "cat_${System.currentTimeMillis()}_${existing.id}",
+                            categoryId = existing.id,
+                            action = "REVERTED",
+                            previousName = existing.name,
+                            previousNameUrdu = existing.nameUrdu,
+                            newName = record.previousName,
+                            newNameUrdu = record.previousNameUrdu,
+                            reason = "Reverted previous change",
+                            timestampMillis = System.currentTimeMillis(),
+                            isCustom = existing.isCustom,
+                        ),
+                    )
+                }
+            }.onSuccess {
+                showMessage("Category reverted to previous state")
+            }.onFailure { err ->
+                showMessage(err.message ?: "Could not revert category")
+            }
+        }
+    }
+
+    private fun evaluateAndDispatchAlerts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val currentPrefs = prefsRepo.preferencesFlow.first()
+                if (!currentPrefs.balanceAlertsEnabled && !currentPrefs.budgetAlertsEnabled) return@runCatching
+                val accounts = db.accountDao().getAllOnce().filter { !it.isArchived }
+                val txs = db.transactionDao().getAllOnce().filter { !it.isDeleted }
+                val splits = db.transactionDao().getAllSplitsOnce()
+                val members = db.familyMemberDao().getAllOnce()
+                val loans = db.phase2Dao().getAllLoansOnce()
+                val budgets = db.budgetGoalDao().getAllBudgetsOnce()
+                val categories = db.categoryDao().getAllOnce()
+                val monthKey = DateFormatUtil.monthKey()
+
+                val balances = FinanceRepository.computeAccountBalances(accounts, txs, loans)
+                val catSpend = txs
+                    .filter { it.type == TransactionType.EXPENSE && DateFormatUtil.monthKey(it.timestamp) == monthKey && it.categoryId != null }
+                    .groupBy { it.categoryId!! }
+                    .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
+                val memberSpend = FinanceRepository.computeMemberMonthlySpending(monthKey, txs, splits)
+
+                val result = FinanceAlertNotifier.evaluateAlerts(
+                    accounts = accounts,
+                    accountBalances = balances,
+                    lowBalanceLimits = currentPrefs.accountLowBalanceLimits,
+                    budgets = budgets,
+                    categories = categories,
+                    categorySpendThisMonth = catSpend,
+                    monthKey = monthKey,
+                    currencyCode = currentPrefs.currencyCode,
+                    existingDedupeKeys = currentPrefs.alertDedupeKeys,
+                    balanceAlertsEnabled = currentPrefs.balanceAlertsEnabled,
+                    budgetAlertsEnabled = currentPrefs.budgetAlertsEnabled,
+                    isUrdu = currentPrefs.language.isUrdu,
+                    members = members,
+                    memberSpendThisMonth = memberSpend,
+                )
+                if (result.updatedDedupeKeys != currentPrefs.alertDedupeKeys) {
+                    prefsRepo.setAlertDedupeKeys(result.updatedDedupeKeys)
+                }
+                if (result.alertsToFire.isNotEmpty()) {
+                    FinanceAlertNotifier.dispatchAlerts(getApplication(), result.alertsToFire)
+                }
+            }
+        }
+    }
+
     // Categories
     fun addCustomCategory(name: String, type: CategoryType) {
         addCustomCategoryWithIcon(name = name, type = type, iconKey = "custom")
@@ -1248,6 +1485,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
                     null
                 }
             }.onSuccess { createdTx ->
+                evaluateAndDispatchAlerts()
                 if (createdTx != null) {
                     onSaved(createdTx)
                 }
@@ -1260,6 +1498,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun deleteTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             repo.softDeleteTransaction(tx)
+            evaluateAndDispatchAlerts()
             showMessage("Moved to trash")
         }
     }
@@ -1269,6 +1508,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 repo.softDeleteTransactionWithReason(tx, reason)
             }.onSuccess {
+                evaluateAndDispatchAlerts()
                 showMessage("Transaction deleted & recorded in audit log")
                 onDeleted()
             }.onFailure { e ->
@@ -1280,6 +1520,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun restoreTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             repo.restoreTransaction(tx)
+            evaluateAndDispatchAlerts()
             showMessage("Transaction restored")
         }
     }
@@ -1294,6 +1535,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun saveBudget(scope: BudgetScope, targetId: Long?, limitMinor: Long) {
         viewModelScope.launch {
             repo.saveBudget(DateFormatUtil.monthKey(), scope, targetId, limitMinor)
+            evaluateAndDispatchAlerts()
         }
     }
 
@@ -1317,13 +1559,17 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun contributeGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
         viewModelScope.launch {
             repo.contributeToSavingsGoal(goalId, amountMinor, accountId, note)
+            evaluateAndDispatchAlerts()
         }
     }
 
     fun withdrawGoal(goalId: Long, amountMinor: Long, accountId: Long, note: String) {
         viewModelScope.launch {
             runCatching { repo.withdrawFromSavingsGoal(goalId, amountMinor, accountId, note) }
-                .onSuccess { showMessage("Withdrawal recorded") }
+                .onSuccess {
+                    evaluateAndDispatchAlerts()
+                    showMessage("Withdrawal recorded")
+                }
                 .onFailure { showMessage(it.message ?: "Withdrawal failed") }
         }
     }
@@ -1336,6 +1582,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun addLoan(personName: String, direction: LoanDirection, principalMinor: Long, accountId: Long, dueDateMillis: Long?, note: String) {
         viewModelScope.launch {
             repo.createLoan(personName, direction, principalMinor, accountId, dueDateMillis, note)
+            evaluateAndDispatchAlerts()
         }
     }
 
@@ -1357,6 +1604,8 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             runCatching {
                 repo.recordLoanRepayment(loanId, amountMinor, accountId, note)
+            }.onSuccess {
+                evaluateAndDispatchAlerts()
             }.onFailure { showMessage(it.message ?: "Repayment failed") }
         }
     }
@@ -1377,6 +1626,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun payBill(billId: Long, accountId: Long) {
         viewModelScope.launch {
             repo.payBill(billId, accountId)
+            evaluateAndDispatchAlerts()
             showMessage("Bill paid")
         }
     }
@@ -1405,6 +1655,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun payNextInstallment(id: Long, accountId: Long) {
         viewModelScope.launch {
             repo.payNextInstallment(id, accountId)
+            evaluateAndDispatchAlerts()
             showMessage("Installment paid")
         }
     }
@@ -1429,6 +1680,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun payCommitteeMonth(committeeId: Long, accountId: Long) {
         viewModelScope.launch {
             repo.payCommitteeContribution(committeeId, accountId)
+            evaluateAndDispatchAlerts()
             showMessage("Committee payment recorded")
         }
     }
@@ -1436,6 +1688,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun receiveCommitteePayout(committeeId: Long, accountId: Long) {
         viewModelScope.launch {
             repo.receiveCommitteePayout(committeeId, accountId)
+            evaluateAndDispatchAlerts()
             showMessage("Committee payout received")
         }
     }
@@ -1473,6 +1726,7 @@ class FinanceViewModel(application: Application) : AndroidViewModel(application)
     fun runDueRecurringNow() {
         viewModelScope.launch {
             val count = repo.processDueRecurringRules()
+            if (count > 0) evaluateAndDispatchAlerts()
             showMessage("Processed $count recurring transaction(s)")
         }
     }
